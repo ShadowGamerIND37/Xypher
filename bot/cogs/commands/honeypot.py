@@ -7,7 +7,8 @@
 # ║            © 2026 ShadowGamerIND — All Rights Reserved           ║
 # ║                                                                  ║
 # ║   Xypher Honeypot Security Trap Cog                              ║
-# ║   Auto-Ban • Auto-Unban + Invite DM • Timeout/Kick • Mod Logs    ║
+# ║   /honeypot activate & deactivate • Auto-Ban • Auto-Unban DM •   ║
+# ║   Timeout/Kick • Mod Logs • Interactive Control Panel            ║
 # ║                                                                  ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
@@ -31,27 +32,45 @@ from discord.ext import commands
 from ai_agent.permissions import format_permission_list
 from ai_agent.security import redact_secrets
 from utils.emoji import (
+    ARROWRED,
     CHANNEL,
     CROSS,
     DELETE_ALT1,
+    DENIED,
     DISABLE,
     ENABLE,
+    HEADMOD,
     INFO,
     LOCK,
     MUTE,
     ONLINE,
+    REDRULESBOOK,
+    TADAA,
+    THUNDER,
     TICK,
     TIMER,
+    TIMER_ALT1,
+    UNLOCK,
+    XYPHERHAMMER,
     XYPHERLINKS,
+    XYPHERSYS,
+    ZARROW,
     ZBAN,
+    ZCOUNTING,
     ZROCKET,
     ZSAFE,
     ZSETTINGS,
     ZWARNING,
+    _37496ALERT,
 )
 
 logger = logging.getLogger("xypher.honeypot")
 
+HONEYPOT_CHANNEL_NAME = "🍯-honeypot"
+HONEYPOT_CHANNEL_TOPIC = (
+    "🍯 Xypher Security Trap — DO NOT TYPE HERE. "
+    "Automated anti-spam & anti-scam honeypot protecting this server."
+)
 HONEYPOT_TIMEOUT = datetime.timedelta(days=28)
 HONEYPOT_DEDUP_SECONDS = 60.0
 HONEYPOT_REFRESH_INTERVAL = 5.0
@@ -254,7 +273,7 @@ class HoneypotDatabase:
         await self._conn.commit()
 
 
-# ── Helpers & Rich Embed Builders ──────────────────────────────────
+# ── Helpers & Rich Custom-Emoji Embed Builders ─────────────────────
 
 def is_honeypot_exempt(guild: Any, member: Any, cfg: HoneypotConfig) -> bool:
     """Staff (Admin / Manage Server / Manage Messages / Ban Members), owner, bots & exempt roles are immune."""
@@ -285,13 +304,13 @@ def _action_summary(cfg: HoneypotConfig) -> Tuple[str, str, str]:
     if cfg.action == "timeout":
         return (
             f"> {MUTE} You are **timed out for 28 days**",
-            "**28-day timeout**\nMessage deleted • No warning",
+            f"{MUTE} **28-day timeout**\nMessage deleted • No warning",
             "Timeout",
         )
     if cfg.action == "kick":
         return (
-            f"> {ZBAN} You are **kicked immediately** from the server",
-            "**Instant Kick**\nMessage deleted • No warning",
+            f"> {XYPHERHAMMER} You are **kicked immediately** from the server",
+            f"{XYPHERHAMMER} **Instant Kick**\nMessage deleted • No warning",
             "Kick",
         )
     # Default: ban (with optional auto-unban + invite DM recovery!)
@@ -299,63 +318,63 @@ def _action_summary(cfg: HoneypotConfig) -> Tuple[str, str, str]:
         purge_note = f" + last `{cfg.purge_hours}h` spam purged" if cfg.purge_hours > 0 else ""
         return (
             f"> {ZBAN} You are **banned & spam-purged{purge_note}**, then **unbanned with a recovery invite DM**",
-            f"**Softban + Recovery Invite DM**\nPurges `{cfg.purge_hours}h` spam • Auto-unban",
+            f"{ZBAN} **Softban + Recovery Invite DM**\nPurges `{cfg.purge_hours}h` spam • Auto-unban",
             "Caught",
         )
     purge_note = f" + last `{cfg.purge_hours}h` messages purged" if cfg.purge_hours > 0 else ""
     return (
         f"> {ZBAN} You are **permanently banned**{purge_note}",
-        f"**Instant Ban** (`{cfg.purge_hours}h` purge)\nMessage deleted • No warning",
+        f"{ZBAN} **Instant Ban** (`{cfg.purge_hours}h` purge)\nMessage deleted • No warning",
         "Ban",
     )
 
 
 def build_honeypot_embed(guild: Any, cfg: HoneypotConfig) -> discord.Embed:
-    """Build the high-visibility Honeypot Trap Channel warning embed."""
+    """Build the high-visibility Honeypot Trap Channel warning embed with Xypher custom emojis."""
     action_bullet, action_box, counter_noun = _action_summary(cfg)
     embed = discord.Embed(
-        title=f"{ZWARNING}  TRAP CHANNEL  •  DO NOT TYPE HERE",
+        title=f"{_37496ALERT}  TRAP CHANNEL  •  DO NOT TYPE HERE",
         description=(
-            f"{ZBAN} **Stop. Do not send anything in this channel.**\n\n"
-            f"This is a **security trap** run by **{guild.name} Security**. It exists "
-            "only to catch spam bots, scam accounts, and compromised users before they "
+            f"{DENIED} **Stop. Do not send anything in this channel.**\n\n"
+            f"{ZSAFE} This is an active **security trap** protected by **{guild.name} Security**. It exists "
+            "strictly to catch spam bots, scam accounts, and compromised users before they "
             "reach the rest of the server.\n\n"
-            "**If you send a message here:**\n"
+            f"{ARROWRED} **If you send a message here:**\n"
             f"> {DELETE_ALT1} Your message is **deleted instantly**\n"
             f"{action_bullet}\n"
-            f"> {TIMER} **No warning** and automated security logging\n\n"
-            "**Normal members have no reason to talk here** — head to the other "
+            f"> {TIMER_ALT1} **No warning** and automated security logging\n\n"
+            f"{INFO} **Normal members have no reason to talk here** — head to the other "
             "channels instead. Seeing this by mistake? Simply leave it alone."
         ),
         color=discord.Colour.red(),
         timestamp=discord.utils.utcnow(),
     )
     embed.add_field(
-        name=f"{INFO} Automatic Action",
+        name=f"{XYPHERHAMMER} Automatic Action",
         value=action_box,
         inline=True,
     )
     embed.add_field(
-        name=f"{ZSAFE} Exempt",
+        name=f"{HEADMOD} Exempt Staff",
         value="Staff with **Manage Messages**, **Manage Server**, **Ban Members**, or **Administrator**.",
         inline=True,
     )
     embed.add_field(
-        name=f"{ONLINE} Total {counter_noun}s",
-        value=f"**{cfg.caught_count}** recorded",
+        name=f"{ZCOUNTING} Total {counter_noun}s",
+        value=f"{ONLINE} **{cfg.caught_count}** recorded",
         inline=True,
     )
     recovery_text = (
-        "If a compromised account triggered this, **change your password, enable 2FA**, "
+        f"{XYPHERLINKS} If a compromised account triggered this, **change your password, enable 2FA**, "
         "and remove unknown Authorized Apps — check your DMs for a **1-use recovery invite** to rejoin once safe."
         if (cfg.action == "ban" and cfg.dm_reinvite)
         else (
-            "If a compromised account triggered this, **change your password, enable 2FA**, "
+            f"{REDRULESBOOK} If a compromised account triggered this, **change your password, enable 2FA**, "
             "and contact server staff / open an appeal so staff can review and lift the punishment."
         )
     )
     embed.add_field(
-        name=f"{INFO} Account hacked?",
+        name=f"{ZWARNING} Account hacked?",
         value=recovery_text,
         inline=False,
     )
@@ -370,7 +389,7 @@ def build_honeypot_dm_embed(
     unbanned: bool = False,
     invite_url: Optional[str] = None,
 ) -> discord.Embed:
-    """Build the DM sent to a user who triggered the honeypot trap."""
+    """Build the custom-emoji DM sent to a user who triggered the honeypot trap."""
     if action_taken == "ban" and unbanned and invite_url:
         outcome_line = (
             "Your message was deleted, you were **banned to purge spam**, and then **automatically unbanned** "
@@ -391,15 +410,15 @@ def build_honeypot_dm_embed(
         color = 0xEF4444
 
     lines = [
-        f"You sent a message in a **honeypot trap channel** in **{guild.name}** that is strictly used to catch "
+        f"{ZSAFE} You sent a message in a **honeypot trap channel** in **{guild.name}** that is strictly used to catch "
         "spam bots, scam links, and hacked accounts.",
         "",
-        f"> {ZBAN} **Action Taken:** {outcome_line}",
+        f"> {XYPHERHAMMER} **Action Taken:** {outcome_line}",
         "",
-        "**If your account was hacked or compromised, secure it first:**",
-        "1. Change your Discord password immediately",
-        "2. Enable Two-Factor Authentication (**2FA**)",
-        "3. Remove unknown apps in **Settings → Authorized Apps**",
+        f"{REDRULESBOOK} **If your account was hacked or compromised, secure it first:**",
+        f"{ZARROW} **1.** Change your Discord password immediately",
+        f"{ZARROW} **2.** Enable Two-Factor Authentication (**2FA**)",
+        f"{ZARROW} **3.** Remove unknown apps in **Settings → Authorized Apps**",
     ]
     if invite_url:
         lines.extend(
@@ -407,14 +426,14 @@ def build_honeypot_dm_embed(
                 "",
                 f"{XYPHERLINKS} **Rejoin {guild.name} once your account is safe:**",
                 f"{invite_url}",
-                "*(This recovery invite expires in 24 hours and is single-use.)*",
+                f"{TIMER} *(This recovery invite expires in 24 hours and is single-use.)*",
             ]
         )
     else:
-        lines.append(f"4. Contact **{guild.name}** staff if this was triggered by mistake.")
+        lines.append(f"{ZARROW} **4.** Contact **{guild.name}** staff if this was triggered by mistake.")
 
     embed = discord.Embed(
-        title=f"{ZWARNING} Honeypot Trap Triggered — {guild.name}",
+        title=f"{_37496ALERT} Honeypot Trap Triggered — {guild.name}",
         description="\n".join(lines)[:4000],
         color=color,
         timestamp=discord.utils.utcnow(),
@@ -423,8 +442,66 @@ def build_honeypot_dm_embed(
     return embed
 
 
+def build_honeypot_status_embed(guild: Any, cfg: HoneypotConfig, incidents: List[Dict[str, Any]]) -> discord.Embed:
+    """Build the rich custom-emoji Honeypot Status & Control Panel embed."""
+    status_badge = f"{ENABLE} **ARMED**" if cfg.is_armed else f"{DISABLE} **DISARMED**"
+    embed = discord.Embed(
+        title=f"{ZSAFE} Honeypot Security Dashboard — {guild.name}",
+        description=(
+            f"{ARROWRED} **System Status:** {status_badge}\n"
+            f"{ZARROW} Use the quick buttons below or `/honeypot` commands to manage your trap."
+        ),
+        color=0x10B981 if cfg.is_armed else 0xF59E0B,
+        timestamp=discord.utils.utcnow(),
+    )
+    embed.add_field(
+        name=f"{CHANNEL} Trap Channel",
+        value=f"<#{cfg.channel_id}>" if cfg.channel_id else f"{DISABLE} `Not armed`",
+        inline=True,
+    )
+    embed.add_field(
+        name=f"{XYPHERHAMMER} Action Mode",
+        value=f"`{cfg.action.upper()}` (`{cfg.purge_hours}h` purge)",
+        inline=True,
+    )
+    embed.add_field(
+        name=f"{XYPHERLINKS} DM Auto-Unban Invite",
+        value=f"{ENABLE} `ON`" if cfg.dm_reinvite else f"{DISABLE} `OFF` *(default)*",
+        inline=True,
+    )
+    embed.add_field(
+        name=f"{ZCOUNTING} Total Caught",
+        value=f"{ONLINE} **{cfg.caught_count}**",
+        inline=True,
+    )
+    embed.add_field(
+        name=f"{REDRULESBOOK} Log Channel",
+        value=f"<#{cfg.log_channel_id}>" if cfg.log_channel_id else f"{DISABLE} `Disabled`",
+        inline=True,
+    )
+    embed.add_field(
+        name=f"{ZROCKET} Invite Source",
+        value=f"{TICK} `Custom URL`" if cfg.custom_invite_url else f"{THUNDER} `Auto 1-use (24h)`",
+        inline=True,
+    )
+    if cfg.exempt_role_ids:
+        embed.add_field(
+            name=f"{LOCK} Exempt Roles",
+            value=", ".join(f"<@&{rid}>" for rid in cfg.exempt_role_ids[:15])[:1024],
+            inline=False,
+        )
+    if incidents:
+        lines = []
+        for inc in incidents:
+            unban_tag = f" {ZARROW} Unbanned+Invite" if inc["unbanned"] else ""
+            lines.append(f"{ZARROW} `{inc['username']}` (`{inc['user_id']}`) — `{inc['action_taken']}`{unban_tag}")
+        embed.add_field(name=f"{TIMER_ALT1} Recent Incidents", value="\n".join(lines)[:1024], inline=False)
+    embed.set_footer(text="Xypher Security • Automated Honeypot Protection")
+    return embed
+
+
 class HoneypotCounterView(discord.ui.View):
-    """Disabled button under the trap message displaying live caught counter."""
+    """Disabled button under the trap message displaying live caught counter with custom emoji."""
 
     def __init__(self, count: int, noun: str = "Ban") -> None:
         super().__init__(timeout=None)
@@ -432,7 +509,7 @@ class HoneypotCounterView(discord.ui.View):
         self.add_item(
             discord.ui.Button(
                 label=f"{count} {label_word} Caught" if noun == "Caught" else f"{count} {label_word}",
-                emoji=TIMER,
+                emoji=ZCOUNTING,
                 style=discord.ButtonStyle.secondary,
                 disabled=True,
             )
@@ -448,15 +525,98 @@ class HoneypotRejoinView(discord.ui.View):
             discord.ui.Button(
                 label=f"Rejoin {guild_name}"[:80],
                 url=invite_url,
+                emoji=XYPHERLINKS,
                 style=discord.ButtonStyle.link,
             )
         )
 
 
+class HoneypotControlView(discord.ui.View):
+    """Interactive staff quick-control panel for managing the Honeypot live."""
+
+    def __init__(self, cog: "Honeypot", guild_id: int, armed: bool, dm_reinvite: bool) -> None:
+        super().__init__(timeout=180)
+        self.cog = cog
+        self.guild_id = guild_id
+        self._sync_button_states(armed=armed, dm_reinvite=dm_reinvite)
+
+    def _sync_button_states(self, armed: bool, dm_reinvite: bool) -> None:
+        self.toggle_dm_btn.label = "DM Invite: ON" if dm_reinvite else "DM Invite: OFF"
+        self.toggle_dm_btn.style = discord.ButtonStyle.success if dm_reinvite else discord.ButtonStyle.secondary
+        self.toggle_dm_btn.emoji = ENABLE if dm_reinvite else DISABLE
+        self.deactivate_btn.disabled = not armed
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        perms = getattr(interaction.user, "guild_permissions", None)
+        if perms and (perms.administrator or perms.manage_guild):
+            return True
+        await interaction.response.send_message(
+            f"{DENIED} **Insufficient Permissions:** You need **Manage Server** (`manage_guild`) to control Honeypot.",
+            ephemeral=True,
+        )
+        return False
+
+    @discord.ui.button(label="DM Invite: OFF", style=discord.ButtonStyle.secondary, emoji=DISABLE)
+    async def toggle_dm_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cfg = await self.cog.db.get_config(self.guild_id)
+        cfg.dm_reinvite = not cfg.dm_reinvite
+        await self.cog.db.save_config(cfg)
+        await self.cog._refresh_trap_message(interaction.guild, cfg=cfg, immediate=True)
+        self._sync_button_states(armed=cfg.is_armed, dm_reinvite=cfg.dm_reinvite)
+        incidents = await self.cog.db.get_recent_incidents(self.guild_id, limit=5)
+        await interaction.response.edit_message(
+            embed=build_honeypot_status_embed(interaction.guild, cfg, incidents),
+            view=self,
+        )
+
+    @discord.ui.button(label="Cycle Action", style=discord.ButtonStyle.primary, emoji=XYPHERHAMMER)
+    async def cycle_action_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cfg = await self.cog.db.get_config(self.guild_id)
+        idx = VALID_ACTIONS.index(cfg.action) if cfg.action in VALID_ACTIONS else 0
+        cfg.action = VALID_ACTIONS[(idx + 1) % len(VALID_ACTIONS)]
+        await self.cog.db.save_config(cfg)
+        await self.cog._refresh_trap_message(interaction.guild, cfg=cfg, immediate=True)
+        self._sync_button_states(armed=cfg.is_armed, dm_reinvite=cfg.dm_reinvite)
+        incidents = await self.cog.db.get_recent_incidents(self.guild_id, limit=5)
+        await interaction.response.edit_message(
+            embed=build_honeypot_status_embed(interaction.guild, cfg, incidents),
+            view=self,
+        )
+
+    @discord.ui.button(label="Preview Trap", style=discord.ButtonStyle.secondary, emoji=ZSAFE)
+    async def preview_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        cfg = await self.cog.db.get_config(self.guild_id)
+        trap_embed = build_honeypot_embed(interaction.guild, cfg)
+        sample_invite = (
+            (cfg.custom_invite_url or "https://discord.gg/example-recovery")
+            if (cfg.action == "ban" and cfg.dm_reinvite)
+            else None
+        )
+        dm_embed = build_honeypot_dm_embed(
+            interaction.guild,
+            cfg,
+            action_taken=cfg.action,
+            unbanned=bool(cfg.action == "ban" and cfg.dm_reinvite),
+            invite_url=sample_invite,
+        )
+        await interaction.response.send_message(
+            content=f"{INFO} **Honeypot Dry-Run Preview** (Trap Embed + Offender DM):",
+            embeds=[trap_embed, dm_embed],
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="Deactivate & Delete", style=discord.ButtonStyle.danger, emoji=DELETE_ALT1)
+    async def deactivate_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        embed, _ = await self.cog._perform_deactivate(interaction.guild, actor=interaction.user)
+        cfg = await self.cog.db.get_config(self.guild_id)
+        self._sync_button_states(armed=cfg.is_armed, dm_reinvite=cfg.dm_reinvite)
+        await interaction.response.edit_message(embed=embed, view=self)
+
+
 # ── Main Honeypot Cog ──────────────────────────────────────────────
 
 class Honeypot(commands.Cog):
-    """Automated Honeypot Security Trap Cog (Ban, Auto-Unban + Invite DM, Timeout, Kick & Staff Logs)."""
+    """Automated Honeypot Security Trap Cog (/honeypot activate & deactivate, Auto-Ban, Invite DM, Logs & Panel)."""
 
     def __init__(self, bot: Any, db_path: str = "db/honeypot.db"):
         self.bot = bot
@@ -480,11 +640,11 @@ class Honeypot(commands.Cog):
         if isinstance(orig, commands.MissingPermissions):
             missing = format_permission_list(orig.missing_permissions)
             embed = discord.Embed(
-                title=f"{ZWARNING} Insufficient Permissions",
+                title=f"{DENIED} Insufficient Permissions",
                 description=(
-                    f"You don't have enough permissions to run `{ctx.command.qualified_name}`.\n"
-                    f"**Missing Permission(s):** {missing}\n\n"
-                    "Ask a server administrator to grant you these permissions."
+                    f"{ZWARNING} You don't have enough permissions to run `{ctx.command.qualified_name}`.\n"
+                    f"{ZARROW} **Missing Permission(s):** {missing}\n\n"
+                    f"{HEADMOD} Ask a server administrator to grant you these permissions."
                 ),
                 color=0xF59E0B,
                 timestamp=discord.utils.utcnow(),
@@ -497,9 +657,9 @@ class Honeypot(commands.Cog):
             embed = discord.Embed(
                 title=f"{CROSS} Bot Missing Permissions",
                 description=(
-                    f"I need the following Discord permission(s) to run `{ctx.command.qualified_name}`:\n"
-                    f"**Missing Bot Permission(s):** {missing}\n\n"
-                    "Update my role permissions in Server Settings and try again."
+                    f"{ZWARNING} I need the following Discord permission(s) to run `{ctx.command.qualified_name}`:\n"
+                    f"{ZARROW} **Missing Bot Permission(s):** {missing}\n\n"
+                    f"{ZSETTINGS} Update my role permissions in Server Settings and try again."
                 ),
                 color=0xEF4444,
                 timestamp=discord.utils.utcnow(),
@@ -600,19 +760,19 @@ class Honeypot(commands.Cog):
         if log_ch is None or not hasattr(log_ch, "send"):
             return
 
-        status_bits = [f"Action: `{action_taken.upper()}` ({'Succeeded' if punished else 'Failed'})"]
+        status_bits = [f"{XYPHERHAMMER} Action: `{action_taken.upper()}` ({TICK if punished else CROSS})"]
         if unbanned:
-            status_bits.append("Auto-Unbanned: `YES`")
-        status_bits.append(f"DM Sent: `{'YES' if dm_sent else 'NO'}`")
+            status_bits.append(f"{UNLOCK} Auto-Unbanned: `YES`")
+        status_bits.append(f"{INFO} DM Sent: `{'YES' if dm_sent else 'NO'}`")
         if invite_url:
-            status_bits.append("Recovery Invite: `YES`")
+            status_bits.append(f"{XYPHERLINKS} Recovery Invite: `YES`")
 
         embed = discord.Embed(
-            title=f"{ZBAN} Honeypot Triggered — {getattr(member, 'display_name', str(member))}",
+            title=f"{_37496ALERT} Honeypot Triggered — {getattr(member, 'display_name', str(member))}",
             description=(
-                f"**Member:** {getattr(member, 'mention', str(member))} (`{getattr(member, 'id', 0)}`)\n"
-                f"**Trap Channel:** <#{cfg.channel_id}>\n"
-                f"**Outcome:** {' • '.join(status_bits)}"
+                f"{ZARROW} **Member:** {getattr(member, 'mention', str(member))} (`{getattr(member, 'id', 0)}`)\n"
+                f"{CHANNEL} **Trap Channel:** <#{cfg.channel_id}>\n"
+                f"{ZSAFE} **Outcome:** {' • '.join(status_bits)}"
             ),
             color=0x10B981 if punished else 0xEF4444,
             timestamp=discord.utils.utcnow(),
@@ -626,6 +786,81 @@ class Honeypot(commands.Cog):
             await log_ch.send(embed=embed)
         except (discord.Forbidden, discord.HTTPException):
             pass
+
+    async def _perform_deactivate(self, guild: Any, actor: Any) -> Tuple[discord.Embed, bool]:
+        """Core deactivate flow: turns off honeypot system AND deletes the honeypot channel."""
+        cfg = await self.db.get_config(guild.id)
+        target_channel = guild.get_channel(int(cfg.channel_id)) if cfg.channel_id else None
+
+        # Also check for an orphaned 🍯-honeypot channel if DB wasn't pointing to one
+        if target_channel is None and not cfg.channel_id:
+            for ch in getattr(guild, "text_channels", None) or getattr(guild, "channels", []):
+                if getattr(ch, "name", "") == HONEYPOT_CHANNEL_NAME:
+                    target_channel = ch
+                    break
+
+        if not cfg.channel_id and target_channel is None:
+            return (
+                discord.Embed(
+                    title=f"{INFO} Honeypot Already Inactive",
+                    description=(
+                        f"{DISABLE} There is no active honeypot trap or `{HONEYPOT_CHANNEL_NAME}` channel in this server.\n"
+                        f"{ZARROW} Run `/honeypot activate` to automatically create `{HONEYPOT_CHANNEL_NAME}` at the top and arm protection!"
+                    ),
+                    color=0x5865F2,
+                    timestamp=discord.utils.utcnow(),
+                ),
+                False,
+            )
+
+        old_ch_id = cfg.channel_id or getattr(target_channel, "id", None)
+        old_ch_name = getattr(target_channel, "name", None) or f"channel-{old_ch_id}"
+
+        # Always turn off the honeypot system in DB first
+        cfg.channel_id = None
+        cfg.message_id = None
+        await self.db.save_config(cfg)
+
+        deleted_ok = False
+        delete_note = ""
+        if target_channel is not None:
+            me = getattr(guild, "me", None)
+            guild_perms = getattr(me, "guild_permissions", None) if me else None
+            ch_perms = target_channel.permissions_for(me) if (me and callable(getattr(target_channel, "permissions_for", None))) else None
+            can_delete = True
+            if isinstance(guild_perms, discord.Permissions) and not (guild_perms.administrator or guild_perms.manage_channels):
+                if isinstance(ch_perms, discord.Permissions) and not ch_perms.manage_channels:
+                    can_delete = False
+            if not can_delete:
+                delete_note = (
+                    f"{ZWARNING} Honeypot system is now **OFF**, but I lacked **Manage Channels** (`manage_channels`) "
+                    f"to delete `#{old_ch_name}`. Please delete it manually or grant me `Manage Channels`."
+                )
+            else:
+                try:
+                    await target_channel.delete(reason=f"Xypher Honeypot deactivated by {actor}")
+                    deleted_ok = True
+                    delete_note = f"{DELETE_ALT1} Removed trap channel **`#{old_ch_name}`** cleanly."
+                except discord.NotFound:
+                    deleted_ok = True
+                    delete_note = f"{DELETE_ALT1} Trap channel **`#{old_ch_name}`** was already removed."
+                except (discord.Forbidden, discord.HTTPException) as exc:
+                    delete_note = f"{ZWARNING} Honeypot system is **OFF**, but deleting `#{old_ch_name}` failed: `{exc}`"
+        else:
+            delete_note = f"{INFO} Stored trap channel (`{old_ch_id}`) was already missing — config cleared cleanly."
+
+        embed = discord.Embed(
+            title=f"{DISABLE} Honeypot Deactivated",
+            description=(
+                f"{TICK} **Honeypot security trap system is now `OFF`.**\n"
+                f"{delete_note}\n\n"
+                f"{ZARROW} Want to re-enable protection anytime? Run **`/honeypot activate`**."
+            ),
+            color=0x10B981 if deleted_ok or target_channel is None else 0xF59E0B,
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.set_footer(text=f"{guild.name} Security • Xypher Honeypot")
+        return embed, deleted_ok
 
     async def handle_honeypot_message(self, message: Any) -> bool:
         """Core trap handler called on every guild message. Returns True if message was in trap channel."""
@@ -728,7 +963,6 @@ class Honeypot(commands.Cog):
                             delete_message_seconds=purge_secs,
                         )
                     except TypeError:
-                        # Compatibility fallback for mocks or older wrappers using member.ban()
                         await author.ban(reason="Triggered Xypher honeypot security trap channel")
                     punished = True
 
@@ -796,6 +1030,22 @@ class Honeypot(commands.Cog):
         except Exception as exc:
             logger.error("Unexpected error in honeypot listener: %s", exc)
 
+    @commands.Cog.listener("on_guild_channel_delete")
+    async def on_honeypot_channel_delete(self, channel: discord.abc.GuildChannel) -> None:
+        """Auto-disarm Honeypot in DB if someone manually deletes the active trap channel."""
+        guild = getattr(channel, "guild", None)
+        if guild is None:
+            return
+        try:
+            cfg = await self.db.get_config(guild.id)
+            if cfg.channel_id and cfg.channel_id == getattr(channel, "id", None):
+                cfg.channel_id = None
+                cfg.message_id = None
+                await self.db.save_config(cfg)
+                logger.info("Honeypot auto-disarmed in guild=%s because channel=%s was deleted.", guild.id, channel.id)
+        except Exception as exc:
+            logger.warning("Failed to auto-disarm honeypot after channel delete: %s", exc)
+
     # ── Hybrid Command Suite (/honeypot & ?honeypot) ───────────────
 
     @commands.hybrid_group(
@@ -807,39 +1057,202 @@ class Honeypot(commands.Cog):
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def honeypot(self, ctx: commands.Context) -> None:
-        """Honeypot Security Hub."""
+        """Honeypot Security Hub with Interactive Control Panel."""
         cfg = await self.db.get_config(ctx.guild.id)
         armed_str = f"{ENABLE} Armed in <#{cfg.channel_id}>" if cfg.is_armed else f"{DISABLE} Disarmed"
-        dm_str = f"{ENABLE} ON (ban → purge → unban + invite DM)" if cfg.dm_reinvite else f"{DISABLE} OFF (default)"
+        dm_str = f"{ENABLE} ON (ban {ZARROW} purge {ZARROW} unban + invite DM)" if cfg.dm_reinvite else f"{DISABLE} OFF (default)"
         embed = discord.Embed(
-            title=f"{ZWARNING} Xypher Honeypot Security Trap",
+            title=f"{_37496ALERT} Xypher Honeypot Security Trap",
             description=(
-                f"**Status:** {armed_str}\n"
-                f"**Action:** `{cfg.action.upper()}` (`{cfg.purge_hours}h` purge) • **Auto-Unban Invite DM:** {dm_str}\n\n"
-                "**Commands:**\n"
-                f"> `/honeypot set #channel` — Arm a trap channel & post the warning embed\n"
-                f"> `/honeypot off` — Disarm the trap channel\n"
-                f"> `/honeypot dm <on|off>` — Toggle auto-unban + server invite DM *(default: **OFF**)*\n"
-                f"> `/honeypot action <ban|timeout|kick>` — Choose trap punishment *(default: **ban**)*\n"
-                f"> `/honeypot log [#channel|off]` — Set staff mod-log channel for trap alerts\n"
-                f"> `/honeypot exempt <add|remove|list> [@role]` — Manage exempt roles\n"
-                f"> `/honeypot purge-hours <0-168>` — Hours of spam deleted when banning *(default: 24)*\n"
-                f"> `/honeypot invite <url|auto>` — Custom invite link or auto 1-use invite\n"
-                f"> `/honeypot status` • `/honeypot test` • `/honeypot reset`"
+                f"{ZSAFE} **Status:** {armed_str}\n"
+                f"{XYPHERHAMMER} **Action:** `{cfg.action.upper()}` (`{cfg.purge_hours}h` purge) • "
+                f"{XYPHERLINKS} **DM Invite:** {dm_str}\n\n"
+                f"{ARROWRED} **Quick One-Click Setup:**\n"
+                f"> {ZROCKET} `/honeypot activate` — Auto-create `{HONEYPOT_CHANNEL_NAME}` at the **top** & arm it!\n"
+                f"> {DELETE_ALT1} `/honeypot deactivate` — Turn **OFF** honeypot & **delete** the trap channel\n\n"
+                f"{ZSETTINGS} **All Commands:**\n"
+                f"> {CHANNEL} `/honeypot set #channel` — Arm an existing channel as the trap\n"
+                f"> {DISABLE} `/honeypot off` — Disarm without deleting the channel\n"
+                f"> {XYPHERLINKS} `/honeypot dm <on|off>` — Toggle auto-unban + server invite DM *(default: **OFF**)*\n"
+                f"> {XYPHERHAMMER} `/honeypot action <ban|timeout|kick>` — Choose punishment *(default: **ban**)*\n"
+                f"> {REDRULESBOOK} `/honeypot log [#channel]` — Set staff mod-log channel for alerts\n"
+                f"> {LOCK} `/honeypot exempt <add|remove|list> [@role]` — Manage exempt roles\n"
+                f"> {TIMER} `/honeypot purge-hours <0-168>` — Hours of spam deleted on ban *(default: 24)*\n"
+                f"> {THUNDER} `/honeypot invite <url|auto>` — Custom invite link or auto 1-use invite\n"
+                f"> {INFO} `/honeypot status` • `/honeypot test` • `/honeypot reset`"
             ),
             color=0xEF4444 if cfg.is_armed else 0x5865F2,
             timestamp=discord.utils.utcnow(),
         )
         embed.set_footer(text="Xypher Security • Honeypot Anti-Spam Protection")
+        view = HoneypotControlView(self, ctx.guild.id, armed=cfg.is_armed, dm_reinvite=cfg.dm_reinvite)
+        await ctx.send(embed=embed, view=view)
+
+    @honeypot.command(
+        name="activate",
+        aliases=["enable", "start", "setup"],
+        description="Create 🍯-honeypot at the very top of the server and arm the honeypot trap",
+    )
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def honeypot_activate(self, ctx: commands.Context) -> None:
+        """One-click activate: creates 🍯-honeypot at position 0 (top of server), arms it & posts the trap embed."""
+        cfg = await self.db.get_config(ctx.guild.id)
+
+        # If already armed AND that channel still exists, inform staff cleanly
+        if cfg.channel_id:
+            existing = ctx.guild.get_channel(int(cfg.channel_id))
+            if existing is not None:
+                embed = discord.Embed(
+                    title=f"{INFO} Honeypot Is Already Active",
+                    description=(
+                        f"{ENABLE} Your honeypot trap is already armed in {existing.mention}.\n"
+                        f"{ZARROW} Use `/honeypot status` to view live stats or `/honeypot deactivate` to turn it off and remove the channel."
+                    ),
+                    color=0x5865F2,
+                    timestamp=discord.utils.utcnow(),
+                )
+                embed.set_footer(text="Xypher Security • Honeypot")
+                await ctx.send(embed=embed)
+                return
+
+        # Verify required bot permissions upfront
+        me = ctx.guild.me
+        guild_perms = me.guild_permissions if me else discord.Permissions.none()
+        missing: List[str] = []
+        if not guild_perms.administrator:
+            if not guild_perms.manage_channels:
+                missing.append("manage_channels")
+            if not guild_perms.send_messages:
+                missing.append("send_messages")
+            if not guild_perms.embed_links:
+                missing.append("embed_links")
+            if not guild_perms.manage_messages:
+                missing.append("manage_messages")
+            if cfg.action == "ban" and not guild_perms.ban_members:
+                missing.append("ban_members")
+            elif cfg.action == "kick" and not guild_perms.kick_members:
+                missing.append("kick_members")
+            elif cfg.action == "timeout" and not guild_perms.moderate_members:
+                missing.append("moderate_members")
+
+        if missing:
+            await ctx.send(
+                embed=discord.Embed(
+                    title=f"{CROSS} Bot Missing Permissions",
+                    description=(
+                        f"{ZWARNING} I cannot activate the honeypot trap until you grant me:\n"
+                        f"{ZARROW} **Missing Permission(s):** {format_permission_list(missing)}"
+                    ),
+                    color=0xEF4444,
+                    timestamp=discord.utils.utcnow(),
+                )
+            )
+            return
+
+        # Build clean overwrites: everyone can view & type (to trap bots), no reactions/threads; bot has full control
+        overwrites: Dict[Any, discord.PermissionOverwrite] = {}
+        default_role = getattr(ctx.guild, "default_role", None)
+        if default_role is not None:
+            overwrites[default_role] = discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                read_message_history=True,
+                add_reactions=False,
+                create_public_threads=False,
+                create_private_threads=False,
+            )
+        if me is not None:
+            overwrites[me] = discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                embed_links=True,
+                manage_messages=True,
+                read_message_history=True,
+                manage_channels=True,
+            )
+
+        # Create 🍯-honeypot at the very top of the server (position=0, no category)
+        try:
+            channel = await ctx.guild.create_text_channel(
+                name=HONEYPOT_CHANNEL_NAME,
+                position=0,
+                category=None,
+                topic=HONEYPOT_CHANNEL_TOPIC,
+                overwrites=overwrites,
+                reason=f"Xypher Honeypot activated by {ctx.author}",
+            )
+            # Double-ensure top position 0 in case Discord placed it below other uncategorized channels
+            if getattr(channel, "position", 0) != 0 and hasattr(channel, "edit"):
+                try:
+                    await channel.edit(position=0, reason="Move Xypher Honeypot channel to top of server")
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            await ctx.send(
+                embed=discord.Embed(
+                    title=f"{CROSS} Failed to Create Trap Channel",
+                    description=f"{ZWARNING} Couldn't create `{HONEYPOT_CHANNEL_NAME}`: `{exc}`",
+                    color=0xEF4444,
+                )
+            )
+            return
+
+        _, _, noun = _action_summary(cfg)
+        try:
+            sent = await channel.send(
+                embed=build_honeypot_embed(ctx.guild, cfg),
+                view=HoneypotCounterView(cfg.caught_count, noun=noun),
+            )
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            await ctx.send(f"{CROSS} Created {channel.mention}, but couldn't post the trap embed: `{exc}`")
+            return
+
+        cfg.channel_id = channel.id
+        cfg.message_id = sent.id
+        await self.db.save_config(cfg)
+
+        dm_note = (
+            f"{ENABLE} **ON** *(ban {ZARROW} purge {ZARROW} unban + invite DM)*"
+            if cfg.dm_reinvite
+            else f"{DISABLE} **OFF** *(enable anytime with `/honeypot dm on`)*"
+        )
+        embed = discord.Embed(
+            title=f"{TADAA} Honeypot Activated & Armed!",
+            description=(
+                f"{TICK} Created {channel.mention} (`{HONEYPOT_CHANNEL_NAME}`) at the **very top** of **{ctx.guild.name}** "
+                f"and armed the automated security trap!\n\n"
+                f"{CHANNEL} **Trap Channel:** {channel.mention} *(Position #1 — Top)*\n"
+                f"{XYPHERHAMMER} **Punishment:** `{cfg.action.upper()}` (`{cfg.purge_hours}h` spam purge)\n"
+                f"{XYPHERLINKS} **DM Auto-Unban Invite:** {dm_note}\n"
+                f"{HEADMOD} **Staff Immune:** Admins & Moderators are automatically exempt\n\n"
+                f"{ZARROW} Run **`/honeypot deactivate`** anytime to turn it off and remove `{HONEYPOT_CHANNEL_NAME}`."
+            ),
+            color=0x10B981,
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.set_footer(text=f"{ctx.guild.name} Security • Xypher Automated Honeypot")
+        view = HoneypotControlView(self, ctx.guild.id, armed=True, dm_reinvite=cfg.dm_reinvite)
+        await ctx.send(embed=embed, view=view)
+
+    @honeypot.command(
+        name="deactivate",
+        aliases=["destroy", "uninstall"],
+        description="Turn off the honeypot system and delete the honeypot channel",
+    )
+    @commands.guild_only()
+    @commands.has_permissions(manage_guild=True)
+    async def honeypot_deactivate(self, ctx: commands.Context) -> None:
+        """Turn off the honeypot security system and delete the honeypot trap channel."""
+        embed, _ = await self._perform_deactivate(ctx.guild, actor=ctx.author)
         await ctx.send(embed=embed)
 
-    @honeypot.command(name="set", description="Arm a channel as the honeypot trap and post the warning embed")
+    @honeypot.command(name="set", description="Arm an existing channel as the honeypot trap and post the warning embed")
     @app_commands.describe(channel="Text channel to arm as the security trap")
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def honeypot_set(self, ctx: commands.Context, channel: discord.TextChannel) -> None:
-        """Arm a trap channel and verify all required bot permissions upfront."""
-        # Guard against accidentally arming an active AI chat channel
+        """Arm an existing trap channel and verify all required bot permissions upfront."""
         ai_cog = self.bot.get_cog("AI") if hasattr(self.bot, "get_cog") else None
         if ai_cog is not None and getattr(ai_cog, "chatbot_channels", {}).get(ctx.guild.id) == channel.id:
             await ctx.send(f"{CROSS} Pick another channel — {channel.mention} is the active AI chat channel.")
@@ -868,8 +1281,8 @@ class Honeypot(commands.Cog):
                 embed=discord.Embed(
                     title=f"{CROSS} Bot Missing Permissions",
                     description=(
-                        f"I cannot arm {channel.mention} until you grant me:\n"
-                        f"**Missing:** {format_permission_list(missing)}"
+                        f"{ZWARNING} I cannot arm {channel.mention} until you grant me:\n"
+                        f"{ZARROW} **Missing:** {format_permission_list(missing)}"
                     ),
                     color=0xEF4444,
                 )
@@ -891,23 +1304,24 @@ class Honeypot(commands.Cog):
         await self.db.save_config(cfg)
 
         dm_note = (
-            "Auto-Unban + Recovery Invite DM is **ON**."
+            f"{ENABLE} Auto-Unban + Recovery Invite DM is **ON**."
             if cfg.dm_reinvite
-            else "Auto-Unban + Recovery Invite DM is **OFF** (enable with `/honeypot dm on`)."
+            else f"{DISABLE} Auto-Unban + Recovery Invite DM is **OFF** (enable with `/honeypot dm on`)."
         )
         embed = discord.Embed(
             title=f"{TICK} Honeypot Armed",
             description=(
-                f"{channel.mention} is now an active **security trap**.\n"
-                f"**Punishment:** `{cfg.action.upper()}` (`{cfg.purge_hours}h` spam purge)\n"
-                f"**Recovery DM:** {dm_note}"
+                f"{ZSAFE} {channel.mention} is now an active **security trap**.\n"
+                f"{XYPHERHAMMER} **Punishment:** `{cfg.action.upper()}` (`{cfg.purge_hours}h` spam purge)\n"
+                f"{XYPHERLINKS} **Recovery DM:** {dm_note}"
             ),
             color=0x10B981,
             timestamp=discord.utils.utcnow(),
         )
+        embed.set_footer(text=f"{ctx.guild.name} Security • Xypher Honeypot")
         await ctx.send(embed=embed)
 
-    @honeypot.command(name="off", aliases=["disable", "disarm"], description="Disarm the active honeypot trap channel")
+    @honeypot.command(name="off", aliases=["disable", "disarm"], description="Disarm the active honeypot trap without deleting the channel")
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def honeypot_off(self, ctx: commands.Context) -> None:
@@ -919,7 +1333,17 @@ class Honeypot(commands.Cog):
         cfg.channel_id = None
         cfg.message_id = None
         await self.db.save_config(cfg)
-        await ctx.send(f"{TICK} Honeypot disarmed for <#{old_ch}>. Typing there will no longer trigger any action.")
+        await ctx.send(
+            embed=discord.Embed(
+                title=f"{DISABLE} Honeypot Disarmed",
+                description=(
+                    f"{TICK} Honeypot disarmed for <#{old_ch}>. Typing there will no longer trigger any action.\n"
+                    f"{ZARROW} Want to also delete the channel next time? Use **`/honeypot deactivate`**."
+                ),
+                color=0x5865F2,
+                timestamp=discord.utils.utcnow(),
+            )
+        )
 
     @honeypot.command(
         name="dm",
@@ -950,11 +1374,11 @@ class Honeypot(commands.Cog):
         if enabled:
             desc = (
                 f"{ENABLE} **Honeypot Auto-Unban + Invite DM is now `ON`.**\n\n"
-                "When a non-staff member messages in the trap channel:\n"
-                f"1. {DELETE_ALT1} Their message is deleted immediately\n"
-                f"2. {XYPHERLINKS} Xypher sends them a **DM with security recovery steps + a server invite link**\n"
-                f"3. {ZBAN} Xypher **bans** them (purging their last `{cfg.purge_hours}h` of spam across the server)\n"
-                f"4. {TICK} Xypher **immediately unbans** them so they can rejoin using the invite once their account is safe!"
+                f"{ARROWRED} **When a non-staff member messages in the trap channel:**\n"
+                f"{ZARROW} **1.** {DELETE_ALT1} Their message is deleted immediately\n"
+                f"{ZARROW} **2.** {XYPHERLINKS} Xypher sends them a **DM with security recovery steps + a server invite link**\n"
+                f"{ZARROW} **3.** {ZBAN} Xypher **bans** them (purging their last `{cfg.purge_hours}h` of spam across the server)\n"
+                f"{ZARROW} **4.** {UNLOCK} Xypher **immediately unbans** them so they can rejoin once their account is safe!"
             )
             if cfg.action != "ban":
                 desc += f"\n\n{ZWARNING} *Note: Current action is `{cfg.action}`. Run `/honeypot action ban` for the ban + unban + invite flow.*"
@@ -962,7 +1386,7 @@ class Honeypot(commands.Cog):
         else:
             desc = (
                 f"{DISABLE} **Honeypot Auto-Unban + Invite DM is now `OFF` (default).**\n\n"
-                "Members banned by the trap channel will **remain banned** and will NOT receive an auto-unban or server invite link."
+                f"{LOCK} Members banned by the trap channel will **remain banned** and will NOT receive an auto-unban or server invite link."
             )
             color = 0x5865F2
 
@@ -972,6 +1396,7 @@ class Honeypot(commands.Cog):
             color=color,
             timestamp=discord.utils.utcnow(),
         )
+        embed.set_footer(text=f"{ctx.guild.name} Security • Xypher Honeypot")
         await ctx.send(embed=embed)
 
     @honeypot.command(name="action", description="Set punishment action when someone types in the honeypot (ban, timeout, kick)")
@@ -994,7 +1419,7 @@ class Honeypot(commands.Cog):
         cfg.action = chosen
         await self.db.save_config(cfg)
         await self._refresh_trap_message(ctx.guild, cfg=cfg, immediate=True)
-        await ctx.send(f"{TICK} Honeypot punishment action set to **`{chosen.upper()}`**.")
+        await ctx.send(f"{TICK} {XYPHERHAMMER} Honeypot punishment action set to **`{chosen.upper()}`**.")
 
     @honeypot.command(name="log", description="Set or disable the staff log channel for honeypot alerts")
     @app_commands.describe(channel="Log channel (omit to disable logging)")
@@ -1005,9 +1430,9 @@ class Honeypot(commands.Cog):
         cfg.log_channel_id = channel.id if channel else None
         await self.db.save_config(cfg)
         if channel:
-            await ctx.send(f"{TICK} Honeypot security logs will now be sent to {channel.mention}.")
+            await ctx.send(f"{TICK} {REDRULESBOOK} Honeypot security logs will now be sent to {channel.mention}.")
         else:
-            await ctx.send(f"{TICK} Honeypot logging disabled.")
+            await ctx.send(f"{DISABLE} Honeypot logging disabled.")
 
     @honeypot.command(name="purge-hours", aliases=["purgehours"], description="Set how many hours of messages to delete on ban (0-168)")
     @app_commands.describe(hours="Hours of spam to purge across the server (0 = none, 24 = 1 day, 168 = 7 days)")
@@ -1021,7 +1446,7 @@ class Honeypot(commands.Cog):
         cfg.purge_hours = hours
         await self.db.save_config(cfg)
         await self._refresh_trap_message(ctx.guild, cfg=cfg, immediate=True)
-        await ctx.send(f"{TICK} Honeypot ban message-purge window set to **`{hours}` hour(s)**.")
+        await ctx.send(f"{TICK} {TIMER} Honeypot ban message-purge window set to **`{hours}` hour(s)**.")
 
     @honeypot.command(name="invite", description="Set a custom server invite link for `/honeypot dm on`, or `auto` for 1-use invites")
     @app_commands.describe(url="Invite URL (https://discord.gg/...) or `auto`")
@@ -1033,14 +1458,16 @@ class Honeypot(commands.Cog):
         if clean.lower() in ("auto", "default", "clear", "none"):
             cfg.custom_invite_url = None
             await self.db.save_config(cfg)
-            await ctx.send(f"{TICK} Honeypot will now automatically generate a fresh **1-use 24h invite link** when `/honeypot dm on` triggers.")
+            await ctx.send(
+                f"{TICK} {XYPHERLINKS} Honeypot will now automatically generate a fresh **1-use 24h invite link** when `/honeypot dm on` triggers."
+            )
             return
         if not _INVITE_URL_RE.match(clean):
             await ctx.send(f"{CROSS} Provide a valid Discord invite URL (e.g. `https://discord.gg/yourcode`) or `auto`.")
             return
         cfg.custom_invite_url = clean
         await self.db.save_config(cfg)
-        await ctx.send(f"{TICK} Custom honeypot recovery invite URL saved.")
+        await ctx.send(f"{TICK} {XYPHERLINKS} Custom honeypot recovery invite URL saved.")
 
     @honeypot.command(name="exempt", description="Add, remove, or list roles exempt from the honeypot trap")
     @app_commands.describe(mode="add | remove | list", role="Role to exempt/unexempt")
@@ -1060,70 +1487,23 @@ class Honeypot(commands.Cog):
             if role.id not in cfg.exempt_role_ids:
                 cfg.exempt_role_ids.append(role.id)
                 await self.db.save_config(cfg)
-            await ctx.send(f"{TICK} {role.mention} is now **exempt** from the honeypot trap.")
+            await ctx.send(f"{TICK} {LOCK} {role.mention} is now **exempt** from the honeypot trap.")
         elif op in ("remove", "del"):
             cfg.exempt_role_ids = [rid for rid in cfg.exempt_role_ids if rid != role.id]
             await self.db.save_config(cfg)
-            await ctx.send(f"{TICK} Removed {role.mention} from honeypot exemptions.")
+            await ctx.send(f"{TICK} {UNLOCK} Removed {role.mention} from honeypot exemptions.")
         else:
             await ctx.send(f"{INFO} Usage: `/honeypot exempt add @role`, `/honeypot exempt remove @role`, or `/honeypot exempt list`.")
 
-    @honeypot.command(name="status", description="Show honeypot configuration, stats, and recent caught incidents")
+    @honeypot.command(name="status", description="Show honeypot configuration, stats, recent incidents & interactive controls")
     @commands.guild_only()
     @commands.has_permissions(manage_guild=True)
     async def honeypot_status(self, ctx: commands.Context) -> None:
         cfg = await self.db.get_config(ctx.guild.id)
         incidents = await self.db.get_recent_incidents(ctx.guild.id, limit=5)
-
-        embed = discord.Embed(
-            title=f"{ZSAFE} Honeypot Status — {ctx.guild.name}",
-            color=0x10B981 if cfg.is_armed else 0xF59E0B,
-            timestamp=discord.utils.utcnow(),
-        )
-        embed.add_field(
-            name=f"{CHANNEL} Trap Channel",
-            value=f"<#{cfg.channel_id}>" if cfg.channel_id else "`Not armed`",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{ZBAN} Action",
-            value=f"`{cfg.action.upper()}` (`{cfg.purge_hours}h` purge)",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{XYPHERLINKS} DM Auto-Unban Invite",
-            value=f"{ENABLE} `ON`" if cfg.dm_reinvite else f"{DISABLE} `OFF` *(default)*",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{ONLINE} Total Caught",
-            value=f"**{cfg.caught_count}**",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{INFO} Log Channel",
-            value=f"<#{cfg.log_channel_id}>" if cfg.log_channel_id else "`Disabled`",
-            inline=True,
-        )
-        embed.add_field(
-            name=f"{ZROCKET} Invite Source",
-            value="`Custom URL`" if cfg.custom_invite_url else "`Auto 1-use (24h)`",
-            inline=True,
-        )
-        if cfg.exempt_role_ids:
-            embed.add_field(
-                name=f"{LOCK} Exempt Roles",
-                value=", ".join(f"<@&{rid}>" for rid in cfg.exempt_role_ids[:15])[:1024],
-                inline=False,
-            )
-        if incidents:
-            lines = []
-            for inc in incidents:
-                unban_tag = " → Unbanned+Invite" if inc["unbanned"] else ""
-                lines.append(f"• `{inc['username']}` (`{inc['user_id']}`) — `{inc['action_taken']}`{unban_tag}")
-            embed.add_field(name=f"{TIMER} Recent Incidents", value="\n".join(lines)[:1024], inline=False)
-        embed.set_footer(text="Xypher Security • Automated Honeypot")
-        await ctx.send(embed=embed)
+        embed = build_honeypot_status_embed(ctx.guild, cfg, incidents)
+        view = HoneypotControlView(self, ctx.guild.id, armed=cfg.is_armed, dm_reinvite=cfg.dm_reinvite)
+        await ctx.send(embed=embed, view=view)
 
     @honeypot.command(name="test", description="Preview the trap channel embed and recovery DM embed without punishing anyone")
     @commands.guild_only()
@@ -1140,7 +1520,10 @@ class Honeypot(commands.Cog):
             unbanned=bool(cfg.action == "ban" and cfg.dm_reinvite),
             invite_url=sample_invite,
         )
-        await ctx.send(content=f"{INFO} **Honeypot Dry-Run Preview** (Trap Embed + Offender DM Embed):", embeds=[trap_embed, dm_embed])
+        await ctx.send(
+            content=f"{XYPHERSYS} **Honeypot Dry-Run Preview** (Trap Embed + Offender DM Embed):",
+            embeds=[trap_embed, dm_embed],
+        )
 
     @honeypot.command(name="reset", description="Reset the honeypot caught counter and clear incident history")
     @commands.guild_only()
@@ -1151,7 +1534,7 @@ class Honeypot(commands.Cog):
         await self.db.save_config(cfg)
         await self.db.clear_incidents(ctx.guild.id)
         await self._refresh_trap_message(ctx.guild, cfg=cfg, immediate=True)
-        await ctx.send(f"{TICK} Honeypot counter reset to `0` and incident history cleared.")
+        await ctx.send(f"{TICK} {ZCOUNTING} Honeypot counter reset to `0` and incident history cleared.")
 
 
 async def setup(bot: commands.Bot) -> None:

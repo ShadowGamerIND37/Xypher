@@ -7,7 +7,8 @@
 # ║            © 2026 ShadowGamerIND — All Rights Reserved           ║
 # ║                                                                  ║
 # ║   Xypher Bot-Owner Global DM Broadcast Cog (/dmall)              ║
-# ║   Owner-Only • Cross-Server Dedup • Paced • Confirm • Stop UI    ║
+# ║   Owner-Only • Cross-Server Dedup • Test DM • Pause/Resume •     ║
+# ║   Custom Title & Banner • Live Stats • Safety Circuit-Breakers   ║
 # ║                                                                  ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
@@ -15,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import discord
@@ -22,13 +25,44 @@ from discord import app_commands
 from discord.ext import commands
 
 from utils.config import BRAND_NAME, OWNER_IDS
-from utils.emoji import CAST, CROSS, KING, MESSAGE, TICK, ZBAN, ZWARNING
+from utils.emoji import (
+    ARROWRED,
+    BLACKCROWN,
+    CAST,
+    CROSS,
+    DENIED,
+    INFO,
+    KING,
+    LOADING,
+    LOCK,
+    MESSAGE,
+    ONLINE,
+    RED_BUTTON,
+    STAR_ALT1,
+    TADAA,
+    TICK,
+    TIME,
+    TIMER_ALT1,
+    XYPHER_GLOBAL,
+    XYPHER_OWNER,
+    XYPHERSYS,
+    ZARROW,
+    ZCOUNTING,
+    ZHUMAN,
+    ZPAUSE,
+    ZPEOPLE,
+    ZPLAY,
+    ZROCKET,
+    ZWARNING,
+    _37496ALERT,
+)
 
 logger = logging.getLogger("xypher.dmall")
 
 DM_ALL_DELAY_SECONDS: float = 3.0
 DM_ALL_PROGRESS_INTERVAL: int = 20
 DM_ALL_MAX_CONSECUTIVE_ERRORS: int = 5
+_HTTPS_URL_RE = re.compile(r"^https?://[^\s<>\"']+$", re.IGNORECASE)
 
 
 async def is_bot_owner(bot: Any, user: Any) -> bool:
@@ -84,12 +118,66 @@ def collect_global_recipients(
     return recipients, len(guilds)
 
 
+def collect_global_reach_stats(bot: Any, exclude_user_id: Optional[int] = None) -> Dict[str, int]:
+    """Calculate global cross-server reach statistics including deduplication savings."""
+    bot_user_id = getattr(getattr(bot, "user", None), "id", None)
+    guilds = list(getattr(bot, "guilds", []) or [])
+    total_human_slots = 0
+    seen_ids: Set[int] = set()
+    for guild in guilds:
+        for member in getattr(guild, "members", []) or []:
+            mid = getattr(member, "id", None)
+            if mid is None or getattr(member, "bot", False):
+                continue
+            if mid == bot_user_id or (exclude_user_id is not None and mid == exclude_user_id):
+                continue
+            total_human_slots += 1
+            seen_ids.add(mid)
+    unique_count = len(seen_ids)
+    return {
+        "guild_count": len(guilds),
+        "total_human_slots": total_human_slots,
+        "unique_users": unique_count,
+        "duplicates_avoided": max(0, total_human_slots - unique_count),
+    }
+
+
+def _format_duration(seconds: float) -> str:
+    secs = max(0, int(round(seconds)))
+    if secs < 60:
+        return f"{secs}s"
+    mins, rem = divmod(secs, 60)
+    if mins < 60:
+        return f"{mins}m {rem}s"
+    hrs, rem_m = divmod(mins, 60)
+    return f"{hrs}h {rem_m}m"
+
+
 def _progress_bar(done: int, total: int, width: int = 12) -> str:
     if total <= 0:
         return f"`{'█' * width}` **100%**"
     ratio = max(0.0, min(1.0, done / total))
     filled = int(round(ratio * width))
     return f"`{'█' * filled}{'░' * (width - filled)}` **{int(round(ratio * 100))}%**"
+
+
+def build_broadcast_dm_embed(
+    text: str,
+    title: Optional[str] = None,
+    image_url: Optional[str] = None,
+) -> discord.Embed:
+    """Build the formatted DM announcement embed delivered to users."""
+    clean_title = (title or f"Announcement from {BRAND_NAME}").strip()
+    embed = discord.Embed(
+        title=f"{CAST} {clean_title}"[:256],
+        description=text[:4000],
+        color=0x5865F2,
+        timestamp=discord.utils.utcnow(),
+    )
+    if image_url and _HTTPS_URL_RE.match(image_url.strip()):
+        embed.set_image(url=image_url.strip())
+    embed.set_footer(text=f"Global Announcement • {BRAND_NAME} Official")
+    return embed
 
 
 def build_dm_all_progress_embed(
@@ -101,29 +189,47 @@ def build_dm_all_progress_embed(
     guild_count: int,
     note: str = "",
     color: int = 0x5865F2,
+    elapsed_seconds: Optional[float] = None,
+    delay_seconds: float = DM_ALL_DELAY_SECONDS,
+    paused: bool = False,
 ) -> discord.Embed:
     processed = sent + closed + failed
-    description = (
-        f"{_progress_bar(processed, total)} (`{processed}/{total}`)\n\n"
-        f"{TICK} **Sent:** `{sent}`\n"
-        f"{ZWARNING} **DMs Closed:** `{closed}`\n"
-        f"{CROSS} **Failed:** `{failed}`\n"
-        f"{CAST} **Servers Scanned:** `{guild_count}` • **Unique Users:** `{total}`"
-    )
+    delivery_rate = int(round((sent / processed) * 100)) if processed > 0 else 0
+    remaining = max(0, total - processed)
+    eta_text = _format_duration(remaining * delay_seconds) if remaining > 0 else "0s"
+
+    lines = [
+        f"{_progress_bar(processed, total)} (`{processed}/{total}`)",
+        "",
+        f"{TICK} **Delivered:** `{sent}` *(Delivery Rate: `{delivery_rate}%`)*",
+        f"{LOCK} **DMs Closed:** `{closed}`",
+        f"{CROSS} **Failed:** `{failed}`",
+        f"{XYPHER_GLOBAL} **Servers Scanned:** `{guild_count}` • {ZPEOPLE} **Unique Users:** `{total}`",
+    ]
+    timing_parts: List[str] = []
+    if elapsed_seconds is not None:
+        timing_parts.append(f"{TIME} **Elapsed:** `{_format_duration(elapsed_seconds)}`")
+    if remaining > 0 and not paused:
+        timing_parts.append(f"{TIMER_ALT1} **ETA:** `~{eta_text}`")
+    if paused:
+        timing_parts.append(f"{ZPAUSE} **Status:** `PAUSED`")
+    if timing_parts:
+        lines.append(" • ".join(timing_parts))
     if note:
-        description += f"\n\n> {note}"
+        lines.extend(["", f"> {note}"])
+
     embed = discord.Embed(
         title=title,
-        description=description,
+        description="\n".join(lines),
         color=color,
         timestamp=discord.utils.utcnow(),
     )
-    embed.set_footer(text=f"{BRAND_NAME} • Owner Global DM Broadcast")
+    embed.set_footer(text=f"{BRAND_NAME} • Bot Owner Global DM Broadcast")
     return embed
 
 
 class DMAllStopView(discord.ui.View):
-    """Stop button displayed while a global DM broadcast is running (Bot-Owner only)."""
+    """Pause/Resume + Stop controls displayed while a global DM broadcast is running (Bot-Owner only)."""
 
     def __init__(self, cog: "DMAll") -> None:
         super().__init__(timeout=None)
@@ -133,22 +239,39 @@ class DMAllStopView(discord.ui.View):
         if await is_bot_owner(self.cog.bot, interaction.user):
             return True
         await interaction.response.send_message(
-            f"{CROSS} **Insufficient Permissions:** Only the **Bot Owner** can stop a global DM broadcast.",
+            f"{DENIED} **Insufficient Permissions:** Only the **Bot Owner** can control a global DM broadcast.",
             ephemeral=True,
         )
         return False
 
-    @discord.ui.button(label="Stop Broadcast", style=discord.ButtonStyle.danger, emoji=ZBAN)
+    @discord.ui.button(label="Pause", style=discord.ButtonStyle.secondary, emoji=ZPAUSE)
+    async def toggle_pause(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.cog.is_paused = not self.cog.is_paused
+        if self.cog.is_paused:
+            button.label = "Resume"
+            button.style = discord.ButtonStyle.success
+            button.emoji = ZPLAY
+            msg = f"{ZPAUSE} Global DM broadcast **paused**. Click **Resume** anytime to continue."
+        else:
+            button.label = "Pause"
+            button.style = discord.ButtonStyle.secondary
+            button.emoji = ZPAUSE
+            msg = f"{ZPLAY} Global DM broadcast **resumed**!"
+        await interaction.response.edit_message(view=self)
+        await interaction.followup.send(msg, ephemeral=True)
+
+    @discord.ui.button(label="Stop Broadcast", style=discord.ButtonStyle.danger, emoji=RED_BUTTON)
     async def stop_sending(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         self.cog.stop_requested = True
+        self.cog.is_paused = False
         await interaction.response.send_message(
-            f"{ZWARNING} Stopping global DM broadcast after the current message...",
+            f"{_37496ALERT} Stopping global DM broadcast after the current message...",
             ephemeral=True,
         )
 
 
 class DMAllConfirmView(discord.ui.View):
-    """Confirmation prompt before launching a global DM broadcast (Bot-Owner only)."""
+    """Confirmation prompt with Test-DM-Self preview before launching a global DM broadcast (Bot-Owner only)."""
 
     def __init__(
         self,
@@ -157,6 +280,8 @@ class DMAllConfirmView(discord.ui.View):
         recipients: List[Any],
         guild_count: int,
         text: str,
+        title: Optional[str] = None,
+        image_url: Optional[str] = None,
     ) -> None:
         super().__init__(timeout=90)
         self.cog = cog
@@ -164,17 +289,19 @@ class DMAllConfirmView(discord.ui.View):
         self.recipients = recipients
         self.guild_count = guild_count
         self.text = text
+        self.title = title
+        self.image_url = image_url
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id == self.author_id and await is_bot_owner(self.cog.bot, interaction.user):
             return True
         await interaction.response.send_message(
-            f"{CROSS} Only the **Bot Owner** who initiated this command can confirm or cancel it.",
+            f"{DENIED} Only the **Bot Owner** who initiated this command can confirm, test, or cancel it.",
             ephemeral=True,
         )
         return False
 
-    @discord.ui.button(label="Send to All Users", style=discord.ButtonStyle.danger, emoji=MESSAGE)
+    @discord.ui.button(label="Send to All Users", style=discord.ButtonStyle.danger, emoji=ZROCKET)
     async def send_now(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.cog.is_running:
             await interaction.response.send_message(
@@ -184,14 +311,15 @@ class DMAllConfirmView(discord.ui.View):
             return
 
         self.cog.is_running = True
+        self.cog.is_paused = False
         self.cog.stop_requested = False
         self.stop()
         await interaction.response.edit_message(
             embed=discord.Embed(
-                title=f"{TICK} Global DM Broadcast Started",
+                title=f"{ZROCKET} Global DM Broadcast Launched!",
                 description=(
-                    f"Sending to **{len(self.recipients)}** unique user(s) across **{self.guild_count}** server(s).\n"
-                    "Live progress appears below — you can stop it at any time."
+                    f"{LOADING} Sending to **{len(self.recipients):,}** unique user(s) across **{self.guild_count}** server(s).\n"
+                    f"{ZARROW} Live progress & **Pause / Stop** controls appear below."
                 ),
                 color=0x10B981,
                 timestamp=discord.utils.utcnow(),
@@ -204,18 +332,36 @@ class DMAllConfirmView(discord.ui.View):
                 recipients=self.recipients,
                 guild_count=self.guild_count,
                 text=self.text,
+                title=self.title,
+                image_url=self.image_url,
             )
         )
         self.cog._active_task = task
         task.add_done_callback(lambda _: setattr(self.cog, "_active_task", None))
 
-    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="Test DM Myself", style=discord.ButtonStyle.primary, emoji=MESSAGE)
+    async def test_self(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        """Send a preview copy to the Bot Owner's own DMs before sending globally."""
+        dm_embed = build_broadcast_dm_embed(self.text, title=self.title, image_url=self.image_url)
+        try:
+            await interaction.user.send(embed=dm_embed)
+            await interaction.response.send_message(
+                f"{TICK} Sent a **test preview DM** to your inbox! Check how it looks, then click **Send to All Users**.",
+                ephemeral=True,
+            )
+        except (discord.Forbidden, discord.HTTPException):
+            await interaction.response.send_message(
+                f"{CROSS} Could not DM you — make sure your server DMs are open.",
+                ephemeral=True,
+            )
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary, emoji=CROSS)
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         self.stop()
         await interaction.response.edit_message(
             embed=discord.Embed(
                 title=f"{CROSS} Broadcast Cancelled",
-                description="Nothing was sent.",
+                description=f"{INFO} Cancelled cleanly — zero DMs were sent.",
                 color=0x64748B,
             ),
             view=None,
@@ -229,11 +375,14 @@ class DMAll(commands.Cog):
         self.bot = bot
         self.delay_seconds = delay_seconds
         self.is_running: bool = False
+        self.is_paused: bool = False
         self.stop_requested: bool = False
         self._active_task: Optional[asyncio.Task] = None
+        self._last_stats: Optional[Dict[str, Any]] = None
 
     async def cog_unload(self) -> None:
         self.stop_requested = True
+        self.is_paused = False
         if self._active_task is not None and not self._active_task.done():
             self._active_task.cancel()
 
@@ -243,11 +392,15 @@ class DMAll(commands.Cog):
         recipients: List[Any],
         guild_count: int,
         text: str,
+        title: Optional[str] = None,
+        image_url: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Deliver DMs sequentially with pacing, live progress updates, and safety circuit-breakers."""
+        """Deliver DMs sequentially with pacing, pause/resume, live progress updates, and safety circuit-breakers."""
         self.is_running = True
+        self.is_paused = False
         self.stop_requested = False
 
+        started_at = time.monotonic()
         total = len(recipients)
         sent = 0
         closed = 0
@@ -256,20 +409,21 @@ class DMAll(commands.Cog):
         stopped = False
         aborted = ""
 
-        dm_embed = discord.Embed(
-            title=f"{CAST} Announcement from {BRAND_NAME}"[:256],
-            description=text[:4000],
-            color=0x5865F2,
-            timestamp=discord.utils.utcnow(),
-        )
-        dm_embed.set_footer(text=f"Global announcement from {BRAND_NAME} Bot Owner")
+        dm_embed = build_broadcast_dm_embed(text=text, title=title, image_url=image_url)
 
         progress: Optional[Any] = None
         if channel is not None and hasattr(channel, "send"):
             try:
                 progress = await channel.send(
                     embed=build_dm_all_progress_embed(
-                        f"{MESSAGE} Sending Global DMs...", total, 0, 0, 0, guild_count
+                        f"{LOADING} Sending Global DMs...",
+                        total,
+                        0,
+                        0,
+                        0,
+                        guild_count,
+                        elapsed_seconds=0.0,
+                        delay_seconds=self.delay_seconds,
                     ),
                     view=DMAllStopView(self),
                 )
@@ -278,6 +432,10 @@ class DMAll(commands.Cog):
 
         try:
             for index, user in enumerate(recipients, start=1):
+                # Support live Pause / Resume cleanly
+                while self.is_paused and not self.stop_requested:
+                    await asyncio.sleep(0.5)
+
                 if self.stop_requested:
                     stopped = True
                     break
@@ -311,12 +469,15 @@ class DMAll(commands.Cog):
                     try:
                         await progress.edit(
                             embed=build_dm_all_progress_embed(
-                                f"{MESSAGE} Sending Global DMs...",
+                                f"{LOADING} Sending Global DMs...",
                                 total,
                                 sent,
                                 closed,
                                 failed,
                                 guild_count,
+                                elapsed_seconds=time.monotonic() - started_at,
+                                delay_seconds=self.delay_seconds,
+                                paused=self.is_paused,
                             )
                         )
                     except discord.HTTPException:
@@ -326,12 +487,23 @@ class DMAll(commands.Cog):
                     await asyncio.sleep(self.delay_seconds)
         finally:
             self.is_running = False
+            self.is_paused = False
             self.stop_requested = False
 
-        note = aborted or ("Stopped by Bot Owner." if stopped else "Finished cleanly.")
+        elapsed = time.monotonic() - started_at
+        note = (
+            f"{_37496ALERT} {aborted}"
+            if aborted
+            else (f"{ZWARNING} Stopped by Bot Owner." if stopped else f"{TADAA} Finished cleanly across all target servers!")
+        )
         final_color = 0xEF4444 if aborted else (0xF59E0B if stopped else 0x10B981)
+        final_title = (
+            f"{_37496ALERT} Global DM Broadcast Aborted"
+            if aborted
+            else (f"{ZWARNING} Global DM Broadcast Stopped" if stopped else f"{TADAA} Global DM Broadcast Finished")
+        )
         final_embed = build_dm_all_progress_embed(
-            f"{MESSAGE} Global DM Broadcast Finished",
+            final_title,
             total,
             sent,
             closed,
@@ -339,6 +511,8 @@ class DMAll(commands.Cog):
             guild_count,
             note=note,
             color=final_color,
+            elapsed_seconds=elapsed,
+            delay_seconds=self.delay_seconds,
         )
         if progress is not None:
             try:
@@ -351,7 +525,7 @@ class DMAll(commands.Cog):
             except discord.HTTPException:
                 pass
 
-        return {
+        result = {
             "total": total,
             "sent": sent,
             "closed": closed,
@@ -359,7 +533,10 @@ class DMAll(commands.Cog):
             "guild_count": guild_count,
             "stopped": stopped,
             "aborted": aborted,
+            "elapsed_seconds": round(elapsed, 2),
         }
+        self._last_stats = result
+        return result
 
     @commands.hybrid_command(
         name="dmall",
@@ -367,6 +544,8 @@ class DMAll(commands.Cog):
     )
     @app_commands.describe(
         message="Message to broadcast (use \\n for new lines, 1–1800 chars)",
+        title="Optional custom embed title for the announcement",
+        image_url="Optional banner image URL (https://...)",
         guild_id="Optional: limit broadcast to one server ID (leave blank for ALL servers)",
     )
     async def dm_all_command(
@@ -374,15 +553,17 @@ class DMAll(commands.Cog):
         ctx: commands.Context,
         *,
         message: str,
+        title: Optional[str] = None,
+        image_url: Optional[str] = None,
         guild_id: Optional[str] = None,
     ) -> None:
-        """Bot-Owner-Only global DM broadcast with confirmation preview and live stop button."""
+        """Bot-Owner-Only global DM broadcast with confirmation preview, self-test DM, pause/resume & stop controls."""
         if not await is_bot_owner(self.bot, ctx.author):
             embed = discord.Embed(
-                title=f"{CROSS} Insufficient Permissions — Bot Owner Only",
+                title=f"{DENIED} Insufficient Permissions — Bot Owner Only",
                 description=(
-                    f"{KING} The `dmall` global broadcast command is **strictly restricted to the Bot Owner**.\n"
-                    "Server administrators and regular users cannot run this command."
+                    f"{BLACKCROWN} The `dmall` global broadcast command is **strictly restricted to the Bot Owner**.\n"
+                    f"{ZWARNING} Server administrators and regular users cannot run this command."
                 ),
                 color=0xEF4444,
                 timestamp=discord.utils.utcnow(),
@@ -396,7 +577,18 @@ class DMAll(commands.Cog):
             await ctx.reply(
                 embed=discord.Embed(
                     title=f"{CROSS} Invalid Message Length",
-                    description="Message must be between **1** and **1,800** characters.",
+                    description=f"{ZWARNING} Message must be between **1** and **1,800** characters.",
+                    color=0xEF4444,
+                ),
+                mention_author=False,
+            )
+            return
+
+        if image_url and not _HTTPS_URL_RE.match(image_url.strip()):
+            await ctx.reply(
+                embed=discord.Embed(
+                    title=f"{CROSS} Invalid Image URL",
+                    description=f"{ZWARNING} `image_url` must start with `https://` or `http://`.",
                     color=0xEF4444,
                 ),
                 mention_author=False,
@@ -406,8 +598,11 @@ class DMAll(commands.Cog):
         if self.is_running:
             await ctx.reply(
                 embed=discord.Embed(
-                    title=f"{ZWARNING} Broadcast Already Running",
-                    description="A global DM broadcast is already in progress. Use the **Stop Broadcast** button or `dmallstop`.",
+                    title=f"{_37496ALERT} Broadcast Already Running",
+                    description=(
+                        f"{LOADING} A global DM broadcast is already in progress.\n"
+                        f"{ZARROW} Use the **Pause / Stop Broadcast** buttons or run `/dmallstop`."
+                    ),
                     color=0xF59E0B,
                 ),
                 mention_author=False,
@@ -430,31 +625,46 @@ class DMAll(commands.Cog):
             await ctx.reply(
                 embed=discord.Embed(
                     title=f"{ZWARNING} No Recipients Found",
-                    description="No eligible non-bot users were found across the target server(s).",
+                    description=f"{INFO} No eligible non-bot users were found across the target server(s).",
                     color=0xF59E0B,
                 ),
                 mention_author=False,
             )
             return
 
-        est_minutes = max(1, round((len(recipients) * self.delay_seconds) / 60))
+        est_duration = _format_duration(len(recipients) * self.delay_seconds)
         scope_label = f"server `{target_gid}`" if target_gid else f"**ALL {guild_count} server(s)**"
+        title_line = f"{STAR_ALT1} **Custom Title:** `{title.strip()}`\n" if title else ""
+        banner_line = f"{ZROCKET} **Banner Image:** Attached\n" if image_url else ""
+
         preview = discord.Embed(
-            title=f"{KING} Confirm Global DM Broadcast",
+            title=f"{BLACKCROWN} Confirm Global DM Broadcast",
             description=(
-                f"This will DM **{len(recipients):,}** unique user(s) across {scope_label} "
-                f"(estimated time: **~{est_minutes} min** at `{self.delay_seconds:g}s`/user).\n\n"
-                f"**Message Preview:**\n{text[:1000]}\n\n"
-                f"{ZWARNING} **Notice:** Mass DMs can trigger Discord rate limits. Users with closed DMs are "
-                "skipped automatically, and the broadcast auto-halts on `40003` or 5 consecutive errors."
+                f"{XYPHER_GLOBAL} **Scope:** {scope_label}\n"
+                f"{ZPEOPLE} **Unique Recipients:** **{len(recipients):,}** *(deduplicated across servers)*\n"
+                f"{TIMER_ALT1} **Estimated Time:** **~{est_duration}** (`{self.delay_seconds:g}s`/user)\n"
+                f"{title_line}{banner_line}\n"
+                f"{ARROWRED} **Message Preview:**\n{text[:1000]}\n\n"
+                f"{ZWARNING} **Safety Protections:** Closed DMs (`50007`) are skipped automatically, "
+                "you can **Test DM Myself** first, and delivery auto-halts on `40003` or 5 consecutive errors."
             ),
             color=0xF59E0B,
             timestamp=discord.utils.utcnow(),
         )
-        preview.set_footer(text=f"{BRAND_NAME} • Bot Owner Only • Deduplicated Across All Servers")
+        if image_url:
+            preview.set_thumbnail(url=image_url.strip())
+        preview.set_footer(text=f"{BRAND_NAME} • Bot Owner Only • Global Deduplicated Reach")
         await ctx.reply(
             embed=preview,
-            view=DMAllConfirmView(self, ctx.author.id, recipients, guild_count, text),
+            view=DMAllConfirmView(
+                self,
+                ctx.author.id,
+                recipients,
+                guild_count,
+                text,
+                title=title,
+                image_url=image_url,
+            ),
             mention_author=False,
             allowed_mentions=discord.AllowedMentions.none(),
         )
@@ -467,7 +677,7 @@ class DMAll(commands.Cog):
         """Emergency stop for an active global DM broadcast (Bot-Owner only)."""
         if not await is_bot_owner(self.bot, ctx.author):
             await ctx.reply(
-                f"{CROSS} **Insufficient Permissions:** Only the **Bot Owner** can run `dmallstop`.",
+                f"{DENIED} **Insufficient Permissions:** Only the **Bot Owner** can run `dmallstop`.",
                 mention_author=False,
             )
             return
@@ -475,7 +685,72 @@ class DMAll(commands.Cog):
             await ctx.reply(f"{ZWARNING} No global DM broadcast is currently running.", mention_author=False)
             return
         self.stop_requested = True
-        await ctx.reply(f"{TICK} Stop signal sent — the global DM broadcast will halt after the current message.", mention_author=False)
+        self.is_paused = False
+        await ctx.reply(
+            f"{TICK} {RED_BUTTON} Stop signal sent — the global DM broadcast will halt after the current message.",
+            mention_author=False,
+        )
+
+    @commands.hybrid_command(
+        name="dmallstats",
+        description="[Bot Owner Only] Preview global DM reach, deduplication savings & broadcast status",
+    )
+    async def dm_all_stats_command(self, ctx: commands.Context) -> None:
+        """Show global cross-server DM reach statistics without sending any DMs (Bot-Owner only)."""
+        if not await is_bot_owner(self.bot, ctx.author):
+            await ctx.reply(
+                f"{DENIED} **Insufficient Permissions:** Only the **Bot Owner** can run `dmallstats`.",
+                mention_author=False,
+            )
+            return
+
+        reach = collect_global_reach_stats(self.bot, exclude_user_id=ctx.author.id)
+        est = _format_duration(reach["unique_users"] * self.delay_seconds)
+        if self.is_running and self.is_paused:
+            live_status = f"{ZPAUSE} **PAUSED**"
+        elif self.is_running:
+            live_status = f"{LOADING} **BROADCASTING LIVE**"
+        else:
+            live_status = f"{ONLINE} **IDLE / READY**"
+
+        embed = discord.Embed(
+            title=f"{KING} Global DM Reach Dashboard — {BRAND_NAME}",
+            description=(
+                f"{XYPHERSYS} **Broadcast Engine:** {live_status}\n"
+                f"{XYPHER_OWNER} **Access Level:** Bot Owner Only"
+            ),
+            color=0x5865F2,
+            timestamp=discord.utils.utcnow(),
+        )
+        embed.add_field(
+            name=f"{XYPHER_GLOBAL} Total Servers",
+            value=f"**{reach['guild_count']:,}**",
+            inline=True,
+        )
+        embed.add_field(
+            name=f"{ZHUMAN} Unique Human Users",
+            value=f"**{reach['unique_users']:,}**",
+            inline=True,
+        )
+        embed.add_field(
+            name=f"{ZCOUNTING} Duplicates Prevented",
+            value=f"**{reach['duplicates_avoided']:,}**",
+            inline=True,
+        )
+        embed.add_field(
+            name=f"{TIMER_ALT1} Full Broadcast ETA",
+            value=f"`~{est}` (`{self.delay_seconds:g}s`/user)",
+            inline=True,
+        )
+        if self._last_stats:
+            ls = self._last_stats
+            embed.add_field(
+                name=f"{MESSAGE} Last Broadcast",
+                value=f"{TICK} `{ls['sent']}` sent • {LOCK} `{ls['closed']}` closed • {CROSS} `{ls['failed']}` failed",
+                inline=False,
+            )
+        embed.set_footer(text=f"{BRAND_NAME} • Owner Global Reach Analytics")
+        await ctx.reply(embed=embed, mention_author=False)
 
 
 async def setup(bot: commands.Bot) -> None:

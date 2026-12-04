@@ -63,10 +63,15 @@ class _FakeMember:
 
 
 class _FakeChannel:
-    def __init__(self, cid: int, name: str, invite_url: str = "https://discord.gg/recover123"):
+    def __init__(self, cid: int, name: str, invite_url: str = "https://discord.gg/recover123", position: int = 1):
         self.id = cid
         self.name = name
         self.mention = f"<#{cid}>"
+        self.position = position
+        self.topic = None
+        self.category = None
+        self.overwrites = {}
+        self.deleted = False
         self.sent: List[dict] = []
         self.invite_url = invite_url
         self.invites_created: List[dict] = []
@@ -78,6 +83,13 @@ class _FakeChannel:
         msg = SimpleNamespace(id=999000 + len(self.sent), content=content, embed=embed, view=view)
         self.sent.append({"content": content, "embed": embed, "view": view})
         return msg
+
+    async def edit(self, **kwargs):
+        if "position" in kwargs:
+            self.position = kwargs["position"]
+
+    async def delete(self, reason=None):
+        self.deleted = True
 
     async def create_invite(self, max_age=86400, max_uses=1, unique=True, reason=None):
         self.invites_created.append({"max_age": max_age, "max_uses": max_uses, "unique": unique})
@@ -94,22 +106,33 @@ class _FakeGuild:
         self.id = gid
         self.name = "Xypher Test Server"
         self.owner_id = 100
+        self.default_role = _FakeRole(1, "@everyone", 0)
         self.me = _FakeMember(999, "Xypher", discord.Permissions.all(), top_pos=50, bot=True)
-        self.general = _FakeChannel(200, "general")
-        self.trap = _FakeChannel(201, "trap-channel")
-        self.logs = _FakeChannel(202, "mod-logs")
+        self.general = _FakeChannel(200, "general", position=1)
+        self.trap = _FakeChannel(201, "trap-channel", position=2)
+        self.logs = _FakeChannel(202, "mod-logs", position=3)
         self.system_channel = self.general
         self.text_channels = [self.general, self.trap, self.logs]
         self.channels = self.text_channels
         self.banned: List[dict] = []
         self.unbanned: List[int] = []
         self.kicked: List[int] = []
+        self.created_channels: List[_FakeChannel] = []
 
     def get_channel(self, cid: int):
         for c in self.channels:
-            if c.id == cid:
+            if c.id == cid and not getattr(c, "deleted", False):
                 return c
         return None
+
+    async def create_text_channel(self, name, position=0, category=None, topic=None, overwrites=None, reason=None):
+        ch = _FakeChannel(500 + len(self.created_channels), name, position=position)
+        ch.category = category
+        ch.topic = topic
+        ch.overwrites = overwrites or {}
+        self.created_channels.append(ch)
+        self.text_channels.insert(0, ch)
+        return ch
 
     async def ban(self, user, reason=None, delete_message_seconds=0):
         self.banned.append({"user_id": user.id, "reason": reason, "delete_message_seconds": delete_message_seconds})
@@ -309,9 +332,68 @@ def test_honeypot_commands_conflict_free_and_wired_in_cogs_init():
                         all_triggers.extend(aliases)
 
     assert len(all_triggers) == len(set(all_triggers)), f"Duplicate honeypot command/alias: {all_triggers}"
-    for req in ("set", "off", "dm", "action", "log", "purge-hours", "invite", "exempt", "status", "test", "reset"):
+    for req in ("activate", "deactivate", "set", "off", "dm", "action", "log", "purge-hours", "invite", "exempt", "status", "test", "reset"):
         assert req in subcommands, f"Missing /honeypot {req}"
 
     init_src = (BOT_DIR / "cogs" / "__init__.py").read_text(encoding="utf-8")
     assert "from .commands.honeypot import Honeypot" in init_src
     assert "await bot.add_cog(Honeypot(bot))" in init_src
+
+
+@pytest.mark.asyncio
+async def test_honeypot_activate_creates_top_channel_and_deactivate_deletes_it(tmp_path):
+    cog = Honeypot(bot=SimpleNamespace(), db_path=str(tmp_path / "hp_act.db"))
+    guild = _FakeGuild()
+    admin = _FakeMember(101, "ServerAdmin", discord.Permissions.all(), top_pos=40)
+    sent_ctx: List[dict] = []
+
+    class _FakeCtx:
+        def __init__(self):
+            self.guild = guild
+            self.author = admin
+
+        async def send(self, content=None, embed=None, view=None, **kwargs):
+            sent_ctx.append({"content": content, "embed": embed, "view": view})
+
+    ctx = _FakeCtx()
+
+    # 1) /honeypot activate creates 🍯-honeypot at position 0 (top), posts trap embed & arms DB
+    await cog.honeypot_activate.callback(cog, ctx)
+    assert len(guild.created_channels) == 1
+    hp_ch = guild.created_channels[0]
+    assert hp_ch.name == "🍯-honeypot"
+    assert hp_ch.position == 0
+    assert hp_ch.category is None
+    assert len(hp_ch.sent) == 1
+    # Custom Xypher emojis used in trap embed + counter view
+    assert "<a:" in (hp_ch.sent[0]["embed"].title or "") or "<:" in (hp_ch.sent[0]["embed"].title or "")
+    assert hp_ch.sent[0]["view"] is not None
+
+    cfg = await cog.db.get_config(guild.id)
+    assert cfg.is_armed is True
+    assert cfg.channel_id == hp_ch.id
+    assert cfg.message_id == hp_ch.sent[0]["embed"] or isinstance(cfg.message_id, int)
+    assert "Honeypot Activated" in (sent_ctx[-1]["embed"].title or "")
+    assert sent_ctx[-1]["view"] is not None  # Interactive HoneypotControlView attached
+
+    # 2) Calling /honeypot activate again while active does NOT create duplicate channel
+    await cog.honeypot_activate.callback(cog, ctx)
+    assert len(guild.created_channels) == 1
+    assert "Already Active" in (sent_ctx[-1]["embed"].title or "")
+
+    # 3) /honeypot deactivate turns off honeypot system AND deletes 🍯-honeypot channel
+    await cog.honeypot_deactivate.callback(cog, ctx)
+    assert hp_ch.deleted is True
+    cfg_after = await cog.db.get_config(guild.id)
+    assert cfg_after.is_armed is False
+    assert cfg_after.channel_id is None
+    assert "Honeypot Deactivated" in (sent_ctx[-1]["embed"].title or "")
+
+    # 4) Manual channel deletion listener auto-disarms DB
+    await cog.honeypot_activate.callback(cog, ctx)
+    hp_ch2 = guild.created_channels[1]
+    hp_ch2.guild = guild
+    await cog.on_honeypot_channel_delete(hp_ch2)
+    cfg_auto = await cog.db.get_config(guild.id)
+    assert cfg_auto.is_armed is False
+    await cog.cog_unload()
