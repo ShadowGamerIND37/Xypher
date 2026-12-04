@@ -104,36 +104,76 @@ class DockerSandboxRunner:
         except Exception:
             pass
 
+    @staticmethod
+    async def _read_stream_bounded(
+        stream: Optional[asyncio.StreamReader],
+        max_bytes: int,
+    ) -> tuple[bytes, bool]:
+        """
+        Incrementally read from a subprocess pipe while strictly capping RAM usage to `max_bytes`.
+        Once `max_bytes` is reached, remaining bytes are drained in small chunks and discarded so
+        the child process never deadlocks on a full pipe and host memory stays bounded.
+        """
+        if stream is None:
+            return b"", False
+        buf = bytearray()
+        truncated = False
+        chunk_size = 8192
+        while True:
+            chunk = await stream.read(chunk_size)
+            if not chunk:
+                break
+            remaining = max_bytes - len(buf)
+            if remaining > 0:
+                buf.extend(chunk[:remaining])
+                if len(chunk) > remaining:
+                    truncated = True
+            else:
+                truncated = True
+        return bytes(buf), truncated
+
     async def _run_process(
         self,
         cmd: List[str],
         timeout_seconds: int,
         container_name: str,
     ) -> tuple[Optional[int], str, str, bool]:
-        """Spawn container subprocess, enforce hard timeout, and force-destroy container on timeout/cancel."""
+        """Spawn container subprocess, read bounded stdout/stderr, enforce hard timeout, and force-destroy container."""
+        # Cap raw bytes buffered per stream to avoid OOM from runaway container output
+        max_stream_bytes = max(16 * 1024, self.policy.max_output_chars * 4)
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        out_task = asyncio.create_task(self._read_stream_bounded(proc.stdout, max_stream_bytes))
+        err_task = asyncio.create_task(self._read_stream_bounded(proc.stderr, max_stream_bytes))
+        wait_task = asyncio.create_task(proc.wait())
+
         try:
-            raw_out, raw_err = await asyncio.wait_for(proc.communicate(), timeout=float(timeout_seconds))
-            return (
-                proc.returncode,
-                raw_out.decode("utf-8", errors="replace"),
-                raw_err.decode("utf-8", errors="replace"),
-                False,
+            (raw_out, out_trunc), (raw_err, err_trunc), returncode = await asyncio.wait_for(
+                asyncio.gather(out_task, err_task, wait_task),
+                timeout=float(timeout_seconds),
             )
+            out_str = raw_out.decode("utf-8", errors="replace")
+            err_str = raw_err.decode("utf-8", errors="replace")
+            if out_trunc:
+                out_str += "\n...[stdout truncated: output size limit exceeded]"
+            if err_trunc:
+                err_str += "\n...[stderr truncated: output size limit exceeded]"
+            return returncode, out_str, err_str, False
         except asyncio.TimeoutError:
             try:
                 proc.kill()
             except ProcessLookupError:
                 pass
             await self._force_remove_container(container_name)
-            try:
-                raw_out, raw_err = await asyncio.wait_for(proc.communicate(), timeout=2.0)
-            except Exception:
-                raw_out, raw_err = b"", b""
+            for t in (out_task, err_task, wait_task):
+                if not t.done():
+                    t.cancel()
+            results = await asyncio.gather(out_task, err_task, wait_task, return_exceptions=True)
+            raw_out = results[0][0] if isinstance(results[0], tuple) else b""
+            raw_err = results[1][0] if isinstance(results[1], tuple) else b""
             return (
                 None,
                 raw_out.decode("utf-8", errors="replace"),
@@ -145,6 +185,9 @@ class DockerSandboxRunner:
                 proc.kill()
             except ProcessLookupError:
                 pass
+            for t in (out_task, err_task, wait_task):
+                if not t.done():
+                    t.cancel()
             await self._force_remove_container(container_name)
             raise
 

@@ -804,14 +804,28 @@ class Extra(commands.Cog):
   @ignore_check()
   @commands.cooldown(1, 3, commands.BucketType.user)
   async def github(self, ctx, *, search_query):
-    json = requests.get(
-      f"https://api.github.com/search/repositories?q={search_query}").json()
+    try:
+      timeout = aiohttp.ClientTimeout(total=10)
+      async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.get(
+          "https://api.github.com/search/repositories",
+          params={"q": search_query},
+          headers={"Accept": "application/vnd.github+json", "User-Agent": "Xypher-Discord-Bot"},
+        ) as resp:
+          if resp.status != 200:
+            await ctx.send(f"GitHub search failed (HTTP {resp.status}). Please try again later.")
+            return
+          data = await resp.json()
+    except Exception:
+      await ctx.send("Failed to reach GitHub right now. Please try again later.")
+      return
 
-    if json["total_count"] == 0:
+    items = data.get("items") or []
+    if not items or data.get("total_count", 0) == 0:
       await ctx.send(f"No matching repositories found with the name: {search_query}")
     else:
       await ctx.send(
-        f"Found result for '{search_query}':\n{json['items'][0]['html_url']}")
+        f"Found result for '{search_query}':\n{items[0]['html_url']}")
 
   @commands.hybrid_command(name="vcinfo",
                            description="View information about a voice channel.",

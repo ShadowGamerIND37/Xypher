@@ -57,6 +57,8 @@ LOG_CHANNEL_ID = 1396794297386532978 # Replace with the channel ID for join/leav
 
 client = xypher()
 tree = client.tree
+_startup_initialized = False
+_stats_task: asyncio.Task | None = None
 
 # --- Background Task for Stats ---
 async def update_stats():
@@ -84,7 +86,13 @@ async def update_stats():
 # --- Event Handlers ---
 @client.event
 async def on_ready():
+    global _startup_initialized, _stats_task
     await client.wait_until_ready()
+
+    if _startup_initialized:
+        print(f"Reconnected to Discord as: {client.user}")
+        return
+    _startup_initialized = True
     
     print("""
         \033[1;31m
@@ -101,7 +109,7 @@ async def on_ready():
     print(f"Connected to: {len(client.guilds)} guilds")
     print(f"Connected to: {len(client.users)} users")
 
-    # Sync application emojis on startup
+    # Sync application emojis on startup (once)
     await run_sync(TOKEN)
 
     async def sync_commands():
@@ -113,7 +121,8 @@ async def on_ready():
             print(f"Error syncing command tree: {e}")
 
     client.loop.create_task(sync_commands())
-    client.loop.create_task(update_stats())
+    if _stats_task is None or _stats_task.done():
+        _stats_task = client.loop.create_task(update_stats())
 
 
 @client.event
@@ -128,34 +137,40 @@ async def on_command_completion(context: commands.Context) -> None:
     if context.author.id in OWNER_IDS:
         return
 
+    webhook_url = (CMD_WEBHOOK_URL or "").strip()
+    if not webhook_url or not webhook_url.startswith(("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/")):
+        return
+    # Skip placeholder URLs like "https://discord.com/api/webhooks/" with no ID/token
+    parts = [p for p in webhook_url.rstrip("/").split("/") if p]
+    if len(parts) < 6:
+        return
+
     full_command_name = context.command.qualified_name
     split = full_command_name.split("\n")
     executed_command = str(split[0])
-    webhook_url = CMD_WEBHOOK_URL
-    async with aiohttp.ClientSession() as session:
-        webhook = discord.Webhook.from_url(webhook_url, session=session)
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+            webhook = discord.Webhook.from_url(webhook_url, session=session)
 
-        embed_color = 0xFF0000
-        embed = discord.Embed(color=embed_color)
-        avatar_url = context.author.display_avatar.url
+            embed_color = 0xFF0000
+            embed = discord.Embed(color=embed_color)
+            avatar_url = context.author.display_avatar.url
 
-        embed.set_author(name=f"Cmd Executed: {executed_command}", icon_url=avatar_url)
-        embed.set_thumbnail(url=avatar_url)
+            embed.set_author(name=f"Cmd Executed: {executed_command}", icon_url=avatar_url)
+            embed.set_thumbnail(url=avatar_url)
 
-        if context.guild is not None:
-            embed.add_field(name="User", value=f"{context.author.mention} (`{context.author.id}`)", inline=False)
-            embed.add_field(name="Server", value=f"{context.guild.name} (`{context.guild.id}`)", inline=False)
-            embed.add_field(name="Channel", value=f"{context.channel.mention} (`{context.channel.id}`)", inline=False)
-        else:
-            embed.add_field(name="User (DM)", value=f"{context.author.mention} (`{context.author.id}`)", inline=False)
-        
-        embed.timestamp = discord.utils.utcnow()
-        embed.set_footer(text=f"{BRAND_NAME} Development™ ❤️", icon_url=client.user.display_avatar.url)
-        
-        try:
+            if context.guild is not None:
+                embed.add_field(name="User", value=f"{context.author.mention} (`{context.author.id}`)", inline=False)
+                embed.add_field(name="Server", value=f"{context.guild.name} (`{context.guild.id}`)", inline=False)
+                embed.add_field(name="Channel", value=f"{context.channel.mention} (`{context.channel.id}`)", inline=False)
+            else:
+                embed.add_field(name="User (DM)", value=f"{context.author.mention} (`{context.author.id}`)", inline=False)
+            
+            embed.timestamp = discord.utils.utcnow()
+            embed.set_footer(text=f"{BRAND_NAME} Development™ ❤️", icon_url=client.user.display_avatar.url)
             await webhook.send(embed=embed)
-        except Exception as e:
-            print(f'Command log webhook failed: {e}')
+    except Exception as e:
+        print(f'Command log webhook failed: {e}')
 
 
 # --- Utility Commands ---

@@ -174,7 +174,7 @@ class TriviaScore :
 
         if result :
             current_score ,games_played ,history_str =result 
-            history =eval (history_str )if history_str else []
+            history =self ._safe_parse_history (history_str )
             new_score =current_score +score_inc 
             new_games_played =games_played +games_played_inc 
             history .append (history_entry )
@@ -188,10 +188,27 @@ class TriviaScore :
             INSERT OR REPLACE INTO trivia_scores (user_id, username, score, games_played, history)
             VALUES (?, ?, ?, ?, ?)
             """,
-        (user_id ,username ,new_score ,new_games_played ,str (history ))
+        (user_id ,username ,new_score ,new_games_played ,json .dumps (history ))
         )
         await self .bot .db .commit ()
         return {"score":new_score ,"gamesPlayed":new_games_played ,"history":history }
+
+    @staticmethod 
+    def _safe_parse_history (raw ):
+        if not raw :
+            return []
+        text =str (raw ).strip ()
+        if not text :
+            return []
+        try :
+            parsed =json .loads (text )
+        except Exception :
+            import ast 
+            try :
+                parsed =ast .literal_eval (text )
+            except (ValueError ,SyntaxError ):
+                return []
+        return parsed if isinstance (parsed ,list )else []
 
     async def find (self ):
         async with self .bot .db .execute (
@@ -204,7 +221,7 @@ class TriviaScore :
             "username":row [1 ],
             "score":row [2 ],
             "gamesPlayed":row [3 ],
-            "history":eval (row [4 ])if row [4 ]else [],
+            "history":self ._safe_parse_history (row [4 ]),
             }
             for row in rows 
             ]
@@ -222,7 +239,7 @@ class TriviaScore :
                 "username":row [1 ],
                 "score":row [2 ],
                 "gamesPlayed":row [3 ],
-                "history":eval (row [4 ])if row [4 ]else [],
+                "history":self ._safe_parse_history (row [4 ]),
                 }
             return None 
 
