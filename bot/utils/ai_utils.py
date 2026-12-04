@@ -26,7 +26,14 @@ from gtts import gTTS
 from urllib.parse import quote
 from utils.config_loader import load_current_language, config
 from openai import AsyncOpenAI
-from duckduckgo_search import AsyncDDGS
+try:
+    from duckduckgo_search import AsyncDDGS
+except ImportError:
+    AsyncDDGS = None
+    try:
+        from duckduckgo_search import DDGS as _SyncDDGS
+    except ImportError:
+        _SyncDDGS = None
 from dotenv import load_dotenv
 
 load_dotenv()

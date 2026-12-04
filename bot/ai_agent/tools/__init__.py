@@ -12,10 +12,11 @@ from .moderation import register_moderation_tools
 from .permissions import register_permission_tools
 from .roles import register_role_tools
 from .server import register_server_tools
+from .v3_tools import register_v3_tools
 
 
 def register_all_tools(registry: ToolRegistry) -> ToolRegistry:
-    """Register all validated Xypher Discord management and inspection tools."""
+    """Register all validated Xypher Discord management, inspection, and AI V3 tools."""
     register_inspection_tools(registry)
     register_channel_tools(registry)
     register_category_tools(registry)
@@ -24,4 +25,5 @@ def register_all_tools(registry: ToolRegistry) -> ToolRegistry:
     register_message_tools(registry)
     register_moderation_tools(registry)
     register_server_tools(registry)
+    register_v3_tools(registry)
     return registry

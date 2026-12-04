@@ -1,5 +1,5 @@
 # ╔══════════════════════════════════════════════════════════════════╗
-# ║   Xypher AI Agent V2 Package                                     ║
+# ║   Xypher AI V3 Package (V2 Server Agent + V3 Coding & Research)  ║
 # ║   © 2026 ShadowGamerIND — MIT License                            ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
@@ -10,6 +10,17 @@ from .config import AgentGlobalConfig
 from .context import ServerContextBuilder
 from .database import AgentDatabase
 from .execution import ToolExecutor
+from .generators import (
+    SUPPORTED_EXTENSIONS,
+    CodeDebugResult,
+    FileGenerator,
+    GeneratedFile,
+    ProjectGenerationResult,
+    ProjectGenerator,
+    create_zip_bytes,
+    inspect_zip_bytes,
+    safe_extract_zip,
+)
 from .memory import AgentMemory
 from .models import (
     AgentResponse,
@@ -17,6 +28,7 @@ from .models import (
     ApprovalStatus,
     ExecutionPlan,
     ExecutionPolicy,
+    GeneratedAttachment,
     GuildAgentConfig,
     OperationRecord,
     PlannedStep,
@@ -30,13 +42,34 @@ from .models import (
 )
 from .permissions import PermissionChecker
 from .planner import PlanValidator
-from .provider import GroqProvider, LLMProvider, ProviderError
+from .provider import (
+    GroqProvider,
+    LLMProvider,
+    OpenAICompatibleProvider,
+    ProviderError,
+    create_provider,
+)
 from .report_ui import AgentReportView, build_result_embed, build_steps_detail_embed
+from .sandbox import DockerSandboxRunner, SandboxExecutionResult, SandboxPolicy, SandboxWorkspace
 from .tool_registry import ToolRegistry
 from .tools import register_all_tools
+from .tools.documents import DocumentAnalysisResult, DocumentAnalyzer
+from .tools.github_tools import GitHubAnalysisResult, GitHubAnalyzer
+from .tools.research import ResearchReport, WebResearchEngine
+from .v3 import (
+    DiscordProgressTracker,
+    TaskManager,
+    TaskState,
+    V3CodeActionView,
+    V3PaginatedEmbedView,
+    V3TaskRecord,
+    XypherV3Orchestrator,
+    attachments_to_discord_files,
+)
 
 __all__ = [
     "XypherAgent",
+    "XypherV3Orchestrator",
     "ApprovalManager",
     "ApprovalView",
     "AgentReportView",
@@ -55,6 +88,7 @@ __all__ = [
     "ApprovalStatus",
     "ExecutionPlan",
     "ExecutionPolicy",
+    "GeneratedAttachment",
     "GuildAgentConfig",
     "OperationRecord",
     "PlannedStep",
@@ -68,8 +102,36 @@ __all__ = [
     "PermissionChecker",
     "PlanValidator",
     "GroqProvider",
+    "OpenAICompatibleProvider",
     "LLMProvider",
     "ProviderError",
+    "create_provider",
     "ToolRegistry",
     "register_all_tools",
+    "SUPPORTED_EXTENSIONS",
+    "FileGenerator",
+    "GeneratedFile",
+    "ProjectGenerator",
+    "ProjectGenerationResult",
+    "CodeDebugResult",
+    "create_zip_bytes",
+    "inspect_zip_bytes",
+    "safe_extract_zip",
+    "DockerSandboxRunner",
+    "SandboxExecutionResult",
+    "SandboxPolicy",
+    "SandboxWorkspace",
+    "WebResearchEngine",
+    "ResearchReport",
+    "GitHubAnalyzer",
+    "GitHubAnalysisResult",
+    "DocumentAnalyzer",
+    "DocumentAnalysisResult",
+    "TaskManager",
+    "TaskState",
+    "V3TaskRecord",
+    "DiscordProgressTracker",
+    "V3CodeActionView",
+    "V3PaginatedEmbedView",
+    "attachments_to_discord_files",
 ]

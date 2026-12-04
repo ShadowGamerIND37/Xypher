@@ -171,6 +171,9 @@ class Owner(commands.Cog):
             async with aiosqlite.connect(self.db_path) as db:
                 await db.execute('INSERT OR IGNORE INTO staff (id) VALUES (?)', (user.id,))
                 await db.commit()
+            np_cog = self.client.get_cog("NoPrefix")
+            if np_cog is not None and hasattr(np_cog, "staff"):
+                np_cog.staff.add(user.id)
             sonu2 = discord.Embed(title=f"{TICK} Success", description=f"Added {user} to the staff list.", color=0xFF0000)
             await ctx.reply(embed=sonu2, mention_author=False)
 
@@ -185,7 +188,10 @@ class Owner(commands.Cog):
             async with aiosqlite.connect(self.db_path) as db:
                 await db.execute('DELETE FROM staff WHERE id = ?', (user.id,))
                 await db.commit()
-                sonu2 = discord.Embed(title=f"{TICK} Success", description=f"Removed {user} from the staff list.", color=0xFF0000)
+            np_cog = self.client.get_cog("NoPrefix")
+            if np_cog is not None and hasattr(np_cog, "staff"):
+                np_cog.staff.discard(user.id)
+            sonu2 = discord.Embed(title=f"{TICK} Success", description=f"Removed {user} from the staff list.", color=0xFF0000)
             await ctx.reply(embed=sonu2, mention_author=False)
 
     @commands.command(name="staff_list", aliases=["stafflist", "liststaff", "staffs"], help="Lists all staff members.")

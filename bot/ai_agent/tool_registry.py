@@ -57,6 +57,22 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     ),
     "utility": (
         "search", "google", "web", "latest", "news", "weather", "price", "current", "online",
+        "remember", "recall", "memory", "earlier", "before",
+    ),
+    "coding": (
+        "code", "script", "program", "project", "zip", "archive", "python", "javascript", "node",
+        "nodejs", "typescript", "html", "css", "flask", "fastapi", "website", "webapp", "web app",
+        "frontend", "backend", "api", "discord bot", "minecraft", "plugin", "spigot", "paper",
+        "sql", "json", "yaml", "csv", "xml", "file", "files", "sandbox", "execute", "run code",
+        "debug", "traceback", "refactor", "generate", "requirements.txt", "package.json",
+    ),
+    "research": (
+        "research", "docs", "documentation", "http://", "https://", "read page", "webpage",
+        "website", "error", "api docs", "search web", "look up", "lookup", "latest",
+    ),
+    "github": (
+        "github", "github.com", "repo", "repository", "patch", "diff", "pull request", "readme",
+        "source code", "audit repo", "find bugs",
     ),
 }
 
@@ -162,7 +178,7 @@ class ToolRegistry:
                     continue
                 if guild_config.allowed_tools and tool.name not in guild_config.allowed_tools:
                     continue
-                if tool.name == "web_search" and not guild_config.internet_access:
+                if tool.name in ("web_search", "deep_web_research") and not guild_config.internet_access:
                     continue
 
             if selected_cats is not None:

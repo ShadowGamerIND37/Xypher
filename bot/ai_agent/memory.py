@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -15,9 +16,33 @@ from .security import redact_secrets, sanitize_untrusted_text
 
 logger = logging.getLogger("xypher.ai_agent.memory")
 
+_SENSITIVE_KEY_WORDS = (
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "private_key",
+    "credential",
+    "auth",
+    "cookie",
+    "bearer",
+)
+
+
+def _is_sensitive_key(key: str) -> bool:
+    low = (key or "").lower()
+    return any(word in low for word in _SENSITIVE_KEY_WORDS)
+
 
 class AgentMemory:
-    """Persistent + session-scoped memory strictly isolated by (guild_id, user_id)."""
+    """
+    Persistent + session-scoped AI V3 memory strictly isolated across:
+    - Server memory (guild_id)
+    - User memory & preferences (guild_id, user_id)
+    - Project memory (guild_id, user_id, project_name)
+    """
 
     def __init__(self, database: AgentDatabase, max_messages: int = 30, retention_hours: int = 24):
         self.db = database
@@ -142,6 +167,8 @@ class AgentMemory:
         return entities
 
     async def set_preference(self, guild_id: int, user_id: int, key: str, value: str) -> None:
+        if _is_sensitive_key(key):
+            raise ValueError("Refusing to store sensitive credentials or secrets in AI memory.")
         conn = await self.db.conn()
         now_iso = datetime.now(timezone.utc).isoformat()
         await conn.execute(
@@ -165,10 +192,219 @@ class AgentMemory:
             rows = await cur.fetchall()
         return {row["pref_key"]: row["pref_value"] for row in rows}
 
+    # ── V3 Server-Scoped Memory (guild_id) ─────────────────────────
+
+    async def set_server_memory(
+        self,
+        guild_id: int,
+        key: str,
+        value: str,
+        updated_by: int = 0,
+    ) -> None:
+        if _is_sensitive_key(key):
+            raise ValueError("Refusing to store sensitive credentials or secrets in server memory.")
+        conn = await self.db.conn()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        await conn.execute(
+            """
+            INSERT INTO agent_server_memory (guild_id, mem_key, mem_value, updated_by, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, mem_key) DO UPDATE SET
+                mem_value = excluded.mem_value,
+                updated_by = excluded.updated_by,
+                updated_at = excluded.updated_at
+            """,
+            (guild_id, sanitize_untrusted_text(key, 64), redact_secrets(value)[:600], updated_by, now_iso),
+        )
+        await conn.commit()
+
+    async def get_server_memory(self, guild_id: int) -> Dict[str, str]:
+        conn = await self.db.conn()
+        async with conn.execute(
+            "SELECT mem_key, mem_value FROM agent_server_memory WHERE guild_id = ? ORDER BY updated_at DESC",
+            (guild_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        return {row["mem_key"]: row["mem_value"] for row in rows}
+
+    async def clear_server_memory(self, guild_id: int) -> int:
+        conn = await self.db.conn()
+        cur = await conn.execute("DELETE FROM agent_server_memory WHERE guild_id = ?", (guild_id,))
+        await conn.commit()
+        return cur.rowcount or 0
+
+    # ── V3 Project-Scoped Memory (guild_id, user_id, project_name) ─
+
+    async def save_project_memory(
+        self,
+        guild_id: int,
+        user_id: int,
+        project_name: str,
+        language: str,
+        summary: str,
+        files: Optional[List[str]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        conn = await self.db.conn()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        clean_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", (project_name or "project").strip())[:64] or "project"
+        safe_summary = redact_secrets(summary)[:1200]
+        safe_files = [str(f)[:160] for f in (files or [])[:80]]
+        safe_meta = {
+            k: redact_secrets(str(v))[:300]
+            for k, v in (metadata or {}).items()
+            if not _is_sensitive_key(k)
+        }
+        await conn.execute(
+            """
+            INSERT INTO agent_project_memory (
+                guild_id, user_id, project_name, language, summary, files_json, metadata_json, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(guild_id, user_id, project_name) DO UPDATE SET
+                language = excluded.language,
+                summary = excluded.summary,
+                files_json = excluded.files_json,
+                metadata_json = excluded.metadata_json,
+                updated_at = excluded.updated_at
+            """,
+            (
+                guild_id,
+                user_id,
+                clean_name,
+                sanitize_untrusted_text(language, 40),
+                safe_summary,
+                json.dumps(safe_files),
+                json.dumps(safe_meta),
+                now_iso,
+            ),
+        )
+        await conn.commit()
+
+    async def get_project_memory(
+        self,
+        guild_id: int,
+        user_id: int,
+        project_name: str,
+    ) -> Optional[Dict[str, Any]]:
+        conn = await self.db.conn()
+        async with conn.execute(
+            """
+            SELECT project_name, language, summary, files_json, metadata_json, updated_at
+            FROM agent_project_memory
+            WHERE guild_id = ? AND user_id = ? AND project_name = ?
+            """,
+            (guild_id, user_id, project_name),
+        ) as cur:
+            row = await cur.fetchone()
+        if not row:
+            return None
+        return {
+            "project_name": row["project_name"],
+            "language": row["language"],
+            "summary": row["summary"],
+            "files": json.loads(row["files_json"] or "[]"),
+            "metadata": json.loads(row["metadata_json"] or "{}"),
+            "updated_at": row["updated_at"],
+        }
+
+    async def list_projects(
+        self,
+        guild_id: int,
+        user_id: int,
+        limit: int = 10,
+    ) -> List[Dict[str, Any]]:
+        conn = await self.db.conn()
+        async with conn.execute(
+            """
+            SELECT project_name, language, summary, files_json, updated_at
+            FROM agent_project_memory
+            WHERE guild_id = ? AND user_id = ?
+            ORDER BY updated_at DESC LIMIT ?
+            """,
+            (guild_id, user_id, max(1, min(limit, 30))),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [
+            {
+                "project_name": r["project_name"],
+                "language": r["language"],
+                "summary": r["summary"],
+                "files": json.loads(r["files_json"] or "[]"),
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    async def clear_project_memory(
+        self,
+        guild_id: int,
+        user_id: int,
+        project_name: Optional[str] = None,
+    ) -> int:
+        conn = await self.db.conn()
+        if project_name:
+            cur = await conn.execute(
+                "DELETE FROM agent_project_memory WHERE guild_id = ? AND user_id = ? AND project_name = ?",
+                (guild_id, user_id, project_name),
+            )
+        else:
+            cur = await conn.execute(
+                "DELETE FROM agent_project_memory WHERE guild_id = ? AND user_id = ?",
+                (guild_id, user_id),
+            )
+        await conn.commit()
+        return cur.rowcount or 0
+
+    # ── V3 Relevant Previous Conversation Retrieval ────────────────
+
+    async def search_relevant_conversations(
+        self,
+        guild_id: int,
+        user_id: int,
+        query: str,
+        limit: int = 5,
+    ) -> List[Dict[str, str]]:
+        """Retrieve relevant earlier messages for (guild_id, user_id) ranked by keyword overlap."""
+        tokens = [t for t in re.findall(r"[a-zA-Z0-9_]{3,}", (query or "").lower()) if t not in {"the", "and", "for", "with", "that", "this", "from", "have", "what", "how"}]
+        if not tokens:
+            return []
+
+        conn = await self.db.conn()
+        async with conn.execute(
+            """
+            SELECT role, content, created_at FROM agent_conversation_memory
+            WHERE guild_id = ? AND user_id = ?
+            ORDER BY id DESC LIMIT 120
+            """,
+            (guild_id, user_id),
+        ) as cur:
+            rows = await cur.fetchall()
+
+        scored: List[tuple[int, Dict[str, str]]] = []
+        for r in rows:
+            text_low = (r["content"] or "").lower()
+            score = sum(1 for tok in set(tokens) if tok in text_low)
+            if score > 0:
+                scored.append(
+                    (
+                        score,
+                        {
+                            "role": r["role"],
+                            "content": r["content"][:320],
+                            "created_at": r["created_at"],
+                        },
+                    )
+                )
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [item for _, item in scored[:limit]]
+
     async def build_context_summary(self, guild_id: int, user_id: int) -> str:
-        """Build a concise structured summary of remembered entities & preferences for this guild+user."""
+        """Build a concise structured summary of server, user, project, and entity memory."""
         entities = await self.get_recent_entities(guild_id, user_id, limit=15)
         prefs = await self.get_preferences(guild_id, user_id)
+        server_mem = await self.get_server_memory(guild_id)
+        projects = await self.list_projects(guild_id, user_id, limit=5)
 
         parts: List[str] = []
         if entities:
@@ -186,6 +422,17 @@ class AgentMemory:
             pref_lines = [f"- {k}: {v}" for k, v in prefs.items()]
             parts.append("User preferences:\n" + "\n".join(pref_lines))
 
+        if server_mem:
+            srv_lines = [f"- {k}: {v}" for k, v in list(server_mem.items())[:8]]
+            parts.append("Server memory:\n" + "\n".join(srv_lines))
+
+        if projects:
+            proj_lines = [
+                f"- `{p['project_name']}` ({p['language']}, {len(p['files'])} files): {p['summary'][:120]}"
+                for p in projects
+            ]
+            parts.append("User's remembered projects:\n" + "\n".join(proj_lines))
+
         return "\n\n".join(parts)
 
     async def clear_user_memory(self, guild_id: int, user_id: int) -> Dict[str, int]:
@@ -202,11 +449,16 @@ class AgentMemory:
             "DELETE FROM agent_user_preferences WHERE guild_id = ? AND user_id = ?",
             (guild_id, user_id),
         )
+        c4 = await conn.execute(
+            "DELETE FROM agent_project_memory WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        )
         await conn.commit()
         return {
             "messages_deleted": c1.rowcount or 0,
             "entities_deleted": c2.rowcount or 0,
             "preferences_deleted": c3.rowcount or 0,
+            "projects_deleted": c4.rowcount or 0,
         }
 
     async def clear_guild_memory(self, guild_id: int) -> Dict[str, int]:
@@ -214,11 +466,15 @@ class AgentMemory:
         c1 = await conn.execute("DELETE FROM agent_conversation_memory WHERE guild_id = ?", (guild_id,))
         c2 = await conn.execute("DELETE FROM agent_entity_context WHERE guild_id = ?", (guild_id,))
         c3 = await conn.execute("DELETE FROM agent_user_preferences WHERE guild_id = ?", (guild_id,))
+        c4 = await conn.execute("DELETE FROM agent_server_memory WHERE guild_id = ?", (guild_id,))
+        c5 = await conn.execute("DELETE FROM agent_project_memory WHERE guild_id = ?", (guild_id,))
         await conn.commit()
         return {
             "messages_deleted": c1.rowcount or 0,
             "entities_deleted": c2.rowcount or 0,
             "preferences_deleted": c3.rowcount or 0,
+            "server_entries_deleted": c4.rowcount or 0,
+            "projects_deleted": c5.rowcount or 0,
         }
 
     async def _prune_user_messages(self, guild_id: int, user_id: int) -> None:

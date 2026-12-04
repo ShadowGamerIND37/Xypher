@@ -437,9 +437,15 @@ class Customrole(commands.Cog):
         
         for prefix in prefixes:
             if message.content.startswith(prefix):
-                command_name = message.content[len(prefix):].split()[0] 
+                parts = message.content[len(prefix):].split()
+                if not parts:
+                    return
+                command_name = parts[0]
                 break
         else:
+            return
+
+        if not message.guild:
             return
 
         guild_id = message.guild.id

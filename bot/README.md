@@ -347,6 +347,52 @@ python Xypher.py
 | Dashboard can't reach API | Check `API_ENABLED=true` and `NEXT_PUBLIC_API_URL` in dashboard |
 | CORS errors | Add your Vercel URL to `CORS_ORIGINS` in `.env` |
 | Emojis showing as plain text | Run once with `EMOJI_SYNC=true` to upload and patch IDs |
+
+---
+
+## ✦ Xypher AI V3 (Autonomous Coding, Files, Research, Sandbox & Discord Management)
+
+Xypher AI V3 extends AI Agent V2 (`bot/ai_agent/`) with an autonomous software engineering, file/ZIP generation, safe Docker execution, internet research, read-only GitHub analysis, multimodal document understanding, and scoped Server/User/Project memory system — while keeping all V2 server management tools (70 total registered tools), Smart Confirmation approvals, rollback/undo, and audit logs fully intact.
+
+### V3 Commands
+
+| Command | Description |
+|---|---|
+| `ai` | Open the Xypher AI V3 Command Hub |
+| `ai code <lang> <description>` | Generate syntax-validated code + Discord file attachment + **Run in Sandbox** / **Save to Project Memory** buttons |
+| `ai create <project prompt>` | Multi-step autonomous project builder (plan → generate → AST/JSON/YAML/XML validate → auto-repair → ZIP) with live progress embed |
+| `ai zip <prompt or upload ZIP>` | Generate a complete project packaged as a ZIP, or safely inspect an uploaded `.zip` archive |
+| `ai debug [traceback/problem]` | Diagnose tracebacks, pasted code, uploaded source files, or uploaded ZIP projects; outputs root cause, fixed files & `.patch` |
+| `ai run <python\|node> <code>` | Execute Python or Node.js code strictly inside an isolated non-root Docker container |
+| `ai research <query or URL>` | Live internet, documentation & GitHub research with real cited source links and pagination |
+| `ai github <owner/repo> [mode]` | Read-only public GitHub analyzer (`explain`, `bugs`, `docs`, `patch`) — never pushes or mutates remote repos |
+| `ai analyze [question]` | Analyze uploaded images/screenshots (Vision AI + optional OCR), PDFs, ZIPs, CSV, JSON, TXT/MD, and source code |
+| `ai memory [show\|projects\|server\|search\|set\|clear]` | Inspect, search, update, or clear strictly isolated Server, User, and Project AI memory |
+| `ai agent <instruction>` / `@Xypher <instruction>` | Autonomous Discord server management + V3 tools in **any** channel (plus reply follow-ups & attachment context) |
+| `ai status` | View provider, model, 70 registered tools, Docker sandbox health, active tasks & guild policy |
+| `ai cancel [task_id]` | Cancel a running AI V3 task immediately |
+
+### V3 Configuration (`bot/.env` & `bot/config.yml`)
+
+- **Providers**: Set `AI_PROVIDER` (`groq`, `openai`, `openrouter`, `ollama`, or `custom`), corresponding API key (`GROQ_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, or `AI_API_KEY`), `AI_MODEL`, `AI_VISION_MODEL`, and optional `AI_AGENT_FALLBACK_MODELS`.
+- **GitHub (Optional)**: Set `GITHUB_TOKEN` (read-only) to raise GitHub API rate limits from 60 to 5,000 req/hr.
+- **Safe Docker Sandbox**:
+  1. Install Docker Engine on the bot host and pull the sandbox base images:
+     ```bash
+     docker pull python:3.11-alpine
+     docker pull node:20-alpine
+     ```
+  2. Configure limits in `.env` (`AI_SANDBOX_ENABLED=true`, `AI_SANDBOX_TIMEOUT=20`, `AI_SANDBOX_MEMORY_MB=256`, `AI_SANDBOX_CPUS=0.5`, `AI_SANDBOX_PIDS_LIMIT=64`, `AI_SANDBOX_NETWORK_DISABLED=true`).
+  3. Every container runs non-root (`65534:65534`), `--cap-drop=ALL`, `--security-opt no-new-privileges:true`, `--read-only`, `--network none`, `--rm`, with read-only workspace mount and zero host secrets or Docker socket exposure. If Docker is unavailable, Xypher **never** executes AI-generated code on the host.
+- **Concurrency & Upload Limits**: `AI_MAX_CONCURRENT_TASKS`, `AI_MAX_USER_CONCURRENT_TASKS`, `AI_MAX_ATTACHMENT_MB`, `AI_MAX_UPLOAD_MB`.
+
+### Testing
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r bot/requirements.txt
+.venv/bin/pytest -v
+```
 | Tunnel not starting | Check `CF_TUNNEL_TOKEN` is valid and `pycloudflared` is installed |
 | Want to add an owner | Add their ID to `OWNER_IDS` in `.env` — no code changes needed |
 

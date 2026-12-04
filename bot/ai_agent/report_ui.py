@@ -260,7 +260,7 @@ def build_result_embed(
             bot_avatar = bot.user.display_avatar.url
         except Exception:
             bot_avatar = None
-    embed.set_author(name="Xypher AI Agent V2", icon_url=bot_avatar)
+    embed.set_author(name="Xypher AI V3", icon_url=bot_avatar)
 
     if guild is not None and getattr(guild, "icon", None) is not None:
         try:
@@ -346,10 +346,21 @@ def build_result_embed(
     embed.add_field(name=f"{ZSAFE} Safety", value=safety_stats, inline=True)
     embed.add_field(name=f"{SYSTEM} Engine", value=engine_stats, inline=True)
 
+    if response.attachments:
+        att_lines = [
+            f"{CODEBASE} `{a.filename}` ({a.size_bytes / 1024:.1f} KB)" + (f" — {a.description}" if a.description else "")
+            for a in response.attachments[:6]
+        ]
+        embed.add_field(
+            name=f"{CODEBASE} Generated Files ({len(response.attachments)})",
+            value="\n".join(att_lines)[:1024],
+            inline=False,
+        )
+
     footer_parts = [f"Req: {response.request_id}"]
     if reversible_ops:
         footer_parts.append("Undo available below")
-    footer_parts.append("Xypher AI Agent V2")
+    footer_parts.append("Xypher AI V3")
     embed.set_footer(text=" • ".join(footer_parts))
     return embed
 

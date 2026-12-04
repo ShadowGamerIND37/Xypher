@@ -29,6 +29,24 @@ AI_AGENT:
     - meta-llama/llama-4-scout-17b-16e-instruct
     - llama-3.3-70b-versatile
 
+# ── AI V3 Configuration (Coding, Files, Research, Docker Sandbox) ─
+AI_V3:
+  PROVIDER: groq                     # groq | openai | openrouter | ollama | custom
+  VISION_MODEL: meta-llama/llama-4-scout-17b-16e-instruct
+  SANDBOX_ENABLED: true
+  SANDBOX_TIMEOUT: 20
+  SANDBOX_MEMORY_MB: 256
+  SANDBOX_CPUS: 0.5
+  SANDBOX_PIDS_LIMIT: 64
+  SANDBOX_TMPFS_MB: 64
+  SANDBOX_NETWORK_DISABLED: true
+  SANDBOX_PYTHON_IMAGE: python:3.11-alpine
+  SANDBOX_NODE_IMAGE: node:20-alpine
+  MAX_CONCURRENT_TASKS: 6
+  MAX_USER_CONCURRENT_TASKS: 2
+  MAX_ATTACHMENT_MB: 15
+  MAX_UPLOAD_MB: 8
+
 Discord: https://discord.gg/hp3Z8GZeef
 
 TRIGGER:

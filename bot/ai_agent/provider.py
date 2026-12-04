@@ -179,7 +179,51 @@ class GroqProvider(LLMProvider):
     def _get_api_key(self) -> str:
         import os
 
-        return (os.getenv("GROQ_API_KEY") or self.config.api_key or "").strip()
+        provider = (self.config.provider or "groq").lower()
+        provider_key_env = {
+            "groq": "GROQ_API_KEY",
+            "openai": "OPENAI_API_KEY",
+            "openrouter": "OPENROUTER_API_KEY",
+            "ollama": "OLLAMA_API_KEY",
+        }.get(provider, "GROQ_API_KEY")
+        return (
+            os.getenv("AI_API_KEY")
+            or os.getenv(provider_key_env)
+            or self.config.api_key
+            or os.getenv("GROQ_API_KEY")
+            or ("ollama" if provider == "ollama" else "")
+        ).strip()
+
+    async def chat_completion_with_image(
+        self,
+        prompt: str,
+        image_bytes: bytes,
+        mime_type: str = "image/png",
+        model: Optional[str] = None,
+        timeout: float = 45.0,
+    ) -> ProviderMessage:
+        """Analyze an image/screenshot using an OpenAI-compatible vision model."""
+        import base64
+
+        b64 = base64.b64encode(image_bytes).decode("ascii")
+        vision_model = (model or self.config.vision_model or "meta-llama/llama-4-scout-17b-16e-instruct").strip()
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64}"}},
+                ],
+            }
+        ]
+        return await self.chat_completion(
+            messages=messages,
+            tools=None,
+            model=vision_model,
+            temperature=0.2,
+            max_tokens=1536,
+            timeout=timeout,
+        )
 
     def _log_throttled(self, level: int, key: str, message: str, *args: Any) -> None:
         now = time.monotonic()
@@ -694,3 +738,16 @@ class GroqProvider(LLMProvider):
                 if calls:
                     return calls
         return []
+
+
+# Multi-provider alias & factory for Xypher AI V3
+OpenAICompatibleProvider = GroqProvider
+
+
+def create_provider(
+    config: AgentGlobalConfig,
+    session: Optional[aiohttp.ClientSession] = None,
+) -> LLMProvider:
+    """Create the configured OpenAI-compatible AI provider (groq, openai, openrouter, ollama, custom)."""
+    return OpenAICompatibleProvider(config=config, session=session)
+
