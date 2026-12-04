@@ -216,11 +216,19 @@ def build_result_embed(
     skip_count = len(response.skipped_steps)
     total_tracked = ok_count + fail_count + skip_count
 
+    all_denied = fail_count > 0 and ok_count == 0 and all(
+        getattr(r.status, "value", str(r.status)) == "denied" for r in response.failed_steps
+    )
     if fail_count == 0 and skip_count == 0:
         color = 0x10B981  # Emerald
         status_icon = TICK
         status_label = "Completed"
         default_title = f"{THUNDER} Xypher AI Agent • Execution Report"
+    elif all_denied:
+        color = 0xF59E0B  # Amber warning for permission/policy block
+        status_icon = LOCK
+        status_label = "Insufficient Permissions / Blocked"
+        default_title = f"{LOCK} Xypher AI Agent • Insufficient Permissions"
     elif ok_count > 0:
         color = 0xF59E0B  # Amber
         status_icon = ZWARNING

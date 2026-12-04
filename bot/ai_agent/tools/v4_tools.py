@@ -18,6 +18,7 @@ from ..v4 import (
     render_histogram_chart,
     render_line_chart,
     scientific_calculate,
+    text_crypto_utility,
 )
 
 # Shared lightweight stateless engines
@@ -497,6 +498,28 @@ async def scientific_calculate_tool(ctx: ToolContext, args: Dict[str, Any]) -> T
     )
 
 
+async def text_crypto_utility_tool(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
+    mode = str(args.get("mode") or "").strip()
+    text = str(args.get("text") or "")
+    length = int(args.get("length", 20) or 20)
+    ok, output, err = text_crypto_utility(mode, text, length=length)
+    if not ok:
+        return ToolResult(
+            tool_name="text_crypto_utility",
+            success=False,
+            summary=err or "Text/crypto utility failed.",
+            error=err,
+            status=StepStatus.FAILED,
+        )
+    return ToolResult(
+        tool_name="text_crypto_utility",
+        success=True,
+        summary=f"`{mode}` → `{output[:220]}`",
+        data={"mode": mode, "output": output[:1900]},
+        verified=True,
+    )
+
+
 # ── Registration ───────────────────────────────────────────────────
 
 def register_v4_tools(registry: ToolRegistry) -> None:
@@ -705,5 +728,38 @@ def register_v4_tools(registry: ToolRegistry) -> None:
                 },
             },
             handler=scientific_calculate_tool,
+        )
+    )
+
+    registry.register(
+        ToolDefinition(
+            name="text_crypto_utility",
+            description=(
+                "Developer encoding, hashing & generator utility: Base64/Hex/URL encode & decode, "
+                "SHA-256/SHA-512/MD5 hashes, UUID v4, secure password generator, and JSON prettifier."
+            ),
+            category="v4_analytics",
+            risk=RiskLevel.READ,
+            mutating=False,
+            parameters={
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "base64_encode", "base64_decode",
+                            "hex_encode", "hex_decode",
+                            "url_encode", "url_decode",
+                            "sha256", "sha512", "md5",
+                            "uuid", "password", "json_pretty",
+                        ],
+                        "description": "Operation mode.",
+                    },
+                    "text": {"type": "string", "description": "Input text (optional for uuid/password)."},
+                    "length": {"type": "integer", "description": "Password length 8–64 (default 20)."},
+                },
+                "required": ["mode"],
+            },
+            handler=text_crypto_utility_tool,
         )
     )

@@ -76,6 +76,7 @@ from .v4 import (
     render_histogram_chart,
     render_line_chart,
     scientific_calculate,
+    text_crypto_utility,
 )
 
 __all__ = [
