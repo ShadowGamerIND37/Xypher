@@ -344,3 +344,96 @@ class AdminConfig(BaseModel):
 class AdminConfigUpdate(BaseModel):
     maintenance_mode: Optional[bool] = None
     global_notification: Optional[str] = None
+
+
+# --- AI Agent V2 Schemas ---
+
+class AIAgentToolInfo(BaseModel):
+    name: str
+    category: str
+    description: str
+    mutating: bool
+    reversible: bool
+    default_risk: str
+    user_permissions: List[str] = []
+    bot_permissions: List[str] = []
+
+
+class AIAgentConfig(BaseModel):
+    guild_id: str
+    enabled: bool = True
+    provider: str = "groq"
+    model: str = "openai/gpt-oss-120b"
+    execution_policy: str = "smart"
+    max_tool_calls: int = 15
+    max_plan_steps: int = 20
+    max_execution_seconds: int = 90
+    max_retries: int = 3
+    approval_ttl_seconds: int = 300
+    rate_limit_per_minute: int = 15
+    memory_enabled: bool = True
+    internet_access: bool = True
+    allowed_tools: List[str] = []
+    disabled_tools: List[str] = []
+    allowed_roles: List[str] = []
+    available_tools: List[AIAgentToolInfo] = []
+
+
+class AIAgentConfigUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    execution_policy: Optional[str] = None
+    max_tool_calls: Optional[int] = None
+    max_plan_steps: Optional[int] = None
+    max_execution_seconds: Optional[int] = None
+    max_retries: Optional[int] = None
+    approval_ttl_seconds: Optional[int] = None
+    rate_limit_per_minute: Optional[int] = None
+    memory_enabled: Optional[bool] = None
+    internet_access: Optional[bool] = None
+    allowed_tools: Optional[List[str]] = None
+    disabled_tools: Optional[List[str]] = None
+    allowed_roles: Optional[List[str]] = None
+
+
+class AIAgentOperationEntry(BaseModel):
+    operation_id: str
+    plan_id: str
+    guild_id: str
+    user_id: str
+    tool_name: str
+    target_ids: List[str] = []
+    reversible: bool = False
+    rolled_back: bool = False
+    approval_id: Optional[str] = None
+    status: str
+    result_summary: str
+    error: Optional[str] = None
+    created_at: str
+
+
+class AIAgentApprovalEntry(BaseModel):
+    approval_id: str
+    guild_id: str
+    channel_id: str
+    requester_id: str
+    plan_hash: str
+    summary: str
+    affected_resources: List[Dict[str, str]] = []
+    status: str
+    approved_by: Optional[str] = None
+    created_at: str
+    expires_at: str
+    resolved_at: Optional[str] = None
+
+
+class AIAgentAuditEntry(BaseModel):
+    id: int
+    guild_id: str
+    user_id: str
+    action: str
+    risk_level: str
+    status: str
+    details: Dict[str, object] = {}
+    created_at: str

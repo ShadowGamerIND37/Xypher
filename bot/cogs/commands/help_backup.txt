@@ -150,7 +150,7 @@ class HelpCommand(commands.HelpCommand):
     )
 
     embed.set_footer(
-      text=f"Requested By {self.context.author} | [Support](https://discord.gg/shadowgamerind)",
+      text=f"Requested By {self.context.author} | [Support](https://discord.gg/hp3Z8GZeef)",
     )
     
     view = vhelp.View(mapping=mapping, ctx=self.context, homeembed=embed, ui=2)

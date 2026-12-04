@@ -67,6 +67,7 @@ export function GuildTabs({ guildId }: { guildId: string }) {
 
   const tabs: Tab[] = [
     { name: "Overview", href: `/dashboard/guild/${guildId}`, icon: Layers },
+    { name: "AI Agent", href: `/dashboard/guild/${guildId}/ai-agent`, icon: Sparkles },
     { name: "Anti-Nuke", href: `/dashboard/guild/${guildId}/antinuke`, icon: Sword },
     { name: "Automod", href: `/dashboard/guild/${guildId}/automod`, icon: ShieldCheck },
     { name: "Tickets", href: `/dashboard/guild/${guildId}/tickets`, icon: Ticket },

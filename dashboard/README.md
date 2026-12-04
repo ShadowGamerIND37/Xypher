@@ -20,7 +20,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-red?style=for-the-badge"/></a>
 </p>
 <p>
-  <a href="https://discord.gg/shadowgamerind"><img src="https://img.shields.io/badge/Discord-Join_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
+  <a href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot"><img src="https://img.shields.io/badge/Invite-Xypher_Bot-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
+  <a href="https://discord.gg/hp3Z8GZeef"><img src="https://img.shields.io/badge/Discord-Support_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
   <a href="https://youtube.com/@ShadowGamerIND"><img src="https://img.shields.io/badge/YouTube-ShadowGamerIND-FF0000?style=for-the-badge&logo=youtube&logoColor=white"/></a>
   <a href="https://github.com/ShadowGamerIND"><img src="https://img.shields.io/badge/GitHub-ShadowGamerIND-181717?style=for-the-badge&logo=github&logoColor=white"/></a>
 </p>
@@ -212,10 +213,11 @@ This URL is permanent — it never changes between restarts as long as the Cloud
 
 *Built for protection. Designed for style.*
 
-<a href="https://discord.gg/shadowgamerind"><img src="https://discord.com/api/guilds/1301573144817045524/widget.png?style=banner2" alt="Xypher Development Discord Server" width="480"/></a>
+<a href="https://discord.gg/hp3Z8GZeef"><img src="https://discord.com/api/guilds/1301573144817045524/widget.png?style=banner2" alt="Xypher Development Discord Server" width="480"/></a>
 
 <p>
-  <a href="https://discord.gg/shadowgamerind"><img src="https://img.shields.io/badge/Discord-Join_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
+  <a href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot"><img src="https://img.shields.io/badge/Invite-Xypher_Bot-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
+  <a href="https://discord.gg/hp3Z8GZeef"><img src="https://img.shields.io/badge/Discord-Support_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
   <a href="https://youtube.com/@ShadowGamerIND"><img src="https://img.shields.io/badge/YouTube-ShadowGamerIND-FF0000?style=for-the-badge&logo=youtube&logoColor=white"/></a>
   <a href="https://github.com/ShadowGamerIND"><img src="https://img.shields.io/badge/GitHub-ShadowGamerIND-181717?style=for-the-badge&logo=github&logoColor=white"/></a>
   <a href="https://nexiohost.in"><img src="https://img.shields.io/badge/⭐%20PREMIUM%20HOSTING-NexioHost-FFD700?style=for-the-badge&labelColor=1a1a2e&color=FFD700&logoColor=FFD700"/></a>

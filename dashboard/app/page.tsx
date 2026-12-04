@@ -16,9 +16,10 @@
 
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { signIn } from "next-auth/react";
+import { useRouter } from "next/navigation";
+import { signIn, useSession } from "next-auth/react";
 import { 
   ShieldCheck, 
   Zap, 
@@ -47,7 +48,51 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  OAuthSignin: "Could not start Discord login. Check DISCORD_CLIENT_ID and NEXTAUTH_URL.",
+  OAuthCallback:
+    "Discord login callback failed. Verify that your Discord OAuth2 Redirect URI matches <your-domain>/api/auth/callback/discord and that DISCORD_CLIENT_SECRET & NEXTAUTH_SECRET are set.",
+  OAuthCreateAccount: "Unable to create session from your Discord account.",
+  Callback: "Authentication callback failed. Verify NEXTAUTH_URL (without trailing slash) and NEXTAUTH_SECRET.",
+  AccessDenied: "Discord authorization was cancelled or denied.",
+  Configuration: "Server authentication configuration error. Check NEXTAUTH_SECRET, DISCORD_CLIENT_ID, and DISCORD_CLIENT_SECRET.",
+  Default: "Sign-in could not be completed. Please try again.",
+};
+
 export default function LandingPage() {
+  const { data: session, status } = useSession();
+  const router = useRouter();
+  const [authNotice, setAuthNotice] = useState<{ type: "error" | "info"; text: string } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const errorCode = params.get("error");
+    const authParam = params.get("auth");
+
+    if (errorCode) {
+      setAuthNotice({
+        type: "error",
+        text: AUTH_ERROR_MESSAGES[errorCode] || `${AUTH_ERROR_MESSAGES.Default} (${errorCode})`,
+      });
+    } else if (authParam === "required" && status === "unauthenticated") {
+      setAuthNotice({
+        type: "info",
+        text: "Please sign in with Discord to access the dashboard.",
+      });
+    } else if (status === "authenticated") {
+      setAuthNotice(null);
+    }
+  }, [status]);
+
+  const handleDashboardAccess = () => {
+    if (status === "authenticated" && session) {
+      router.push("/dashboard");
+      return;
+    }
+    signIn("discord", { callbackUrl: "/dashboard" });
+  };
+
   return (
     <div className="min-h-screen bg-[#020617] text-slate-200 selection:bg-red-500/30 font-sans overflow-x-hidden">
       {/* Dynamic Background */}
@@ -78,11 +123,20 @@ export default function LandingPage() {
 
           <div className="flex items-center gap-4">
             <Button 
-              onClick={() => signIn('discord', { callbackUrl: '/dashboard' })}
+              onClick={handleDashboardAccess}
               className="rounded-xl px-7 h-11 font-black uppercase tracking-widest text-[10px] gap-2.5 shadow-2xl shadow-red-500/20 hover:scale-[1.05] active:scale-95 transition-all bg-gradient-to-r from-red-500 to-red-700 border-none"
             >
-              <LogIn className="h-3.5 w-3.5" />
-              Initialize Console
+              {status === "authenticated" ? (
+                <>
+                  <LayoutDashboard className="h-3.5 w-3.5" />
+                  Open Dashboard
+                </>
+              ) : (
+                <>
+                  <LogIn className="h-3.5 w-3.5" />
+                  Initialize Console
+                </>
+              )}
             </Button>
           </div>
         </div>
@@ -91,6 +145,28 @@ export default function LandingPage() {
       {/* Hero Section */}
       <header className="relative z-10 pt-56 pb-32 px-6">
         <div className="max-w-7xl mx-auto text-center">
+          {authNotice && (
+            <div
+              className={cn(
+                "max-w-2xl mx-auto mb-10 px-6 py-4 rounded-2xl border text-left flex items-start justify-between gap-4 backdrop-blur-md",
+                authNotice.type === "error"
+                  ? "bg-red-500/10 border-red-500/30 text-red-200"
+                  : "bg-amber-500/10 border-amber-500/30 text-amber-200"
+              )}
+            >
+              <div className="flex items-start gap-3">
+                <ShieldAlert className="h-5 w-5 shrink-0 mt-0.5 text-red-400" />
+                <p className="text-sm font-medium leading-relaxed">{authNotice.text}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthNotice(null)}
+                className="text-xs font-bold uppercase tracking-wider opacity-70 hover:opacity-100 shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           <div className="inline-flex items-center gap-3 px-6 py-2.5 rounded-2xl bg-red-500/[0.03] border border-red-500/10 text-red-500 text-[10px] font-black uppercase tracking-[0.3em] mb-16 animate-in fade-in slide-in-from-bottom-8 duration-1000 backdrop-blur-md">
             <span className="relative flex h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75"></span>
@@ -111,15 +187,25 @@ export default function LandingPage() {
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-6 animate-in fade-in slide-in-from-bottom-12 duration-1000 delay-300">
             <Button 
-              onClick={() => signIn('discord', { callbackUrl: '/dashboard' })}
+              onClick={handleDashboardAccess}
               className="w-full sm:w-auto rounded-2xl px-14 py-9 text-lg font-black uppercase gap-4 group shadow-[0_0_50px_rgba(239,68,68,0.2)] bg-red-600 text-white hover:bg-red-500 border-none transition-all hover:scale-105"
             >
               <LayoutDashboard className="h-6 w-6 group-hover:rotate-12 transition-transform" />
               Open Dashboard
             </Button>
-            <Button variant="outline" className="w-full sm:w-auto rounded-2xl px-14 py-9 text-lg font-bold border-white/5 bg-white/[0.02] backdrop-blur-3xl hover:bg-white/[0.05] gap-3 text-white transition-all">
-              Add to Server
-              <ChevronRight className="h-5 w-5 opacity-40 group-hover:translate-x-1 transition-transform" />
+            <Button
+              asChild
+              variant="outline"
+              className="w-full sm:w-auto rounded-2xl px-14 py-9 text-lg font-bold border-white/5 bg-white/[0.02] backdrop-blur-3xl hover:bg-white/[0.05] gap-3 text-white transition-all"
+            >
+              <a
+                href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Add to Server
+                <ChevronRight className="h-5 w-5 opacity-40 group-hover:translate-x-1 transition-transform" />
+              </a>
             </Button>
           </div>
         </div>
@@ -393,10 +479,10 @@ export default function LandingPage() {
               <p className="text-2xl text-white/70 max-w-3xl mx-auto mb-20 font-medium">Join 5,000+ communities scaling their automation with the Xypher™ Engine. Setup takes less than 30 seconds.</p>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-8 tracking-widest uppercase text-xs font-black">
                 <Button 
-                  onClick={() => signIn('discord', { callbackUrl: '/dashboard' })}
+                  onClick={handleDashboardAccess}
                   className="w-full sm:w-auto rounded-3xl px-16 py-10 bg-white text-black hover:bg-slate-100 border-none shadow-[0_20px_50px_rgba(0,0,0,0.4)] font-black text-lg transition-transform hover:scale-105 active:scale-95"
                 >
-                  Get Started Free
+                  {status === "authenticated" ? "Go to Dashboard" : "Get Started Free"}
                 </Button>
                 <div className="flex items-center gap-3 text-white">
                    <div className="h-3 w-3 rounded-full bg-white animate-pulse" />
@@ -432,7 +518,8 @@ export default function LandingPage() {
                <ul className="space-y-5 text-[11px] font-black uppercase tracking-widest text-slate-500">
                   <li><Link href="/privacy" className="hover:text-red-500 transition-colors">Privacy Shield</Link></li>
                   <li><Link href="/terms" className="hover:text-red-500 transition-colors">Terms of Service</Link></li>
-                  <li><Link href="#" className="hover:text-red-500 transition-colors">Discord Server</Link></li>
+                  <li><a href="https://discord.gg/hp3Z8GZeef" target="_blank" rel="noopener noreferrer" className="hover:text-red-500 transition-colors">Discord Server</a></li>
+                  <li><a href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot" target="_blank" rel="noopener noreferrer" className="hover:text-red-500 transition-colors">Invite Xypher</a></li>
                </ul>
             </div>
           </div>

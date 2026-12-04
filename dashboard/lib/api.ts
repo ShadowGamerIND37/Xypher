@@ -35,7 +35,12 @@ import {
   AutoRoleUpdate,
   AdminStats,
   AdminConfig,
-  AdminConfigUpdate
+  AdminConfigUpdate,
+  AIAgentConfig,
+  AIAgentConfigUpdate,
+  AIAgentOperationEntry,
+  AIAgentApprovalEntry,
+  AIAgentAuditEntry
 } from "@/types/api";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
@@ -228,6 +233,24 @@ export const api = {
     request<{ status: string }>(`/guilds/${guildId}/invites`, {
       method: "PATCH",
       body: JSON.stringify(data),
+    }),
+
+  // AI Agent V2
+  getAIAgent: (guildId: string) => request<AIAgentConfig>(`/guilds/${guildId}/ai-agent`),
+  updateAIAgent: (guildId: string, data: AIAgentConfigUpdate) =>
+    request<{ status: string }>(`/guilds/${guildId}/ai-agent`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
+  getAIAgentHistory: (guildId: string, limit = 30) =>
+    request<AIAgentOperationEntry[]>(`/guilds/${guildId}/ai-agent/history?limit=${limit}`),
+  getAIAgentApprovals: (guildId: string, limit = 30) =>
+    request<AIAgentApprovalEntry[]>(`/guilds/${guildId}/ai-agent/approvals?limit=${limit}`),
+  getAIAgentAudit: (guildId: string, limit = 50) =>
+    request<AIAgentAuditEntry[]>(`/guilds/${guildId}/ai-agent/audit?limit=${limit}`),
+  clearAIAgentMemory: (guildId: string) =>
+    request<{ status: string; messages_deleted: number; entities_deleted: number }>(`/guilds/${guildId}/ai-agent/memory`, {
+      method: "DELETE",
     }),
 
   // Admin

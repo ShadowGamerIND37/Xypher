@@ -22,15 +22,17 @@ BRAND_NAME = os.environ.get("brand_name", "Xypher™")
 NAME       = BRAND_NAME
 BotName    = BRAND_NAME
 
-server     = "https://discord.gg/shadowgamerind"
-serverLink = "https://discord.gg/shadowgamerind"
+server     = "https://discord.gg/hp3Z8GZeef"
+serverLink = "https://discord.gg/hp3Z8GZeef"
+SUPPORT_SERVER_URL = serverLink
+INVITE_URL = "https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot"
 ch         = "https://discord.com/channels/699587669059174461/1271825678710476911"
 
 CMD_WEBHOOK_URL = os.getenv("CMD_WEBHOOK_URL")
 
 # ── Owner / Staff IDs ─────────────────────────────────────────────────────────
 # Edit OWNER_IDS in .env — comma-separated, no spaces needed.
-# Example:  OWNER_IDS = 870179991462236170,767979794411028491,1432771000629596225
+# Example:  OWNER_IDS = YOUR_DISCORD_USER_ID
 
 def _parse_ids(env_key: str, defaults: list[int]) -> list[int]:
     raw = os.getenv(env_key, "").strip()
@@ -39,7 +41,7 @@ def _parse_ids(env_key: str, defaults: list[int]) -> list[int]:
     ids = [int(p.strip()) for p in raw.split(",") if p.strip().isdigit()]
     return ids or defaults
 
-OWNER_IDS:     list[int] = _parse_ids("OWNER_IDS",     [870179991462236170])
+OWNER_IDS:     list[int] = _parse_ids("OWNER_IDS",     [])
 OWNER_IDS_STR: list[str] = [str(i) for i in OWNER_IDS]
 
 # Aliases kept for backwards compatibility with files that import these names

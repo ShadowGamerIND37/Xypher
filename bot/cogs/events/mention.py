@@ -13,9 +13,9 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 from utils import getConfig
-from utils.config import BotName
+from utils.config import BotName, INVITE_URL, serverLink
 import discord
-from utils.emoji import ARROWRED, CODEBASE, HEART3, INDEX, XYPHERLINKS
+from utils.emoji import ARROWRED, CODEBASE, HEART3, INDEX, XYPHERLINKS, ZAI
 from discord.ui import LayoutView, TextDisplay, Separator, Container, ActionRow, Select
 from discord.ext import commands
 from utils.Tools import get_ignore_data
@@ -38,9 +38,9 @@ class MentionSelectView(LayoutView):
                     description="Go to the main menu",
                 ),
                 discord.SelectOption(
-                    label="Developer Info",
+                    label="About",
                     emoji=CODEBASE,
-                    description="See who created me",
+                    description=f"Learn about {BotName}",
                 ),
                 discord.SelectOption(
                     label="Links",
@@ -79,16 +79,16 @@ class MentionSelectView(LayoutView):
                 f"> {ARROWRED} **Prefix For This Server: `{self.prefix}`**\n\n"
                 f"___Type `{self.prefix}help` for more information.___"
             )
-        elif selected == "Developer Info":
+        elif selected == "About":
             content = (
-                "There are only 2 Founders Who Created Me. Thanks You To Them 💞.\n\n"
-                "**The Founder**\n"
-                "**[01]. [Ray](https://discord.com/users/870179991462236170)**\n**[02]. [runxking](https://discord.com/users/767979794411028491)**"
+                f"> {ZAI} **{BotName}** is an all-in-one Discord bot with AI Agent V2 server management, "
+                "security, moderation, music, games, and web dashboard controls.\n\n"
+                f"> {ARROWRED} Use `{self.prefix}help` or mention me with an instruction to get started!"
             )
         elif selected == "Links":
             content = (
-                f"**[Invite {BotName}](https://discord.com/oauth2/authorize?client_id=1396114795102470196)**\n"
-                "**[Join Support Server](https://discord.gg/shadowgamerind)**"
+                f"> {XYPHERLINKS} **[Invite {BotName}]({INVITE_URL})**\n"
+                f"> {ARROWRED} **[Join Support Server]({serverLink})**"
             )
 
         new_container = Container(

@@ -25,21 +25,23 @@ import { GuildSummary } from "@/types/api";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { redirect } from "next/navigation";
+import { ReconnectDiscordButton } from "@/components/dashboard/reconnect-discord-button";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export default async function GuildsPage() {
   const session = await getServerSession(authOptions);
-  
-  if (!session || !session.accessToken) {
-    redirect("/");
+
+  if (!session) {
+    redirect("/?auth=required");
   }
 
   let botGuilds: GuildSummary[] = [];
   let userGuilds: any[] = [];
   let userDiscordError: string | null = null;
   let botError: string | null = null;
+  let needsDiscordReconnect = false;
 
   try {
     botGuilds = await api.listGuilds();
@@ -48,22 +50,30 @@ export default async function GuildsPage() {
     botError = err.message || "Failed to load bot servers.";
   }
 
-  try {
-    const res = await fetch("https://discord.com/api/users/@me/guilds", {
-      headers: {
-        Authorization: `Bearer ${session.accessToken}`,
-      },
-      next: { revalidate: 300 } // Cache for 5 mins
-    });
-    
-    if (res.ok) {
-      userGuilds = await res.json();
-    } else {
-      userDiscordError = "Failed to fetch your Discord servers.";
+  if (!session.accessToken || session.error === "RefreshAccessTokenError") {
+    needsDiscordReconnect = true;
+    userDiscordError = "Your Discord OAuth session token expired. Please reconnect Discord to load your servers.";
+  } else {
+    try {
+      const res = await fetch("https://discord.com/api/users/@me/guilds", {
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+        },
+        cache: "no-store",
+      });
+
+      if (res.ok) {
+        userGuilds = await res.json();
+      } else if (res.status === 401) {
+        needsDiscordReconnect = true;
+        userDiscordError = "Discord rejected the OAuth token (401). Please reconnect Discord.";
+      } else {
+        userDiscordError = `Failed to fetch your Discord servers (HTTP ${res.status}).`;
+      }
+    } catch (err) {
+      console.error("Discord API Error:", err);
+      userDiscordError = "Error connecting to Discord.";
     }
-  } catch (err) {
-    console.error("Discord API Error:", err);
-    userDiscordError = "Error connecting to Discord.";
   }
 
   // Filter out guilds that the user is an admin of (permission flag 0x8 or MANAGE_GUILD 0x20)
@@ -134,7 +144,18 @@ export default async function GuildsPage() {
             {userDiscordError && <p className="text-red-400">User Error: {userDiscordError}</p>}
             {botError && <p className="text-red-400">Bot Error: {botError}</p>}
           </div>
-          <Button className="mt-8">Invite to Discord</Button>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+            {needsDiscordReconnect && <ReconnectDiscordButton />}
+            <Button asChild>
+              <a
+                href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Invite to Discord
+              </a>
+            </Button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">

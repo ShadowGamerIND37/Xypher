@@ -37,6 +37,7 @@ import sqlite3
 from typing import *
 import string
 from utils.cv2 import CV2, build_container
+from utils.config import BotName, INVITE_URL, serverLink
 
 lawda = [
   '8', '3821', '23', '21', '313', '43', '29', '76', '11', '9',
@@ -382,7 +383,7 @@ class General(commands.Cog):
 
   @commands.command(
       name="invite",
-      aliases=['invite-bot'],
+      aliases=['invite-bot', 'support'],
       description="Get Support & Bot invite link!"
   )
   @blacklist_check()
@@ -392,7 +393,7 @@ class General(commands.Cog):
       invite_text = (
           "```Empower your server with blazing-fast features and 24/7 support!```\n"
           f"{XYPHERLINKS} **Quick Actions**\n"
-          f">>> **[Invite {BotName}](https://discord.com/oauth2/authorize?client_id=1396114795102470196&permissions=8&integration_type=0&scope=bot+applications.commands)**\n"
-          "**[Support Server](https://discord.gg/shadowgamerind)**"
+          f">>> **[Invite {BotName}]({INVITE_URL})**\n"
+          f"**[Support Server]({serverLink})**"
       )
       await ctx.send(view=CV2(f"{XYPHERCONNECTION} {BotName} Integration Hub!", invite_text))

@@ -277,3 +277,94 @@ export interface AdminConfigUpdate {
   maintenance_mode?: boolean;
   global_notification?: string | null;
 }
+
+export interface AIAgentToolInfo {
+  name: string;
+  category: string;
+  description: string;
+  mutating: boolean;
+  reversible: boolean;
+  default_risk: string;
+  user_permissions: string[];
+  bot_permissions: string[];
+}
+
+export interface AIAgentConfig {
+  guild_id: string;
+  enabled: boolean;
+  provider: string;
+  model: string;
+  execution_policy: "smart" | "always_confirm" | "read_only" | string;
+  max_tool_calls: number;
+  max_plan_steps: number;
+  max_execution_seconds: number;
+  max_retries: number;
+  approval_ttl_seconds: number;
+  rate_limit_per_minute: number;
+  memory_enabled: boolean;
+  internet_access: boolean;
+  allowed_tools: string[];
+  disabled_tools: string[];
+  allowed_roles: string[];
+  available_tools: AIAgentToolInfo[];
+}
+
+export interface AIAgentConfigUpdate {
+  enabled?: boolean;
+  provider?: string;
+  model?: string;
+  execution_policy?: string;
+  max_tool_calls?: number;
+  max_plan_steps?: number;
+  max_execution_seconds?: number;
+  max_retries?: number;
+  approval_ttl_seconds?: number;
+  rate_limit_per_minute?: number;
+  memory_enabled?: boolean;
+  internet_access?: boolean;
+  allowed_tools?: string[];
+  disabled_tools?: string[];
+  allowed_roles?: string[];
+}
+
+export interface AIAgentOperationEntry {
+  operation_id: string;
+  plan_id: string;
+  guild_id: string;
+  user_id: string;
+  tool_name: string;
+  target_ids: string[];
+  reversible: boolean;
+  rolled_back: boolean;
+  approval_id?: string | null;
+  status: string;
+  result_summary: string;
+  error?: string | null;
+  created_at: string;
+}
+
+export interface AIAgentApprovalEntry {
+  approval_id: string;
+  guild_id: string;
+  channel_id: string;
+  requester_id: string;
+  plan_hash: string;
+  summary: string;
+  affected_resources: Array<{ type?: string; id?: string; name?: string }>;
+  status: string;
+  approved_by?: string | null;
+  created_at: string;
+  expires_at: string;
+  resolved_at?: string | null;
+}
+
+export interface AIAgentAuditEntry {
+  id: number;
+  guild_id: string;
+  user_id: string;
+  action: string;
+  risk_level: string;
+  status: string;
+  details: Record<string, any>;
+  created_at: string;
+}
