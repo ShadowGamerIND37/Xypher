@@ -344,11 +344,13 @@ class GroqProvider(LLMProvider):
             preferred_order = (
                 "openai/gpt-oss-120b",
                 "openai/gpt-oss-20b",
+                "qwen/qwen3.8-27b",
                 "qwen/qwen3-32b",
                 "meta-llama/llama-4-maverick-17b-128e-instruct",
                 "meta-llama/llama-4-scout-17b-16e-instruct",
                 "llama-3.3-70b-versatile",
                 "llama-3.1-8b-instant",
+                "allam-2-7b",
             )
             ranked: List[str] = [m for m in preferred_order if m in live_ids]
             for m in live_ids:
@@ -468,17 +470,38 @@ class GroqProvider(LLMProvider):
                 last_error = exc
                 low_msg = str(exc).lower()
 
-                # 1) Model rejected native tools -> downgrade cleanly to JSON tool fallback once
+                # 1) Native tool-calling 400 error:
+                #    - Transient `tool_use_failed` / `failed_generation`: retry THIS request in JSON tool mode
+                #      WITHOUT permanently disabling native tools for a capable model.
+                #    - Genuine unsupported-tools error: permanently cache JSON tool mode for that model.
                 if tools and use_native_tools and exc.status_code == 400 and (
                     "tool" in low_msg or "function" in low_msg
                 ):
-                    self._log_throttled(
-                        logging.INFO,
-                        f"notools:{current_model}",
-                        "Model '%s' rejected native tools; switching it to structured JSON tool mode.",
-                        current_model,
+                    is_permanent_unsupported = (
+                        "does not support" in low_msg
+                        or "not supported" in low_msg
+                        or "unsupported" in low_msg
                     )
-                    self._model_tool_support_cache[current_model] = False
+                    is_transient_tool_gen = (not is_permanent_unsupported) and (
+                        "tool_use_failed" in low_msg
+                        or "failed_generation" in low_msg
+                        or "failed to call a function" in low_msg
+                    )
+                    if is_transient_tool_gen:
+                        self._log_throttled(
+                            logging.INFO,
+                            f"toolgen:{current_model}",
+                            "Model '%s' emitted malformed native tool call (tool_use_failed); retrying once in JSON tool mode.",
+                            current_model,
+                        )
+                    else:
+                        self._log_throttled(
+                            logging.INFO,
+                            f"notools:{current_model}",
+                            "Model '%s' rejected native tools; switching it to structured JSON tool mode.",
+                            current_model,
+                        )
+                        self._model_tool_support_cache[current_model] = False
                     try:
                         return await self._call_single_model(
                             url=url,
@@ -496,16 +519,26 @@ class GroqProvider(LLMProvider):
                         last_error = fb_exc
                         continue
 
-                # 2) Model does not exist / decommissioned -> circuit-break it permanently (no spam!)
+                # 2) Model does not exist / decommissioned -> circuit-break it & prune dead models from queue
                 if exc.status_code == 404 or "model_not_found" in low_msg or "decommissioned" in low_msg or "does not exist" in low_msg:
                     self._mark_model_unavailable(current_model, reason="404 / model_not_found")
                     if not did_discover:
                         did_discover = True
                         discovered = await self._discover_org_models(base, headers)
-                        for dm in discovered:
-                            if dm not in attempted_models and dm not in queue and not self._is_model_unavailable(dm):
-                                if self._get_model_cooldown_remaining(dm) <= 0:
-                                    queue.append(dm)
+                        if discovered:
+                            live_set = set(discovered)
+                            # Immediately prune remaining non-live models already in queue so we don't fire wasted 404s
+                            pruned_queue: List[str] = []
+                            for qm in queue:
+                                if qm in live_set:
+                                    pruned_queue.append(qm)
+                                else:
+                                    self._unavailable_models[qm] = time.monotonic() + self._UNAVAILABLE_TTL_SECONDS
+                            queue = pruned_queue
+                            for dm in discovered:
+                                if dm not in attempted_models and dm not in queue and not self._is_model_unavailable(dm):
+                                    if self._get_model_cooldown_remaining(dm) <= 0:
+                                        queue.append(dm)
                     continue
 
                 # 3) Rate limited (429) -> record exact per-model cooldown & silently try next model
@@ -623,11 +656,44 @@ class GroqProvider(LLMProvider):
         raise ProviderError("Groq API retries exhausted.", retryable=True)
 
     @staticmethod
+    def _flatten_messages_for_json_tools(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """
+        Convert any OpenAI native `tool_calls` / `role: "tool"` messages into plain
+        `assistant` / `user` messages so providers accept requests when `tools` is omitted.
+        """
+        flattened: List[Dict[str, Any]] = []
+        for msg in messages:
+            role = msg.get("role")
+            if role == "tool":
+                tname = msg.get("name") or "tool"
+                tcontent = msg.get("content") or ""
+                flattened.append({
+                    "role": "user",
+                    "content": f"[Tool Result: {tname}]\n{tcontent}",
+                })
+            elif role == "assistant" and msg.get("tool_calls"):
+                calls = msg.get("tool_calls") or []
+                parts = []
+                if msg.get("content"):
+                    parts.append(str(msg["content"]))
+                for tc in calls:
+                    fn = tc.get("function") or {}
+                    parts.append(f"[Called tool {fn.get('name', 'unknown')} with {fn.get('arguments', '{}')}]")
+                flattened.append({
+                    "role": "assistant",
+                    "content": "\n".join(parts) or "Calling tool.",
+                })
+            else:
+                flattened.append({"role": role or "user", "content": msg.get("content") or ""})
+        return flattened
+
+    @classmethod
     def _inject_json_tool_instructions(
+        cls,
         messages: List[Dict[str, Any]],
         tools: List[Dict[str, Any]],
     ) -> List[Dict[str, Any]]:
-        """Fallback prompt injection of tool specs when a model does not support native `tools`."""
+        """Fallback prompt injection of tool specs when native `tools` is unavailable or failed."""
         compact_tools = [
             {
                 "name": t["function"]["name"],
@@ -639,13 +705,13 @@ class GroqProvider(LLMProvider):
         fallback_sys = {
             "role": "system",
             "content": (
-                "Native tool calling is unavailable on this model. To invoke tools, respond ONLY with a JSON block:\n"
+                "Native tool calling is unavailable for this turn. To invoke tools, respond ONLY with a JSON block:\n"
                 '```json\n{"tool_calls": [{"name": "tool_name", "arguments": {...}}]}\n```\n'
                 "If no tools are needed, reply normally in plain text.\n"
                 f"Available tools: {json.dumps(compact_tools)}"
             ),
         }
-        return [fallback_sys, *messages]
+        return [fallback_sys, *cls._flatten_messages_for_json_tools(messages)]
 
     @classmethod
     def _parse_response(

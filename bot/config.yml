@@ -25,9 +25,8 @@ AI_AGENT:
   MEMORY_RETENTION_HOURS: 24
   FALLBACK_MODELS:
     - openai/gpt-oss-20b
-    - qwen/qwen3-32b
-    - meta-llama/llama-4-scout-17b-16e-instruct
-    - llama-3.3-70b-versatile
+    - qwen/qwen3.8-27b
+    - allam-2-7b
 
 # ── AI V3 Configuration (Coding, Files, Research, Docker Sandbox) ─
 AI_V3:
