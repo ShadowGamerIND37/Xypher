@@ -191,3 +191,60 @@ def test_dmall_wired_in_cogs_init():
     init_src = (BOT_DIR / "cogs" / "__init__.py").read_text(encoding="utf-8")
     assert "from .commands.dmall import DMAll" in init_src
     assert "await bot.add_cog(DMAll(bot))" in init_src
+
+
+@pytest.mark.asyncio
+async def test_dmall_custom_title_banner_views_and_stats_owner_only(monkeypatch):
+    monkeypatch.setattr(dm_mod, "OWNER_IDS", [111])
+    u1 = _FakeUser(1, "Alice")
+    u2 = _FakeUser(2, "Bob")
+    # Alice is in both servers -> 1 duplicate prevented
+    g1 = SimpleNamespace(id=10, members=[u1, u2])
+    g2 = SimpleNamespace(id=20, members=[u1])
+    bot = _FakeBot(guilds=[g1, g2], owner_ids={111})
+    cog = DMAll(bot, delay_seconds=0.0)
+
+    replies: List[dict] = []
+
+    class _FakeCtx:
+        def __init__(self, author):
+            self.author = author
+
+        async def reply(self, content=None, embed=None, view=None, **kwargs):
+            replies.append({"content": content, "embed": embed, "view": view})
+
+    # Custom title & banner image on /dmall
+    await cog.dm_all_command.callback(
+        cog,
+        _FakeCtx(_FakeUser(111, "Owner")),
+        message="Big Xypher v5 release!",
+        title="Xypher Major Update",
+        image_url="https://example.com/banner.png",
+    )
+    confirm_embed = replies[-1]["embed"]
+    confirm_view = replies[-1]["view"]
+    assert "<a:" in (confirm_embed.title or "") or "<:" in (confirm_embed.title or "")
+    assert "Xypher Major Update" in (confirm_embed.description or "")
+    assert confirm_embed.thumbnail.url == "https://example.com/banner.png"
+    btn_labels = [c.label for c in confirm_view.children]
+    assert "Send to All Users" in btn_labels
+    assert "Test DM Myself" in btn_labels
+    assert "Cancel" in btn_labels
+
+    # Stop view has Pause + Stop Broadcast buttons with custom emojis
+    stop_view = dm_mod.DMAllStopView(cog)
+    stop_labels = [c.label for c in stop_view.children]
+    assert "Pause" in stop_labels and "Stop Broadcast" in stop_labels
+    for btn in stop_view.children:
+        assert btn.emoji is not None and btn.emoji.id is not None
+
+    # /dmallstats blocks non-owner & shows dedup stats to Bot Owner
+    await cog.dm_all_stats_command.callback(cog, _FakeCtx(_FakeUser(999, "Admin")))
+    assert "Insufficient Permissions" in (replies[-1]["content"] or "")
+
+    await cog.dm_all_stats_command.callback(cog, _FakeCtx(_FakeUser(111, "Owner")))
+    stats_embed = replies[-1]["embed"]
+    assert "Global DM Reach Dashboard" in (stats_embed.title or "")
+    field_vals = {f.name: f.value for f in stats_embed.fields}
+    assert any("**2**" in v for v in field_vals.values())  # 2 servers / 2 unique users
+    assert any("**1**" in v for v in field_vals.values())  # 1 duplicate prevented
