@@ -502,3 +502,123 @@ def test_ai_cog_registers_all_v4_commands_and_preserves_v2_v3():
         assert v3_cmd in sub_set, f"Missing V3 command: ai {v3_cmd}"
     for v2_cmd in ("agent", "status", "policy", "history", "undo", "memory"):
         assert v2_cmd in sub_set, f"Missing V2 command: ai {v2_cmd}"
+
+
+@pytest.mark.asyncio
+async def test_weather_api_multi_provider_cascade_and_key_redaction(monkeypatch):
+    """WeatherAPI.com -> OpenWeatherMap -> Open-Meteo -> wttr.in cascade + key redaction + Hindi/EN intent pin."""
+    from ai_agent.security import redact_secrets
+
+    # 1) WeatherAPI.com primary when WEATHER_API_KEY is configured
+    engine = LiveDataEngine(weather_api_key="test_wapi_secret_12345")
+
+    async def fake_wapi_json(url, params=None):
+        assert "api.weatherapi.com" in url
+        assert params["key"] == "test_wapi_secret_12345"
+        return (
+            200,
+            {
+                "location": {"name": "Kolkata", "region": "West Bengal", "country": "India", "lat": 22.57, "lon": 88.36, "tz_id": "Asia/Kolkata", "localtime": "2026-12-04 14:30"},
+                "current": {
+                    "temp_c": 26.5,
+                    "temp_f": 79.7,
+                    "feelslike_c": 27.8,
+                    "humidity": 58,
+                    "wind_kph": 11.2,
+                    "wind_dir": "NW",
+                    "precip_mm": 0.0,
+                    "uv": 5.0,
+                    "vis_km": 10.0,
+                    "pressure_mb": 1014.0,
+                    "condition": {"text": "Sunny", "icon": "//cdn.weatherapi.com/weather/64x64/day/113.png"},
+                    "air_quality": {"pm2_5": 42.0, "us-epa-index": 3},
+                },
+                "forecast": {
+                    "forecastday": [
+                        {
+                            "date": "2026-12-04",
+                            "day": {"maxtemp_c": 28.0, "mintemp_c": 17.5, "daily_chance_of_rain": 5, "condition": {"text": "Sunny"}},
+                            "astro": {"sunrise": "06:02 AM", "sunset": "04:53 PM"},
+                        }
+                    ]
+                },
+            },
+            None,
+        )
+
+    monkeypatch.setattr(engine, "_get_json", fake_wapi_json)
+    rep = await engine.get_live_weather("Kolkata", days=3)
+    assert rep.success is True
+    assert rep.provider == "WeatherAPI.com"
+    assert rep.temperature_c == 26.5
+    assert rep.wind_dir == "NW"
+    assert rep.uv_index == 5.0
+    assert rep.sunrise == "06:02 AM"
+    assert rep.icon_url == "https://cdn.weatherapi.com/weather/64x64/day/113.png"
+    assert rep.aqi_us is not None and rep.aqi_us > 100
+
+    # 2) OpenWeatherMap fallback when WeatherAPI fails
+    engine2 = LiveDataEngine(weather_api_key="bad_key", openweather_api_key="owm_secret_key")
+
+    async def fake_owm_fallback(url, params=None):
+        if "api.weatherapi.com" in url:
+            return 401, None, "HTTP 401: Invalid API key"
+        if "openweathermap.org/data/2.5/weather" in url:
+            return (
+                200,
+                {
+                    "name": "Delhi",
+                    "sys": {"country": "IN"},
+                    "coord": {"lat": 28.61, "lon": 77.21},
+                    "timezone": 19800,
+                    "main": {"temp": 22.0, "feels_like": 21.5, "humidity": 48, "pressure": 1016},
+                    "wind": {"speed": 3.0, "deg": 270},
+                    "visibility": 8000,
+                    "weather": [{"main": "Clear", "description": "clear sky", "icon": "01d"}],
+                },
+                None,
+            )
+        return 404, None, "not found"
+
+    monkeypatch.setattr(engine2, "_get_json", fake_owm_fallback)
+    rep2 = await engine2.get_live_weather("Delhi", days=3)
+    assert rep2.success is True
+    assert rep2.provider == "OpenWeatherMap"
+    assert rep2.wind_dir == "W"
+    assert rep2.visibility_km == 8.0
+
+    # 3) wttr.in ultimate fallback when Open-Meteo fails
+    engine3 = LiveDataEngine(weather_api_key="", openweather_api_key="")
+
+    async def fake_wttr_fallback(url, params=None):
+        if "open-meteo.com" in url:
+            return 503, None, "HTTP 503: upstream busy"
+        if "wttr.in" in url:
+            return (
+                200,
+                {
+                    "nearest_area": [{"areaName": [{"value": "Mumbai"}], "region": [{"value": "Maharashtra"}], "country": [{"value": "India"}], "latitude": "19.07", "longitude": "72.87"}],
+                    "current_condition": [{"temp_C": "30", "FeelsLikeC": "33", "humidity": "70", "windspeedKmph": "14", "winddir16Point": "WSW", "precipMM": "0.0", "uvIndex": "6", "visibility": "6", "pressure": "1011", "weatherDesc": [{"value": "Partly cloudy"}]}],
+                    "weather": [{"date": "2026-12-04", "maxtempC": "32", "mintempC": "24", "astronomy": [{"sunrise": "06:58 AM", "sunset": "06:01 PM"}], "hourly": [{"chanceofrain": "10", "weatherDesc": [{"value": "Sunny"}]}]}],
+                },
+                None,
+            )
+        return 404, None, "unknown"
+
+    monkeypatch.setattr(engine3, "_get_json", fake_wttr_fallback)
+    rep3 = await engine3.get_live_weather("Mumbai", days=3)
+    assert rep3.success is True
+    assert rep3.provider == "wttr.in"
+    assert rep3.temperature_c == 30.0
+
+    # 4) Secret redaction strips query-string API keys
+    leaked = "Error calling https://api.weatherapi.com/v1/forecast.json?key=SUPERSECRET999&q=Kolkata"
+    assert "SUPERSECRET999" not in redact_secrets(leaked)
+
+    # 5) ToolRegistry pins get_live_weather for English and Hinglish weather queries
+    reg = ToolRegistry()
+    register_all_tools(reg)
+    cats, pinned = reg.select_categories_for_instruction("Kolkata ka mausam kaisa hai aaj?")
+    assert "v4_live_data" in cats
+    assert "get_live_weather" in pinned
+

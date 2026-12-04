@@ -637,12 +637,15 @@ class Honeypot(commands.Cog):
 
     async def cog_command_error(self, ctx: commands.Context, error: commands.CommandError) -> None:
         orig = getattr(error, "original", error)
+        cmd_name = ctx.command.qualified_name if ctx.command else "honeypot"
+        prefix = getattr(ctx, "clean_prefix", "/") or "/"
+
         if isinstance(orig, commands.MissingPermissions):
             missing = format_permission_list(orig.missing_permissions)
             embed = discord.Embed(
                 title=f"{DENIED} Insufficient Permissions",
                 description=(
-                    f"{ZWARNING} You don't have enough permissions to run `{ctx.command.qualified_name}`.\n"
+                    f"{ZWARNING} You don't have enough permissions to run `{cmd_name}`.\n"
                     f"{ZARROW} **Missing Permission(s):** {missing}\n\n"
                     f"{HEADMOD} Ask a server administrator to grant you these permissions."
                 ),
@@ -652,12 +655,13 @@ class Honeypot(commands.Cog):
             embed.set_footer(text="Xypher Security • Permission Guard")
             await ctx.send(embed=embed)
             return
+
         if isinstance(orig, commands.BotMissingPermissions):
             missing = format_permission_list(orig.missing_permissions)
             embed = discord.Embed(
                 title=f"{CROSS} Bot Missing Permissions",
                 description=(
-                    f"{ZWARNING} I need the following Discord permission(s) to run `{ctx.command.qualified_name}`:\n"
+                    f"{ZWARNING} I need the following Discord permission(s) to run `{cmd_name}`:\n"
                     f"{ZARROW} **Missing Bot Permission(s):** {missing}\n\n"
                     f"{ZSETTINGS} Update my role permissions in Server Settings and try again."
                 ),
@@ -667,7 +671,65 @@ class Honeypot(commands.Cog):
             embed.set_footer(text="Xypher Security • Permission Guard")
             await ctx.send(embed=embed)
             return
-        raise error
+
+        if isinstance(orig, commands.MissingRequiredArgument):
+            param_name = orig.param.name
+            sig = ctx.command.signature if ctx.command else ""
+            usage = f"`{prefix}{cmd_name} {sig}`".strip()
+            extra_tip = ""
+            if cmd_name == "honeypot set":
+                extra_tip = (
+                    f"\n\n{ZROCKET} **Tip:** Want Xypher to auto-create `{HONEYPOT_CHANNEL_NAME}` at the top of your server? "
+                    f"Just run **`{prefix}honeypot activate`**!"
+                )
+            embed = discord.Embed(
+                title=f"{ZWARNING} Missing Required Argument",
+                description=(
+                    f"{CROSS} Missing required parameter: **`{param_name}`**\n"
+                    f"{ZARROW} **Usage:** {usage}{extra_tip}"
+                ),
+                color=0xF59E0B,
+                timestamp=discord.utils.utcnow(),
+            )
+            embed.set_footer(text="Xypher Security • Honeypot Command Help")
+            await ctx.send(embed=embed)
+            return
+
+        if isinstance(orig, (commands.ChannelNotFound, commands.RoleNotFound, commands.BadArgument)):
+            sig = ctx.command.signature if ctx.command else ""
+            embed = discord.Embed(
+                title=f"{CROSS} Invalid Argument",
+                description=(
+                    f"{ZWARNING} {orig}\n"
+                    f"{ZARROW} **Usage:** `{prefix}{cmd_name} {sig}`"
+                ),
+                color=0xEF4444,
+                timestamp=discord.utils.utcnow(),
+            )
+            embed.set_footer(text="Xypher Security • Honeypot Command Help")
+            await ctx.send(embed=embed)
+            return
+
+        if isinstance(orig, commands.NoPrivateMessage):
+            await ctx.send(f"{DENIED} `{cmd_name}` can only be used inside a Discord server.")
+            return
+
+        if isinstance(orig, commands.CommandOnCooldown):
+            await ctx.send(f"{TIMER} Slow down! Try `{cmd_name}` again in `{orig.retry_after:.1f}s`.")
+            return
+
+        if isinstance(orig, commands.CheckFailure):
+            await ctx.send(f"{DENIED} You don't meet the requirements to run `{cmd_name}`.")
+            return
+
+        logger.error("Unhandled error in Honeypot command '%s': %s", cmd_name, orig, exc_info=orig)
+        await ctx.send(
+            embed=discord.Embed(
+                title=f"{CROSS} Command Error",
+                description=f"{ZWARNING} Something went wrong while running `{cmd_name}`. Please try again.",
+                color=0xEF4444,
+            )
+        )
 
     async def _create_recovery_invite(self, guild: Any, cfg: HoneypotConfig) -> Optional[str]:
         """Return custom invite URL or generate a fresh single-use 24h invite from a safe non-trap channel."""

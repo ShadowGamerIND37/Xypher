@@ -386,6 +386,49 @@ class DMAll(commands.Cog):
         if self._active_task is not None and not self._active_task.done():
             self._active_task.cancel()
 
+    async def cog_command_error(self, ctx: commands.Context, error: commands.CommandError) -> None:
+        orig = getattr(error, "original", error)
+        cmd_name = ctx.command.qualified_name if ctx.command else "dmall"
+        prefix = getattr(ctx, "clean_prefix", "/") or "/"
+
+        if isinstance(orig, commands.MissingRequiredArgument):
+            embed = discord.Embed(
+                title=f"{ZWARNING} Missing Required Argument",
+                description=(
+                    f"{CROSS} Missing required parameter: **`{orig.param.name}`**\n"
+                    f"{ZARROW} **Usage:** `{prefix}{cmd_name} {ctx.command.signature if ctx.command else ''}`\n"
+                    f"{INFO} Example: `{prefix}dmall Big announcement for all servers!`"
+                ),
+                color=0xF59E0B,
+                timestamp=discord.utils.utcnow(),
+            )
+            embed.set_footer(text=f"{BRAND_NAME} • Owner Global DM Broadcast")
+            await ctx.send(embed=embed)
+            return
+
+        if isinstance(orig, commands.BadArgument):
+            await ctx.send(
+                embed=discord.Embed(
+                    title=f"{CROSS} Invalid Argument",
+                    description=f"{ZWARNING} {orig}",
+                    color=0xEF4444,
+                )
+            )
+            return
+
+        if isinstance(orig, commands.CheckFailure):
+            await ctx.send(f"{DENIED} Only the **Bot Owner** can run `{cmd_name}`.")
+            return
+
+        logger.error("Unhandled error in DMAll command '%s': %s", cmd_name, orig, exc_info=orig)
+        await ctx.send(
+            embed=discord.Embed(
+                title=f"{CROSS} Command Error",
+                description=f"{ZWARNING} Something went wrong while running `{cmd_name}`.",
+                color=0xEF4444,
+            )
+        )
+
     async def run_global_dm_all(
         self,
         channel: Any,

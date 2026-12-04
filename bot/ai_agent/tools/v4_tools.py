@@ -74,10 +74,12 @@ async def get_live_weather_tool(ctx: ToolContext, args: Dict[str, Any]) -> ToolR
             status=StepStatus.FAILED,
         )
     aqi_txt = f", US AQI {report.aqi_us} ({report.aqi_category})" if report.aqi_us is not None else ""
+    uv_txt = f", UV {report.uv_index}" if report.uv_index is not None else ""
+    wind_dir_txt = f" {report.wind_dir}" if report.wind_dir else ""
     summary = (
-        f"Live weather for **{report.location_name}**: {report.condition}, "
+        f"Live weather for **{report.location_name}** (via {report.provider}): {report.condition}, "
         f"{report.temperature_c}°C ({report.temperature_f}°F, feels like {report.feels_like_c}°C), "
-        f"humidity {report.humidity_pct}%, wind {report.wind_kmh} km/h{aqi_txt}."
+        f"humidity {report.humidity_pct}%, wind {report.wind_kmh} km/h{wind_dir_txt}{uv_txt}{aqi_txt}."
     )
     return ToolResult(
         tool_name="get_live_weather",
@@ -92,13 +94,21 @@ async def get_live_weather_tool(ctx: ToolContext, args: Dict[str, Any]) -> ToolR
             "feels_like_c": report.feels_like_c,
             "humidity_pct": report.humidity_pct,
             "wind_kmh": report.wind_kmh,
+            "wind_dir": report.wind_dir,
             "precipitation_mm": report.precipitation_mm,
+            "uv_index": report.uv_index,
+            "visibility_km": report.visibility_km,
+            "pressure_mb": report.pressure_mb,
+            "sunrise": report.sunrise,
+            "sunset": report.sunset,
             "aqi_us": report.aqi_us,
             "aqi_category": report.aqi_category,
             "pm25": report.pm25,
             "forecast": report.forecast,
             "observed_at": report.observed_at,
-            "source": "Open-Meteo Live Weather & Air Quality API",
+            "provider": report.provider,
+            "source": f"{report.provider} Live Weather API",
+            "source_url": report.source_url,
         },
         verified=True,
     )

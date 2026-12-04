@@ -24,6 +24,8 @@ _SECRET_PATTERNS = [
     re.compile(r"https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_-]+"),
     # Generic Bearer tokens
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._-]{20,}"),
+    # Query-string API keys (e.g. WeatherAPI ?key=..., OpenWeatherMap ?appid=...)
+    re.compile(r"(?i)([?&](?:key|appid|api_key|apikey|token)=)[^&\s\"']+"),
 ]
 
 # Prompt injection heuristic indicators in untrusted Discord content (topics, embeds, nicknames)
