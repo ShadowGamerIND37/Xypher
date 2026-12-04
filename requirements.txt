@@ -31,7 +31,9 @@ PyYAML
 Requests
 openai
 duckduckgo-search==6.3.6
-# pillow==11.0.0
+pillow>=10.0.0
+beautifulsoup4>=4.12.0
+pypdf>=4.0.0
 colorama
 chess
 python-dateutil
@@ -40,3 +42,5 @@ uvicorn==0.46.0
 fastapi
 slowapi
 pycloudflared
+pytest>=8.0.0
+pytest-asyncio>=0.23.0

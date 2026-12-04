@@ -20,7 +20,9 @@ import json
 import jishaku
 import asyncio
 import typing
-from typing import List
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional
 import aiosqlite
 from utils.config import OWNER_IDS, BotName
 from utils import getConfig, updateConfig
@@ -55,6 +57,9 @@ class xypher(commands.AutoShardedBot):
                          shard_count=1)
         self.status_index = 0
         self.status_list = []
+        self._np_cache: Dict[int, Optional[datetime]] = {}
+        self._np_cache_loaded: bool = False
+        self._np_db_path: str = str((Path(__file__).resolve().parents[1] / "db" / "np.db").resolve())
 
     async def setup_hook(self):
         await self.load_extensions()
@@ -108,32 +113,88 @@ class xypher(commands.AutoShardedBot):
         async for msg in channel.history(limit=1, before=discord.Object(messageID + 1), after=discord.Object(messageID - 1)):
             return msg
 
+    @staticmethod
+    def _parse_np_expiry(raw: Optional[str]) -> Optional[datetime]:
+        if not raw or str(raw).strip().lower() in ("null", "none", ""):
+            return None
+        try:
+            dt = datetime.fromisoformat(str(raw).strip())
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            return None
+
+    async def refresh_np_cache(self, db_path: Optional[str] = None) -> Dict[int, Optional[datetime]]:
+        """Load active No-Prefix users into memory (and ensure np table exists)."""
+        target = db_path or self._np_db_path
+        Path(target).parent.mkdir(parents=True, exist_ok=True)
+        cache: Dict[int, Optional[datetime]] = {}
+        now = datetime.now(timezone.utc)
+        try:
+            async with aiosqlite.connect(target) as db:
+                await db.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS np (
+                        id INTEGER PRIMARY KEY,
+                        expiry_time TEXT NULL
+                    )
+                    """
+                )
+                await db.commit()
+                async with db.execute("SELECT id, expiry_time FROM np") as cursor:
+                    for uid, raw_exp in await cursor.fetchall():
+                        exp_dt = self._parse_np_expiry(raw_exp)
+                        if exp_dt is None or exp_dt > now:
+                            cache[int(uid)] = exp_dt
+        except Exception:
+            pass
+        self._np_cache = cache
+        self._np_cache_loaded = True
+        return cache
+
+    async def has_no_prefix(self, user_id: int) -> bool:
+        """Return True iff user has active, non-expired Global No-Prefix."""
+        if not self._np_cache_loaded:
+            await self.refresh_np_cache()
+        if user_id not in self._np_cache:
+            return False
+        exp_dt = self._np_cache[user_id]
+        if exp_dt is not None and exp_dt <= datetime.now(timezone.utc):
+            # Immediately revoke expired NP without waiting for background loop
+            self._np_cache.pop(user_id, None)
+            try:
+                async with aiosqlite.connect(self._np_db_path) as db:
+                    await db.execute("DELETE FROM np WHERE id = ?", (user_id,))
+                    await db.commit()
+            except Exception:
+                pass
+            return False
+        return True
+
     async def get_prefix(self, message: discord.Message):
+        is_np = await self.has_no_prefix(message.author.id)
         if message.guild:
-            guild_id = message.guild.id
-            async with aiosqlite.connect('db/np.db') as db:
-                async with db.execute("SELECT id FROM np WHERE id = ?", (message.author.id,)) as cursor:
-                    row = await cursor.fetchone()
-            data = await getConfig(guild_id)
-            prefix = data["prefix"]
-            if row:
+            try:
+                data = await getConfig(message.guild.id)
+                prefix = data.get("prefix", ">")
+            except Exception:
+                prefix = ">"
+            if is_np:
                 return commands.when_mentioned_or(prefix, '')(self, message)
-            else:
-                return commands.when_mentioned_or(prefix)(self, message)
-        else:
-            async with aiosqlite.connect('db/np.db') as db:
-                async with db.execute("SELECT id FROM np WHERE id = ?", (message.author.id,)) as cursor:
-                    row = await cursor.fetchone()
-            if row:
-                return commands.when_mentioned_or('?', '')(self, message)
-            else:
-                return commands.when_mentioned_or('')(self, message)
+            return commands.when_mentioned_or(prefix)(self, message)
+
+        # Direct messages: NP users can omit prefix; others use `>` or `?`
+        if is_np:
+            return commands.when_mentioned_or('>', '?', '')(self, message)
+        return commands.when_mentioned_or('>', '?')(self, message)
 
     async def is_mention_ai_instruction(self, message: discord.Message) -> bool:
         """
         Return True when a guild message addresses the bot via @mention with a
-        natural-language instruction (and does NOT start with the server's text prefix).
-        Those messages are handled by Xypher AI Agent V2 in ANY channel rather than
+        natural-language instruction (and does NOT start with the server's text prefix
+        or a No-Prefix bot command).
+        Those messages are handled by Xypher AI V3 in ANY channel rather than
         getting hijacked by legacy prefix commands.
         """
         if message.author.bot or not message.guild or not self.user:
@@ -152,8 +213,15 @@ class xypher(commands.AutoShardedBot):
         # keep it as a normal prefix command where the bot is just an argument.
         if prefix and content.startswith(prefix):
             return False
-        # Strip only the bot's own mention(s); bare `@Xypher` stays with Mention cog.
+        # If an NP user runs a real bot command with the bot as an argument (e.g. `avatar @Xypher`),
+        # let normal command processing handle it instead of AI mention routing.
         import re
+        mention_prefix_re = rf"^<@!?{self.user.id}>"
+        if not re.match(mention_prefix_re, content) and await self.has_no_prefix(message.author.id):
+            first_word = content.split()[0].lower()
+            if self.get_command(first_word) is not None:
+                return False
+        # Strip only the bot's own mention(s); bare `@Xypher` stays with Mention cog.
         stripped = re.sub(rf"<@!?{self.user.id}>", "", content).strip()
         return bool(stripped)
 

@@ -291,6 +291,19 @@ class GuildAgentConfig:
 
 
 @dataclass
+class GeneratedAttachment:
+    """File/ZIP artifact generated during AI V3 execution for Discord upload."""
+    filename: str
+    content: bytes
+    description: str = ""
+    content_type: str = "application/octet-stream"
+
+    @property
+    def size_bytes(self) -> int:
+        return len(self.content)
+
+
+@dataclass
 class AgentResponse:
     """Final response returned by XypherAgent.handle_instruction."""
     text: str
@@ -308,3 +321,4 @@ class AgentResponse:
     policy_used: str = "smart"
     tokens_used: int = 0
     requester_id: int = 0
+    attachments: List[GeneratedAttachment] = field(default_factory=list)

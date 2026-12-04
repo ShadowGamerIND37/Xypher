@@ -19,7 +19,7 @@ from .models import ExecutionPolicy, GuildAgentConfig
 
 logger = logging.getLogger("xypher.ai_agent.database")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 MIGRATIONS: List[tuple[int, str]] = [
     (
@@ -135,6 +135,35 @@ MIGRATIONS: List[tuple[int, str]] = [
         );
         CREATE INDEX IF NOT EXISTS idx_agent_audit_guild
             ON agent_audit_log (guild_id, id);
+        """,
+    ),
+    (
+        2,
+        """
+        CREATE TABLE IF NOT EXISTS agent_server_memory (
+            guild_id INTEGER NOT NULL,
+            mem_key TEXT NOT NULL,
+            mem_value TEXT NOT NULL,
+            updated_by INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (guild_id, mem_key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_server_mem_guild
+            ON agent_server_memory (guild_id);
+
+        CREATE TABLE IF NOT EXISTS agent_project_memory (
+            guild_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            project_name TEXT NOT NULL,
+            language TEXT NOT NULL DEFAULT 'unknown',
+            summary TEXT NOT NULL DEFAULT '',
+            files_json TEXT NOT NULL DEFAULT '[]',
+            metadata_json TEXT NOT NULL DEFAULT '{}',
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (guild_id, user_id, project_name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_project_mem_guild_user
+            ON agent_project_memory (guild_id, user_id, updated_at);
         """,
     ),
 ]

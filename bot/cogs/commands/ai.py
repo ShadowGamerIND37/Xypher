@@ -31,6 +31,7 @@ from utils.emoji import (
     INFO,
     KING,
     LEVEL_UP,
+    LOADING,
     MENTION,
     MESSAGE,
     MUSIC,
@@ -46,6 +47,7 @@ from utils.emoji import (
     ZAI,
     ZBOT,
     ZMODULE,
+    ZROCKET,
     ZSAFE,
     ZSETTINGS,
     ZTADA,
@@ -76,8 +78,21 @@ try :
 except Exception :
     getConfig =None 
     get_ignore_data =None 
-from ai_agent import XypherAgent, AgentResponse, AgentReportView, ApprovalManager, ApprovalView, ExecutionPolicy
-from ai_agent.security import sanitize_untrusted_text
+from ai_agent import (
+    XypherAgent,
+    XypherV3Orchestrator,
+    AgentResponse,
+    AgentReportView,
+    ApprovalManager,
+    ApprovalView,
+    DiscordProgressTracker,
+    ExecutionPolicy,
+    V3CodeActionView,
+    V3PaginatedEmbedView,
+    attachments_to_discord_files,
+)
+from ai_agent.v3.task_manager import TaskConcurrencyLimitError
+from ai_agent.security import sanitize_untrusted_text, redact_secrets
 
 logger =logging .getLogger ('discord')
 logger .setLevel (logging .WARNING )
@@ -344,9 +359,11 @@ class AI (commands .Cog ):
         self .question_cache ={cat :[]for cat in categories }
         self ._ai_message_ids =deque (maxlen =500 )
 
-        # Initialize Xypher AI Agent V2 and expose on bot for API/cross-cog integration
+        # Initialize Xypher AI V3 (extends V2 XypherAgent) and expose on bot for API/cross-cog integration
         self .agent =XypherAgent (bot )
+        self .v3 =XypherV3Orchestrator (self .agent )
         self .bot .ai_agent =self .agent
+        self .bot .ai_v3 =self .v3
 
         asyncio .create_task (self ._delayed_init ())
 
@@ -357,11 +374,35 @@ class AI (commands .Cog ):
         except Exception as e :
             logger .error (f"Error loading AI cog: {e}")
 
-    @commands .group (name ="ai",invoke_without_command =True ,description ="AI chatbot and utility commands")
+    @commands .group (name ="ai",invoke_without_command =True ,description ="Xypher AI V3 coding, file generation, research, and server agent commands")
     async def ai (self ,ctx ):
-        """AI chatbot and utility commands"""
+        """Xypher AI V3 command hub"""
         if ctx .invoked_subcommand is None :
-            await ctx .send_help (ctx .command )
+            embed =discord .Embed (
+                title =f"{THUNDER} Xypher AI V3 Command Hub",
+                description =(
+                    f"> {ZAI} Mention me with any request in **any channel**, or use the commands below:\n\n"
+                    f"**{CODEBASE} Coding, Files & Sandbox**\n"
+                    f"{ARROWRED} `ai code <lang> <description>` — Generate validated code + file & sandbox button\n"
+                    f"{ARROWRED} `ai create <project description>` — Plan, build, validate & ZIP a full multi-file project\n"
+                    f"{ARROWRED} `ai zip <description or upload ZIP>` — Generate a ZIP project or inspect an uploaded ZIP\n"
+                    f"{ARROWRED} `ai debug [error/code or upload]` — Diagnose tracebacks/bugs, generate fix & `.patch`\n"
+                    f"{ARROWRED} `ai run <python|node> <code>` — Run code safely in an isolated Docker sandbox\n\n"
+                    f"**{XYPHER_SEARCH} Research, GitHub & Documents**\n"
+                    f"{ARROWRED} `ai research <query or URL>` — Live internet & documentation research with citations\n"
+                    f"{ARROWRED} `ai github <owner/repo> [explain|bugs|docs|patch]` — Read-only GitHub repo analysis\n"
+                    f"{ARROWRED} `ai analyze [question]` *(attach image/PDF/ZIP/code/CSV/JSON)* — Multimodal analysis\n\n"
+                    f"**{ZSAFE} Autonomous Server Agent & Memory**\n"
+                    f"{ARROWRED} `ai agent <instruction>` — Manage channels, roles, permissions, moderation & more\n"
+                    f"{ARROWRED} `ai memory [show|projects|server|search|set|clear]` — Server, user & project memory\n"
+                    f"{ARROWRED} `ai policy [smart|always_confirm|read_only]` • `ai history` • `ai undo`\n"
+                    f"{ARROWRED} `ai status` — System health, tools & sandbox status • `ai cancel [task_id]`"
+                ),
+                color =0x5865F2 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            embed .set_footer (text ="Xypher AI V3 • Safe Docker Sandbox • Smart Confirmation • Custom Emojis")
+            await ctx .send (embed =embed )
 
     async def _create_tables (self ):
         try :
@@ -552,16 +593,47 @@ class AI (commands .Cog ):
             f'<untrusted_data source="replied_message">{snippet}</untrusted_data>'
         )
 
+    async def _extract_message_attachments_context (self ,message :discord .Message )->str :
+        """Safely read up to 2 uploaded attachments (code, ZIP, PDF, JSON, CSV, TXT, MD) into AI context."""
+        attachments =list (getattr (message ,"attachments",[])or [])
+        if not attachments :
+            return ""
+        blocks =[]
+        for att in attachments [:2 ]:
+            if getattr (att ,"size",0 )>self .v3 .config .max_attachment_bytes :
+                blocks .append (f"[Attachment `{att.filename}` skipped: exceeds max size limit]")
+                continue 
+            try :
+                raw =await att .read ()
+                extraction =await asyncio .to_thread (self .v3 .documents .extract_from_bytes ,att .filename ,raw )
+                if extraction .error :
+                    blocks .append (f"[Attachment `{att.filename}`: {extraction.error}]")
+                elif extraction .kind =="image":
+                    blocks .append (
+                        f"[Attached image `{att.filename}` ({extraction.metadata.get('width')}x{extraction.metadata.get('height')}). "
+                        f"OCR: {sanitize_untrusted_text(extraction.extracted_text, 600) or 'none'}]"
+                    )
+                else :
+                    blocks .append (
+                        f"[Attached {extraction.kind} `{att.filename}`]\n"
+                        f'<untrusted_data source="attachment">{sanitize_untrusted_text(extraction.extracted_text, 3500)}</untrusted_data>'
+                    )
+            except Exception as exc :
+                blocks .append (f"[Attachment `{att.filename}` could not be read: {exc}]")
+        return "\n\n".join (blocks )
+
     async def _run_agent_for_message (self ,message :discord .Message ,instruction :str ):
         guild_id =message .guild .id 
         user_id =message .author .id 
         await self ._cleanup_old_conversations ()
+        att_context =await self ._extract_message_attachments_context (message )
+        full_instruction =f"{instruction}\n\n{att_context}"if att_context else instruction 
         await self ._store_conversation_message (user_id ,guild_id ,"user",instruction )
         history =await self ._get_conversation_history (user_id ,guild_id ,limit =15 )
         user_personality =await self ._get_user_personality (user_id ,guild_id )
         async with message .channel .typing ():
             agent_response =await self .agent .handle_instruction (
-                instruction =instruction ,
+                instruction =full_instruction ,
                 guild =message .guild ,
                 channel =message .channel ,
                 author =message .author ,
@@ -822,11 +894,84 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             logger .error (f"Error in _get_response: {e}")
             return "Sorry, I encountered an error while processing your request. Please try again!"
 
-    @ai .command (name ="analyze",description ="Analyze an image or text and provide a description")
-    @app_commands .describe (image ="Image to analyze (optional)",text ="Text to analyze (optional)")
-    async def ai_analyze (self ,ctx :commands .Context ,image :discord .Attachment =None ,*,text :str =None ):
-        """Analyze an image or text using AI"""
-        await self .ai_analyse (ctx ,image ,text =text )
+    @ai .command (name ="analyze",description ="Analyze an uploaded image, screenshot, PDF, ZIP, CSV, JSON, code file, or text")
+    @app_commands .describe (file ="File or image attachment to analyze (optional)",question ="Optional question or analysis focus")
+    async def ai_analyze (self ,ctx :commands .Context ,file :Optional [discord .Attachment ]=None ,*,question :Optional [str ]=None ):
+        """Xypher AI V3 multimodal file, image, PDF, ZIP, CSV, JSON & code analyzer."""
+        await ctx .defer ()
+        target_att =file 
+        if target_att is None and ctx .message and ctx .message .attachments :
+            target_att =ctx .message .attachments [0 ]
+
+        replied_text =None 
+        if target_att is None and ctx .message and ctx .message .reference and ctx .message .reference .message_id :
+            try :
+                replied_msg =await ctx .channel .fetch_message (ctx .message .reference .message_id )
+                if replied_msg .attachments :
+                    target_att =replied_msg .attachments [0 ]
+                elif replied_msg .content .strip ():
+                    replied_text =replied_msg .content .strip ()
+            except Exception :
+                pass 
+
+        if target_att is not None :
+            if target_att .size >self .v3 .config .max_attachment_bytes :
+                await ctx .send (
+                    f"{CROSS} File `{target_att.filename}` exceeds the maximum size limit "
+                    f"({self.v3.config.max_attachment_bytes / (1024 * 1024):.1f} MB)."
+                )
+                return 
+            try :
+                raw =await target_att .read ()
+                guild_id =ctx .guild .id if ctx .guild else 0 
+                _ ,res =await self .v3 .run_document_analysis (
+                    guild_id =guild_id ,
+                    user_id =ctx .author .id ,
+                    filename =target_att .filename ,
+                    raw =raw ,
+                    question =question or "",
+                )
+            except TaskConcurrencyLimitError as exc :
+                await ctx .send (f"{ZWARNING} {exc}")
+                return 
+            except Exception as exc :
+                await ctx .send (f"{CROSS} Analysis failed: `{redact_secrets(str(exc))[:240]}`")
+                return 
+
+            if not res .success :
+                await ctx .send (f"{CROSS} Could not analyze `{target_att.filename}`: {res.error or 'Unknown error'}")
+                return 
+
+            meta_bits =[f"Type: `{res.kind}`",f"Size: `{res.extraction.size_bytes / 1024:.1f} KB`"]
+            if res .extraction .metadata :
+                for mk ,mv in list (res .extraction .metadata .items ())[:4 ]:
+                    meta_bits .append (f"{mk}: `{mv}`")
+            embed =discord .Embed (
+                title =f"{XYPHER_SEARCH} Xypher AI V3 Analysis — `{res.filename}`",
+                description =res .analysis [:3900 ],
+                color =0x5865F2 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            embed .add_field (name =f"{INDEX} Metadata",value =" • ".join (meta_bits )[:1024 ],inline =False )
+            if res .extraction .warnings :
+                embed .add_field (
+                    name =f"{ZWARNING} Notes",
+                    value ="\n".join (f"{ARROWRED} {w}"for w in res .extraction .warnings [:5 ])[:1024 ],
+                    inline =False ,
+                )
+            embed .set_footer (text =f"Analyzed for {ctx.author} • Model: {res.model_used or 'auto'}")
+            await ctx .send (embed =embed )
+            return 
+
+        # Text-only fallback
+        text_input =question or replied_text 
+        if text_input :
+            await self .analyze_text (ctx ,text_input )
+            return 
+
+        await ctx .send (
+            f"{INFO} Attach an image, PDF, ZIP, CSV, JSON, TXT/MD, or source code file — or reply to one — to analyze it with Xypher AI V3!"
+        )
 
     @ai .command (name ="analyse",description ="Analyze an image or text and provide a description")
     @app_commands .describe (image_url ="URL of the image to analyse (optional)")
@@ -911,68 +1056,76 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             logger .error (f"Error analyzing image: {e}")
             return CV2View(f"{XYPHER_SEARCH} Image Analysis", "An error occurred during analysis.")
 
-    @ai .command (name ="code",description ="Generate code in any programming language")
-    @app_commands .describe (language ="Programming language",description ="Description of what the code should do")
+    @ai .command (name ="code",description ="Generate validated code with file attachment & Docker sandbox execution")
+    @app_commands .describe (language ="Programming language (python, js, ts, html, sql, etc.)",description ="Description of what the code should do")
     async def ai_code (self ,ctx :commands .Context ,language :str ,*,description :str ):
-        """Generate code using AI"""
+        """Generate validated code using Xypher AI V3 Coding Engine."""
         await ctx .defer ()
-
-        prompt =f"Generate clean, working {language} code for: {description}. Only provide the code with minimal comments. Return only the code without explanations."
-
+        guild_id =ctx .guild .id if ctx .guild else 0 
         try :
-            history =[{"role":"user","content":prompt }]
-            code =await self ._get_groq_response (prompt ,history )
+            _ ,payload =await self .v3 .run_code_generation (
+                guild_id =guild_id ,
+                user_id =ctx .author .id ,
+                language =language ,
+                description =description ,
+            )
+            gf ,issues ,model_used =payload 
+        except TaskConcurrencyLimitError as exc :
+            await ctx .send (f"{ZWARNING} {exc}")
+            return 
+        except Exception as exc :
+            await ctx .send (f"{CROSS} Code generation failed: `{redact_secrets(str(exc))[:240]}`")
+            return 
 
+        lang_tag =language .lower ().strip ()
+        preview =gf .content if len (gf .content )<=3200 else (gf .content [:3180 ]+"\n# ... (see attached full file)")
+        status_line =f"{TICK} Syntax validated"if not issues else f"{ZWARNING} {len(issues)} validation notice(s)"
+        embed =discord .Embed (
+            title =f"{CODEBASE} Xypher AI V3 Code — `{gf.path}`",
+            description =f"> {status_line} • `{gf.size_bytes} bytes` • Language: `{language}`\n\n```{lang_tag}\n{preview}\n```",
+            color =0x10B981 if not issues else 0xF59E0B ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_footer (text =f"Generated for {ctx.author} • Model: {model_used or 'auto'}")
 
-            formatted_code =f"```{language.lower()}\n{code}\n```"
-
-
-            if len (formatted_code )<=3900 :
-                view = CV2View(f"{CODEBASE} Generated Code", f"**Language:** {language}\n**Task:** {description}\n\n{formatted_code}", f"Generated for **{ctx.author}**")
-                await ctx .send (view=view)
-            else :
-
-                from utils .paginators import TextPaginator 
-                from utils .paginator import Paginator 
-
-
-                class CodePaginator (TextPaginator ):
-                    def __init__ (self ,text ,language ,description ,author ):
-                        super ().__init__ (
-                        text =text ,
-                        prefix =f"```{language.lower()}\n",
-                        suffix ="\n",
-                        max_size =3500 
-                        )
-                        self .language =language 
-                        self .description =description 
-                        self .author =author 
-
-                    async def format_page (self ,menu ,content ):
-                        embed =discord .Embed (
-                        title =f"{CODEBASE} Generated Code",
-                        description =f"**Language:** {self.language}\n**Task:** {self.description}\n\n{content}",
-                        color =0xFF0000 ,
-                        timestamp =datetime .now (timezone .utc )
-                        )
-                        maximum =self .get_max_pages ()
-                        if maximum >1 :
-                            embed .set_footer (
-                            text =f"Generated for {self.author} • Page {menu.current_page + 1}/{maximum}"
-                            )
-                        else :
-                            embed .set_footer (text =f"Generated for {self.author}")
-                        return embed 
-
-                paginator =Paginator (
-                source =CodePaginator (code ,language ,description ,ctx .author ),
-                ctx =ctx 
+        async def _run_in_sandbox (interaction :discord .Interaction ,lang :str ,code_str :str ,fname :str ):
+            await interaction .response .defer ()
+            try :
+                _ ,sres =await self .v3 .run_sandbox_execution (
+                    guild_id =guild_id ,
+                    user_id =interaction .user .id ,
+                    code =code_str ,
+                    language =lang ,
+                    entrypoint =fname ,
                 )
+            except Exception as exc :
+                await interaction .followup .send (f"{CROSS} Sandbox error: `{redact_secrets(str(exc))[:200]}`",ephemeral =True )
+                return 
+            await interaction .followup .send (embed =self ._build_sandbox_embed (sres ))
 
-                await paginator .paginate ()
+        async def _save_to_mem (interaction :discord .Interaction ):
+            if guild_id :
+                await self .agent .initialize ()
+                await self .agent .memory .save_project_memory (
+                    guild_id =guild_id ,
+                    user_id =interaction .user .id ,
+                    project_name =gf .path ,
+                    language =language ,
+                    summary =description [:250 ],
+                    files =[gf .path ],
+                )
+            await interaction .response .send_message (f"{TICK} Saved `{gf.path}` to your V3 Project Memory!",ephemeral =True )
 
-        except Exception as e :
-            pass 
+        view =V3CodeActionView (
+            requester_id =ctx .author .id ,
+            language =language ,
+            code =gf .content ,
+            filename =gf .path ,
+            on_run_sandbox =_run_in_sandbox ,
+            on_save_memory =_save_to_mem if guild_id else None ,
+        )
+        files =attachments_to_discord_files ([gf .to_attachment ()])
+        await ctx .send (embed =embed ,files =files ,view =view )
 
     @ai .command (name ="explain",description ="Explain a concept or topic in detail")
     @app_commands .describe (topic ="Topic to explain",level ="Explanation level (beginner/intermediate/advanced)")
@@ -1977,23 +2130,36 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 self ._ai_message_ids .append (sent .id )
             return 
 
-        # If mutating tools were executed or errors occurred, show rich interactive Execution Report
+        # If mutating tools were executed, files generated, or errors occurred, show rich interactive Execution Report
+        discord_files =attachments_to_discord_files (response .attachments )if getattr (response ,"attachments",None )else []
         report_embed =self .agent .build_result_embed (response ,guild =guild ,bot =self .bot )
         if report_embed is not None :
             report_view =self ._build_report_view (response ,requester_id =requester_id )
+            send_kwargs ={"embed":report_embed ,"view":report_view ,"allowed_mentions":mentions }
+            if discord_files :
+                send_kwargs ["files"]=discord_files [:10 ]
             if reply_to :
-                sent =await reply_to .reply (embed =report_embed ,view =report_view ,mention_author =True ,allowed_mentions =mentions )
+                sent =await reply_to .reply (mention_author =True ,**send_kwargs )
             else :
-                sent =await channel .send (embed =report_embed ,view =report_view ,allowed_mentions =mentions )
+                sent =await channel .send (**send_kwargs )
             report_view .message =sent 
             if getattr (sent ,"id",None ):
                 self ._ai_message_ids .append (sent .id )
             return 
 
-        # Ordinary conversational response — preserve natural chat feel
+        # Ordinary conversational response — preserve natural chat feel (and include any generated files)
+        if discord_files :
+            text_preview =(response .text or "Here are your generated files!")[:1950 ]
+            if reply_to :
+                sent =await reply_to .reply (text_preview ,files =discord_files [:10 ],allowed_mentions =mentions )
+            else :
+                sent =await channel .send (text_preview ,files =discord_files [:10 ],allowed_mentions =mentions )
+            if getattr (sent ,"id",None ):
+                self ._ai_message_ids .append (sent .id )
+            return 
         await self .split_and_send (channel ,response .text or "Done!",reply_to =reply_to ,allowed_mentions =mentions )
 
-    @ai .command (name ="agent",aliases =["do","manage","run"],description ="Ask Xypher AI Agent V2 to manage your server in natural language")
+    @ai .command (name ="agent",aliases =["do","manage"],description ="Ask Xypher AI V3 Agent to manage your server in natural language")
     @commands .guild_only ()
     @app_commands .describe (instruction ="Natural language server management or assistant instruction")
     async def ai_agent_command (self ,ctx :commands .Context ,*,instruction :str ):
@@ -2100,54 +2266,541 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             embed .set_footer (text =f"Operation: {record.operation_id} ({record.tool_name})")
         await ctx .send (embed =embed )
 
-    @ai .command (name ="memory",description ="View or clear your scoped AI Agent session memory")
+    @ai .command (name ="memory",description ="View, search, set, or clear your scoped Xypher AI V3 memory")
     @commands .guild_only ()
-    async def ai_memory (self ,ctx :commands .Context ,action :str ="show"):
-        """Inspect or clear your guild-scoped AI Agent memory."""
+    @app_commands .describe (action ="show | clear | projects | server | search | set | server-set",args ="Optional query or `key value`")
+    async def ai_memory (self ,ctx :commands .Context ,action :str ="show",*,args :Optional [str ]=None ):
+        """Inspect, search, update, or clear guild/user/project AI V3 memory."""
         await self .agent .initialize ()
         act =action .strip ().lower ()
         if act =="clear":
             counts =await self .agent .memory .clear_user_memory (ctx .guild .id ,ctx .author .id )
             await ctx .send (
-                f"{DELETE_ALT1} Cleared your AI Agent memory for this server "
-                f"({counts['messages_deleted']} messages, {counts['entities_deleted']} tracked resources)."
+                f"{DELETE_ALT1} Cleared your AI V3 memory for this server "
+                f"({counts['messages_deleted']} messages, {counts['entities_deleted']} entities, "
+                f"{counts['preferences_deleted']} preferences, {counts['projects_deleted']} projects)."
             )
             return
 
+        if act =="projects":
+            projects =await self .agent .memory .list_projects (ctx .guild .id ,ctx .author .id ,limit =10 )
+            if not projects :
+                await ctx .send (f"{INFO} No saved projects in your V3 Project Memory yet.")
+                return 
+            lines =[
+                f"{CODEBASE} **`{p['project_name']}`** ({p['language']}, {len(p['files'])} files)\n> {p['summary'][:140]}"
+                for p in projects 
+            ]
+            embed =discord .Embed (
+                title =f"{CODEBASE} Your Project Memory ({len(projects)})",
+                description ="\n\n".join (lines )[:3900 ],
+                color =0x5865F2 ,
+            )
+            await ctx .send (embed =embed )
+            return 
+
+        if act =="server":
+            srv_mem =await self .agent .memory .get_server_memory (ctx .guild .id )
+            if not srv_mem :
+                await ctx .send (f"{INFO} No server-level AI memory entries saved yet. Admins can use `ai memory server-set <key> <value>`.")
+                return 
+            lines =[f"{ARROWRED} **{k}**: {v}"for k ,v in list (srv_mem .items ())[:20 ]]
+            embed =discord .Embed (
+                title =f"{ZSETTINGS} Server AI Memory ({len(srv_mem)})",
+                description ="\n".join (lines )[:3900 ],
+                color =0x5865F2 ,
+            )
+            await ctx .send (embed =embed )
+            return 
+
+        if act =="search":
+            if not args or not args .strip ():
+                await ctx .send (f"{INFO} Provide keywords to search, e.g. `ai memory search flask`.")
+                return 
+            matches =await self .agent .memory .search_relevant_conversations (ctx .guild .id ,ctx .author .id ,args .strip (),limit =6 )
+            if not matches :
+                await ctx .send (f"{INFO} No relevant earlier messages found for `{args.strip()}`.")
+                return 
+            lines =[f"{ARROWRED} **{m['role']}**: {m['content']}"for m in matches ]
+            embed =discord .Embed (
+                title =f"{XYPHER_SEARCH} Memory Search: `{args.strip()[:60]}`",
+                description ="\n\n".join (lines )[:3900 ],
+                color =0x5865F2 ,
+            )
+            await ctx .send (embed =embed )
+            return 
+
+        if act in ("set","server-set"):
+            if not args or " "not in args .strip ():
+                await ctx .send (f"{INFO} Usage: `ai memory {act} <key> <value>`")
+                return 
+            key ,val =args .strip ().split (" ",1 )
+            try :
+                if act =="server-set":
+                    if not (ctx .author .guild_permissions .manage_guild or ctx .author .guild_permissions .administrator ):
+                        await ctx .send (f"{CROSS} You need `Manage Server` permission to edit server memory.")
+                        return 
+                    await self .agent .memory .set_server_memory (ctx .guild .id ,key ,val ,updated_by =ctx .author .id )
+                    await ctx .send (f"{TICK} Saved server memory `{key}`.")
+                else :
+                    await self .agent .memory .set_preference (ctx .guild .id ,ctx .author .id ,key ,val )
+                    await ctx .send (f"{TICK} Saved your preference `{key}`.")
+            except ValueError as exc :
+                await ctx .send (f"{CROSS} {exc}")
+            return 
+
         summary =await self .agent .memory .build_context_summary (ctx .guild .id ,ctx .author .id )
         embed =discord .Embed (
-            title =f"{SYSTEM} Your Scoped AI Agent Memory",
-            description =summary [:3900 ]if summary else "No tracked server entities or preferences stored yet.",
+            title =f"{SYSTEM} Your Scoped Xypher AI V3 Memory",
+            description =summary [:3900 ]if summary else "No tracked server entities, preferences, or projects stored yet.",
             color =0x5865F2 ,
         )
-        embed .set_footer (text ="Memory is strictly isolated to this server and your user ID. Use `ai memory clear` to reset.")
+        embed .set_footer (text ="Subcommands: show | projects | server | search <q> | set <k> <v> | clear")
         await ctx .send (embed =embed )
 
-    @ai .command (name ="status",description ="View Xypher AI Agent V2 status and configuration")
+    @ai .command (name ="status",description ="View Xypher AI V3 status, sandbox health, tasks, and configuration")
     @commands .guild_only ()
     async def ai_status (self ,ctx :commands .Context ):
-        """Display AI Agent V2 runtime status and guild settings."""
+        """Display Xypher AI V3 runtime status, Docker sandbox health, tasks, and guild settings."""
         await self .agent .initialize ()
         cfg =await self .agent .db .get_guild_config (ctx .guild .id )
         ops =await self .agent .history .list_operations (ctx .guild .id ,limit =5 )
+        sbx_ok ,sbx_info =await self .v3 .sandbox .check_docker_available ()
+        active_tasks =self .v3 .task_manager .active_tasks (guild_id =ctx .guild .id )
+
         embed =discord .Embed (
-            title =f"{THUNDER} Xypher AI Agent V2 Status",
+            title =f"{THUNDER} Xypher AI V3 Status",
             color =0x5865F2 ,
             timestamp =discord .utils .utcnow (),
         )
         embed .add_field (name =f"{ZSETTINGS} Enabled",value =f"{ENABLE if cfg.enabled else DISABLE} `{cfg.enabled}`",inline =True )
         embed .add_field (name =f"{ZSAFE} Policy",value =f"`{cfg.execution_policy.value}`",inline =True )
-        embed .add_field (name =f"{ZAI} Model",value =f"`{cfg.model}`",inline =True )
-        embed .add_field (name =f"{ZWRENCH} Registered Tools",value =f"`{len(self.agent.registry.list_names())}`",inline =True )
-        embed .add_field (name =f"{XYPHERLINKS} Internet Access",value =f"{ENABLE if cfg.internet_access else DISABLE} `{cfg.internet_access}`",inline =True )
-        embed .add_field (name =f"{SYSTEM} Memory Enabled",value =f"{ENABLE if cfg.memory_enabled else DISABLE} `{cfg.memory_enabled}`",inline =True )
+        embed .add_field (name =f"{ZAI} Provider / Model",value =f"`{self.v3.config.provider}` / `{cfg.model}`",inline =True )
+        embed .add_field (name =f"{ZWRENCH} Registered Tools",value =f"`{len(self.agent.registry.list_names())}` (V2+V3)",inline =True )
+        embed .add_field (name =f"{XYPHERLINKS} Internet Research",value =f"{ENABLE if cfg.internet_access else DISABLE} `{cfg.internet_access}`",inline =True )
+        embed .add_field (name =f"{ZROCKET} Docker Sandbox",value =f"{TICK if sbx_ok else ZWARNING} `{sbx_info[:42]}`",inline =True )
         embed .add_field (
-            name =f"{TIME} Limits",
-            value =f"Max tools/req: `{cfg.max_tool_calls}` • Max steps/plan: `{cfg.max_plan_steps}` • Timeout: `{cfg.max_execution_seconds}s`",
+            name =f"{TIME} Runtime & Concurrency",
+            value =(
+                f"Active V3 tasks: `{len(active_tasks)}` • Max global: `{self.v3.config.max_concurrent_tasks}` • "
+                f"Max/user: `{self.v3.config.max_user_concurrent_tasks}`\n"
+                f"Max tools/req: `{cfg.max_tool_calls}` • Max steps/plan: `{cfg.max_plan_steps}` • Timeout: `{cfg.max_execution_seconds}s`"
+            ),
             inline =False ,
         )
-        embed .add_field (name =f"{INDEX} Recent Operations",value =f"`{len(ops)}`",inline =True )
+        embed .add_field (name =f"{INDEX} Recent Server Ops",value =f"`{len(ops)}`",inline =True )
+        embed .set_footer (text ="Xypher AI V3 • Autonomous Coding, Research, Sandbox & Discord Management")
         await ctx .send (embed =embed )
+
+    # ── Xypher AI V3 Autonomous Coding, ZIP, Debug, Research, GitHub, Sandbox & Cancel ─
+
+    @staticmethod 
+    def _build_sandbox_embed (sres )->discord .Embed :
+        if sres .sandbox_unavailable :
+            color =0xF59E0B 
+            title =f"{ZWARNING} Docker Sandbox Unavailable"
+        elif sres .timed_out :
+            color =0xEF4444 
+            title =f"{TIME} Sandbox Execution Timed Out"
+        elif sres .success :
+            color =0x10B981 
+            title =f"{TICK} Sandbox Execution Succeeded"
+        else :
+            color =0xEF4444 
+            title =f"{CROSS} Sandbox Execution Failed"
+
+        lines =[
+            f"> {ZSAFE} **Runtime:** `{sres.language}` • **Entry:** `{sres.entrypoint}` • **Time:** `{sres.elapsed_ms}ms` • **Exit:** `{sres.exit_code}`"
+        ]
+        if sres .error :
+            lines .append (f"\n{ZWARNING} **Notice:** {sres.error}")
+        if sres .stdout :
+            lines .append (f"\n**STDOUT:**\n```\n{sres.stdout[:1600]}\n```")
+        if sres .stderr :
+            lines .append (f"\n**STDERR:**\n```\n{sres.stderr[:1200]}\n```")
+
+        embed =discord .Embed (
+            title =title ,
+            description ="\n".join (lines )[:3950 ],
+            color =color ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_footer (text ="Isolated non-root Docker container • --network=none • --cap-drop=ALL • auto-destroyed")
+        return embed 
+
+    async def _execute_project_build (self ,ctx :commands .Context ,request :str ,package_zip :bool =True ):
+        guild_id =ctx .guild .id if ctx .guild else 0 
+        status_msg =await ctx .send (
+            embed =discord .Embed (
+                title =f"{LOADING} Xypher AI V3 Project Builder",
+                description =f"> Planning & generating project for:\n> `{request[:240]}`",
+                color =0x5865F2 ,
+            )
+        )
+
+        tracker_holder :Dict [str ,DiscordProgressTracker ]={}
+
+        async def _on_progress (stage :str ,detail :str ,step :int ,total :int ):
+            tr =tracker_holder .get ("t")
+            if tr is not None :
+                await tr .update (stage ,detail ,step ,total )
+
+        try :
+            async def _coro (rec ):
+                tr =DiscordProgressTracker (
+                    title ="Xypher AI V3 Project Builder",
+                    task_record =rec ,
+                    message =status_msg ,
+                )
+                tracker_holder ["t"]=tr 
+                await tr .update ("planning","Designing architecture & file structure...",1 ,4 ,force =True )
+                result =await self .v3 .project_generator .generate_project (
+                    request =request ,
+                    model =await self .v3 ._guild_model (guild_id ),
+                    package_zip =package_zip ,
+                    on_progress =_on_progress ,
+                )
+                if guild_id :
+                    try :
+                        await self .agent .memory .save_project_memory (
+                            guild_id =guild_id ,
+                            user_id =ctx .author .id ,
+                            project_name =result .project_name ,
+                            language =result .language ,
+                            summary =result .summary ,
+                            files =[f .path for f in result .files ],
+                            metadata ={"run_instructions":result .run_instructions [:250 ]},
+                        )
+                    except Exception :
+                        pass 
+                return result 
+
+            rec ,result =await self .v3 .task_manager .run_managed (
+                guild_id =guild_id ,
+                user_id =ctx .author .id ,
+                kind ="project_create",
+                title =request [:80 ],
+                coro_factory =_coro ,
+                timeout_seconds =180.0 ,
+            )
+        except TaskConcurrencyLimitError as exc :
+            await status_msg .edit (embed =discord .Embed (title =f"{ZWARNING} Too Many Active Tasks",description =str (exc ),color =0xF59E0B ))
+            return 
+        except asyncio .CancelledError :
+            await status_msg .edit (embed =discord .Embed (title =f"{CROSS} Task Cancelled",description ="Project generation was cancelled.",color =0x64748B ))
+            return 
+        except Exception as exc :
+            await status_msg .edit (
+                embed =discord .Embed (
+                    title =f"{CROSS} Project Generation Failed",
+                    description =f"`{redact_secrets(str(exc))[:500]}`",
+                    color =0xEF4444 ,
+                )
+            )
+            return 
+
+        color =0x10B981 if not result .validation_issues else 0xF59E0B 
+        embed =discord .Embed (
+            title =f"{TICK} Project Ready — `{result.project_name}`",
+            description =(
+                f"> {ZAI} **Summary:** {result.summary}\n"
+                f"> {CODEBASE} **Language:** `{result.language}` • **Files:** `{len(result.files)}` • {TIME} `{rec.elapsed_ms / 1000:.2f}s`"
+            ),
+            color =color ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .add_field (name =f"{INDEX} Project Structure",value =f"```\n{result.file_tree[:980]}\n```",inline =False )
+        if result .run_instructions :
+            embed .add_field (name =f"{ZROCKET} How to Run",value =f"```\n{result.run_instructions[:980]}\n```",inline =False )
+        if result .repaired_files :
+            embed .add_field (
+                name =f"{ZWRENCH} Auto-Repaired",
+                value =", ".join (f"`{p}`"for p in result .repaired_files [:8 ]),
+                inline =False ,
+            )
+        if result .validation_issues :
+            iss_lines =[f"{ZWARNING} `{i.path}`: {i.message}"for i in result .validation_issues [:5 ]]
+            embed .add_field (name =f"{ZWARNING} Validation Notices",value ="\n".join (iss_lines )[:1024 ],inline =False )
+
+        footer =f"Task: {rec.task_id} • Model: {result.model_used or 'auto'}"
+        if result .zip_package :
+            footer +=f" • ZIP: {result.zip_package.compressed_bytes / 1024:.1f} KB"
+        embed .set_footer (text =footer )
+
+        files =attachments_to_discord_files (result .attachments )
+        try :
+            await status_msg .delete ()
+        except Exception :
+            pass 
+        await ctx .send (embed =embed ,files =files [:10 ])
+
+    @ai .command (name ="create",aliases =["project","build"],description ="Plan, generate, validate, and package a complete multi-file project")
+    @app_commands .describe (request ="Describe the application, bot, website, or plugin to build")
+    async def ai_create (self ,ctx :commands .Context ,*,request :str ):
+        """Generate a complete multi-file project with live progress & ZIP packaging."""
+        await self ._execute_project_build (ctx ,request =request ,package_zip =True )
+
+    @ai .command (name ="zip",description ="Generate a complete project as a ZIP archive or inspect an uploaded ZIP")
+    @app_commands .describe (request ="Project description to generate & ZIP (or leave empty to inspect an uploaded ZIP)")
+    async def ai_zip (self ,ctx :commands .Context ,*,request :Optional [str ]=None ):
+        """Package a generated project into a ZIP archive, or inspect an uploaded ZIP attachment."""
+        uploaded_zip =None 
+        if ctx .message and ctx .message .attachments :
+            for att in ctx .message .attachments :
+                if att .filename .lower ().endswith (".zip"):
+                    uploaded_zip =att 
+                    break 
+
+        if uploaded_zip is not None :
+            await ctx .defer ()
+            raw =await uploaded_zip .read ()
+            guild_id =ctx .guild .id if ctx .guild else 0 
+            try :
+                _ ,res =await self .v3 .run_document_analysis (
+                    guild_id =guild_id ,
+                    user_id =ctx .author .id ,
+                    filename =uploaded_zip .filename ,
+                    raw =raw ,
+                    question =request or "Inspect this ZIP project: explain its architecture, files, dependencies, and any bugs.",
+                )
+            except Exception as exc :
+                await ctx .send (f"{CROSS} Failed to inspect ZIP: `{redact_secrets(str(exc))[:240]}`")
+                return 
+            if not res .success :
+                await ctx .send (f"{CROSS} ZIP inspection failed: {res.error}")
+                return 
+            embed =discord .Embed (
+                title =f"{CODEBASE} ZIP Archive Analysis — `{uploaded_zip.filename}`",
+                description =res .analysis [:3900 ],
+                color =0x5865F2 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            embed .set_footer (text =f"Files: {res.extraction.metadata.get('total_files', 0)} • Safe Zip-Slip & Bomb Checked")
+            await ctx .send (embed =embed )
+            return 
+
+        if not request or not request .strip ():
+            await ctx .send (f"{INFO} Describe a project to build & ZIP (e.g. `ai zip Flask website with login & admin panel`), or attach a `.zip` file to inspect it!")
+            return 
+        await self ._execute_project_build (ctx ,request =request ,package_zip =True )
+
+    @ai .command (name ="debug",description ="Debug tracebacks, broken code, uploaded source files, or ZIP projects")
+    @app_commands .describe (problem ="Traceback, error message, or bug description (optional if uploading a file)")
+    async def ai_debug (self ,ctx :commands .Context ,*,problem :Optional [str ]=None ):
+        """Diagnose bugs/tracebacks and return fixed source files + unified git patch."""
+        await ctx .defer ()
+        source_files :Dict [str ,str ]={}
+        attachments =list (ctx .message .attachments )if ctx .message else []
+        if not attachments and ctx .message and ctx .message .reference and ctx .message .reference .message_id :
+            try :
+                rep =await ctx .channel .fetch_message (ctx .message .reference .message_id )
+                attachments =list (rep .attachments )
+                if not problem and rep .content .strip ():
+                    problem =rep .content .strip ()
+            except Exception :
+                pass 
+
+        for att in attachments [:3 ]:
+            if att .size >self .v3 .config .max_attachment_bytes :
+                continue 
+            try :
+                raw =await att .read ()
+                ext_res =await asyncio .to_thread (self .v3 .documents .extract_from_bytes ,att .filename ,raw )
+                if ext_res .source_files :
+                    source_files .update (ext_res .source_files )
+            except Exception :
+                pass 
+
+        if not problem and not source_files :
+            await ctx .send (f"{INFO} Paste a traceback/code snippet or attach a source file / `.zip` archive to debug!")
+            return 
+
+        guild_id =ctx .guild .id if ctx .guild else 0 
+        try :
+            rec ,res =await self .v3 .run_debug_fix (
+                guild_id =guild_id ,
+                user_id =ctx .author .id ,
+                problem =problem or "Find and fix all bugs, syntax errors, and runtime issues in the uploaded files.",
+                source_files =source_files or None ,
+            )
+        except TaskConcurrencyLimitError as exc :
+            await ctx .send (f"{ZWARNING} {exc}")
+            return 
+        except Exception as exc :
+            await ctx .send (f"{CROSS} Debugging failed: `{redact_secrets(str(exc))[:240]}`")
+            return 
+
+        embed =discord .Embed (
+            title =f"{ZWRENCH} Xypher AI V3 Debug Report",
+            description =f"> {ZWARNING} **Root Cause:** {res.root_cause}\n\n{res.explanation[:3000]}",
+            color =0x10B981 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        if res .fixed_files :
+            embed .add_field (
+                name =f"{TICK} Fixed Files ({len(res.fixed_files)})",
+                value =", ".join (f"`{f.path}`"for f in res .fixed_files [:10 ]),
+                inline =False ,
+            )
+        if res .unified_diff :
+            embed .add_field (
+                name =f"{CODEBASE} Patch Preview",
+                value =f"```diff\n{res.unified_diff[:950]}\n```",
+                inline =False ,
+            )
+        embed .set_footer (text =f"Task: {rec.task_id} • Model: {res.model_used or 'auto'}")
+        files =attachments_to_discord_files (res .attachments )
+        await ctx .send (embed =embed ,files =files [:10 ])
+
+    @ai .command (name ="research",aliases =["web","docs"],description ="Search the internet, documentation, and GitHub with cited sources")
+    @app_commands .describe (query ="Topic, error message, API doc query, or public URL to research")
+    async def ai_research (self ,ctx :commands .Context ,*,query :str ):
+        """Live internet & technical documentation research with real source links."""
+        await ctx .defer ()
+        guild_id =ctx .guild .id if ctx .guild else 0 
+        if guild_id :
+            await self .agent .initialize ()
+            cfg =await self .agent .db .get_guild_config (guild_id )
+            if not cfg .internet_access :
+                await ctx .send (f"{CROSS} Internet research is currently disabled for this server.")
+                return 
+        try :
+            rec ,report =await self .v3 .run_research (guild_id =guild_id ,user_id =ctx .author .id ,query =query ,include_github =True )
+        except TaskConcurrencyLimitError as exc :
+            await ctx .send (f"{ZWARNING} {exc}")
+            return 
+        except Exception as exc :
+            await ctx .send (f"{CROSS} Research error: `{redact_secrets(str(exc))[:240]}`")
+            return 
+
+        if not report .success :
+            await ctx .send (
+                embed =discord .Embed (
+                    title =f"{ZWARNING} Research Unavailable",
+                    description =report .error or "Could not retrieve live results.",
+                    color =0xF59E0B ,
+                )
+            )
+            return 
+
+        sources_text ="\n".join (f"`[{i}]` [{s.title[:70]}]({s.url})"for i ,s in enumerate (report .sources [:6 ],start =1 ))
+        text =report .summary or "No summary available."
+        if len (text )<=3400 :
+            embed =discord .Embed (
+                title =f"{XYPHER_SEARCH} Research: `{query[:70]}`",
+                description =text ,
+                color =0x5865F2 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            if sources_text :
+                embed .add_field (name =f"{XYPHERLINKS} Sources",value =sources_text [:1024 ],inline =False )
+            embed .set_footer (text =f"Task: {rec.task_id} • Pages read: {len(report.pages_read)} • Model: {report.model_used or 'auto'}")
+            await ctx .send (embed =embed )
+            return 
+
+        # Paginated multi-page report for long research outputs
+        chunks =[text [i :i +3200 ]for i in range (0 ,len (text ),3200 )]
+        embeds =[]
+        for idx ,chunk in enumerate (chunks ,start =1 ):
+            emb =discord .Embed (
+                title =f"{XYPHER_SEARCH} Research: `{query[:60]}` ({idx}/{len(chunks)})",
+                description =chunk ,
+                color =0x5865F2 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            if idx ==len (chunks )and sources_text :
+                emb .add_field (name =f"{XYPHERLINKS} Sources",value =sources_text [:1024 ],inline =False )
+            emb .set_footer (text =f"Task: {rec.task_id} • Page {idx}/{len(chunks)}")
+            embeds .append (emb )
+        pview =V3PaginatedEmbedView (embeds ,requester_id =ctx .author .id )
+        sent =await ctx .send (embed =embeds [0 ],view =pview )
+        pview .message =sent 
+
+    @ai .command (name ="github",aliases =["gh","repo"],description ="Analyze a public GitHub repository (read-only: explain, bugs, docs, patch)")
+    @app_commands .describe (repo ="owner/repo or https://github.com/owner/repo",mode ="explain | bugs | docs | patch",instruction ="Optional focus or patch request")
+    async def ai_github (self ,ctx :commands .Context ,repo :str ,mode :str ="explain",*,instruction :str =""):
+        """Read-only GitHub repository analyzer, bug auditor, docs & patch generator."""
+        await ctx .defer ()
+        guild_id =ctx .guild .id if ctx .guild else 0 
+        try :
+            rec ,res =await self .v3 .run_github_analysis (
+                guild_id =guild_id ,
+                user_id =ctx .author .id ,
+                repo_ref =repo ,
+                mode =mode ,
+                instruction =instruction ,
+            )
+        except TaskConcurrencyLimitError as exc :
+            await ctx .send (f"{ZWARNING} {exc}")
+            return 
+        except Exception as exc :
+            await ctx .send (f"{CROSS} GitHub analysis failed: `{redact_secrets(str(exc))[:240]}`")
+            return 
+
+        if not res .success :
+            await ctx .send (f"{CROSS} {res.error or 'Could not analyze repository.'}")
+            return 
+
+        meta =res .metadata 
+        header =""
+        if meta :
+            header =(
+                f"> {XYPHERLINKS} **[{meta.full_name}]({meta.html_url})** • `{meta.language}` • "
+                f"`★ {meta.stars:,}` • `Forks: {meta.forks:,}` • `Branch: {meta.default_branch}`\n\n"
+            )
+        embed =discord .Embed (
+            title =f"{CODEBASE} GitHub Analysis ({res.mode}) — `{res.repo_full_name}`",
+            description =(header +res .summary )[:3950 ],
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        if res .files_inspected :
+            embed .add_field (
+                name =f"{INDEX} Files Inspected ({len(res.files_inspected)} / {len(res.tree_paths)} total)",
+                value =", ".join (f"`{p}`"for p in res .files_inspected [:10 ])[:1024 ],
+                inline =False ,
+            )
+        embed .set_footer (text =f"Read-only analysis (never pushes remotely) • Task: {rec.task_id}")
+        files =attachments_to_discord_files (res .attachments )
+        await ctx .send (embed =embed ,files =files [:10 ])
+
+    @ai .command (name ="run",aliases =["sandbox","exec"],description ="Run Python or Node.js code safely inside an isolated Docker sandbox")
+    @app_commands .describe (language ="python or node/javascript",code ="Code to execute inside Docker sandbox")
+    async def ai_run (self ,ctx :commands .Context ,language :str ,*,code :str ):
+        """Execute code strictly inside an isolated, non-root Docker container."""
+        await ctx .defer ()
+        cleaned =re .sub (r"^```[a-zA-Z0-9_-]*\s*|\s*```$","",code .strip ())
+        guild_id =ctx .guild .id if ctx .guild else 0 
+        try :
+            _ ,sres =await self .v3 .run_sandbox_execution (
+                guild_id =guild_id ,
+                user_id =ctx .author .id ,
+                code =cleaned ,
+                language =language ,
+            )
+        except TaskConcurrencyLimitError as exc :
+            await ctx .send (f"{ZWARNING} {exc}")
+            return 
+        except Exception as exc :
+            await ctx .send (f"{CROSS} Sandbox failed: `{redact_secrets(str(exc))[:240]}`")
+            return 
+        await ctx .send (embed =self ._build_sandbox_embed (sres ))
+
+    @ai .command (name ="cancel",description ="Cancel your active running Xypher AI V3 task")
+    @app_commands .describe (task_id ="Optional task ID (cancels your latest active task if omitted)")
+    async def ai_cancel (self ,ctx :commands .Context ,task_id :Optional [str ]=None ):
+        """Cancel a long-running AI V3 task cleanly."""
+        guild_id =ctx .guild .id if ctx .guild else None 
+        is_admin =bool (
+            ctx .guild and (ctx .author .guild_permissions .administrator or ctx .author .guild_permissions .manage_guild )
+        )
+        ok ,msg ,_ =await self .v3 .task_manager .cancel_task (
+            user_id =ctx .author .id ,
+            task_id =task_id ,
+            guild_id =guild_id ,
+            is_admin =is_admin ,
+        )
+        await ctx .send (f"{TICK if ok else INFO} {msg}")
 
 
 

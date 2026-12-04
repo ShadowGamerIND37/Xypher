@@ -1,0 +1,242 @@
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║   Xypher AI V3 — Live Discord Progress, Pagination & Actions     ║
+# ║   © 2026 ShadowGamerIND — MIT License                            ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+from __future__ import annotations
+
+import io
+import time
+from typing import Awaitable, Callable, List, Optional
+
+import discord
+
+from ..emojis import (
+    ARROWRED,
+    CODEBASE,
+    CROSS,
+    DELETE_ALT1,
+    INDEX,
+    LOADING,
+    SYSTEM,
+    THUNDER,
+    TICK,
+    TIME,
+    ZARROW,
+    ZBACK,
+    ZROCKET,
+    ZWARNING,
+)
+from ..models import GeneratedAttachment
+from .task_manager import TaskState, V3TaskRecord
+
+
+def _partial_emoji(raw: str) -> Optional[discord.PartialEmoji]:
+    try:
+        return discord.PartialEmoji.from_str(raw)
+    except Exception:
+        return None
+
+
+def _render_bar(step: int, total: int, width: int = 10) -> str:
+    if total <= 0:
+        return f"`{'█' * width}` **100%**"
+    ratio = max(0.0, min(1.0, step / total))
+    filled = int(round(ratio * width))
+    return f"`{'█' * filled}{'░' * (width - filled)}` **{int(round(ratio * 100))}%**"
+
+
+def attachments_to_discord_files(attachments: List[GeneratedAttachment]) -> List[discord.File]:
+    """Convert GeneratedAttachment artifacts into fresh discord.File instances ready for upload."""
+    return [discord.File(io.BytesIO(att.content), filename=att.filename) for att in attachments]
+
+
+class DiscordProgressTracker:
+    """
+    Rate-limit-safe live Discord embed progress updater for long-running AI V3 tasks.
+    Throttles edits to <=1 edit per 1.8s so Discord never rate-limits progress updates.
+    """
+
+    def __init__(
+        self,
+        title: str,
+        task_record: V3TaskRecord,
+        message: Optional[discord.Message] = None,
+        min_edit_interval: float = 1.8,
+    ):
+        self.title = title
+        self.record = task_record
+        self.message = message
+        self.min_edit_interval = min_edit_interval
+        self._last_edit_monotonic: float = 0.0
+        self._history: List[str] = []
+
+    def build_embed(self, stage: str, detail: str, step: int, total: int, finished: bool = False, failed: bool = False) -> discord.Embed:
+        if failed:
+            color = 0xEF4444
+            icon = CROSS
+        elif finished:
+            color = 0x10B981
+            icon = TICK
+        else:
+            color = 0x5865F2
+            icon = LOADING
+
+        elapsed_s = self.record.elapsed_ms / 1000.0
+        lines = [
+            f"> {icon} **{stage.capitalize()}** — {detail}",
+            f"> {_render_bar(step, total)} • {TIME} `{elapsed_s:.1f}s`",
+        ]
+        if self._history:
+            lines.append("")
+            lines.extend(self._history[-6:])
+
+        embed = discord.Embed(
+            title=f"{THUNDER} {self.title}",
+            description="\n".join(lines)[:3900],
+            color=color,
+            timestamp=discord.utils.utcnow(),
+        )
+        footer = f"Task: {self.record.task_id}"
+        if not finished and not failed:
+            footer += f" • Cancel anytime with `ai cancel {self.record.task_id}`"
+        embed.set_footer(text=footer)
+        return embed
+
+    async def update(self, stage: str, detail: str, step: int, total: int, force: bool = False) -> None:
+        self.record.current_step = step
+        self.record.total_steps = total
+        self.record.status_message = detail
+        if stage == "planning":
+            self.record.state = TaskState.PLANNING
+        elif stage in ("validating", "verifying"):
+            self.record.state = TaskState.VERIFYING
+        else:
+            self.record.state = TaskState.RUNNING
+
+        entry = f"{ZARROW} Step `{step}/{total}`: {detail}"
+        if not self._history or self._history[-1] != entry:
+            self._history.append(entry)
+
+        if self.message is None:
+            return
+        now = time.monotonic()
+        if not force and (now - self._last_edit_monotonic) < self.min_edit_interval:
+            return
+        self._last_edit_monotonic = now
+        try:
+            embed = self.build_embed(stage, detail, step, total)
+            await self.message.edit(embed=embed)
+        except Exception:
+            pass
+
+
+class V3PaginatedEmbedView(discord.ui.View):
+    """Paginated Discord embed viewer for long AI V3 code, research, or GitHub reports."""
+
+    def __init__(self, embeds: List[discord.Embed], requester_id: int, timeout: float = 300.0):
+        super().__init__(timeout=timeout)
+        self.embeds = embeds
+        self.requester_id = requester_id
+        self.page = 0
+        self.message: Optional[discord.Message] = None
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        total = len(self.embeds)
+        self.prev_button.disabled = self.page <= 0
+        self.next_button.disabled = self.page >= total - 1
+        self.page_indicator.label = f"Page {self.page + 1}/{total}"
+
+    @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(ZBACK))
+    async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.requester_id:
+            await interaction.response.send_message(f"{CROSS} Only the requester can navigate pages.", ephemeral=True)
+            return
+        self.page = max(0, self.page - 1)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.embeds[self.page], view=self)
+
+    @discord.ui.button(label="Page 1/1", style=discord.ButtonStyle.secondary, disabled=True)
+    async def page_indicator(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer()
+
+    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(ZARROW))
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.requester_id:
+            await interaction.response.send_message(f"{CROSS} Only the requester can navigate pages.", ephemeral=True)
+            return
+        self.page = min(len(self.embeds) - 1, self.page + 1)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.embeds[self.page], view=self)
+
+    @discord.ui.button(label="Dismiss", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(DELETE_ALT1))
+    async def dismiss_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.requester_id:
+            await interaction.response.send_message(f"{CROSS} Only the requester can dismiss this.", ephemeral=True)
+            return
+        try:
+            await interaction.response.defer()
+            if interaction.message:
+                await interaction.message.delete()
+        except Exception:
+            pass
+        self.stop()
+
+
+class V3CodeActionView(discord.ui.View):
+    """Interactive buttons for AI V3 generated code: Run in Docker Sandbox, Save to Memory, Dismiss."""
+
+    def __init__(
+        self,
+        requester_id: int,
+        language: str,
+        code: str,
+        filename: str,
+        on_run_sandbox: Optional[Callable[[discord.Interaction, str, str, str], Awaitable[None]]] = None,
+        on_save_memory: Optional[Callable[[discord.Interaction], Awaitable[None]]] = None,
+        timeout: float = 300.0,
+    ):
+        super().__init__(timeout=timeout)
+        self.requester_id = requester_id
+        self.language = language
+        self.code = code
+        self.filename = filename
+        self.on_run_sandbox = on_run_sandbox
+        self.on_save_memory = on_save_memory
+
+        if not self.on_run_sandbox or language.lower() not in ("python", "py", "javascript", "js", "node", "nodejs"):
+            self.remove_item(self.run_button)
+        if not self.on_save_memory:
+            self.remove_item(self.save_button)
+
+    @discord.ui.button(label="Run in Sandbox", style=discord.ButtonStyle.success, emoji=_partial_emoji(ZROCKET))
+    async def run_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.requester_id:
+            await interaction.response.send_message(f"{CROSS} Only the requester can run this code.", ephemeral=True)
+            return
+        if self.on_run_sandbox:
+            await self.on_run_sandbox(interaction, self.language, self.code, self.filename)
+
+    @discord.ui.button(label="Save to Project Memory", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(SYSTEM))
+    async def save_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.requester_id:
+            await interaction.response.send_message(f"{CROSS} Only the requester can save this.", ephemeral=True)
+            return
+        button.disabled = True
+        button.label = "Saved"
+        if self.on_save_memory:
+            await self.on_save_memory(interaction)
+
+    @discord.ui.button(label="Dismiss", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(DELETE_ALT1))
+    async def dismiss_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.requester_id:
+            await interaction.response.send_message(f"{CROSS} Only the requester can dismiss this.", ephemeral=True)
+            return
+        try:
+            await interaction.response.defer()
+            if interaction.message:
+                await interaction.message.delete()
+        except Exception:
+            pass
+        self.stop()

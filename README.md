@@ -742,6 +742,26 @@ npm install
 
 ---
 
+## 🤖 Xypher AI V3 & No-Prefix System
+
+Xypher AI V3 extends `bot/ai_agent/` with autonomous coding, multi-file & ZIP generation, hardened Docker sandbox execution, live internet & GitHub research, multimodal document/image analysis, and scoped Server/User/Project memory — while preserving all V2 Discord server management tools (70 total registered tools), Smart Confirmation approvals, rollback/undo, audit logs, and the cached No-Prefix (`np`) system.
+
+- **`bot/ai_agent/generators/`** — Multi-file project builder, syntax validator + auto-repair, unified Git patch debugger, and Zip-Slip/zip-bomb protected ZIP engine.
+- **`bot/ai_agent/sandbox/`** — Isolated non-root Docker sandbox (`python:3.11-alpine`, `node:20-alpine`, `--cap-drop=ALL`, `no-new-privileges:true`, `--network none`, `--read-only`, CPU/RAM/PID/timeout limits).
+- **`bot/ai_agent/tools/`** — SSRF-safe web & docs research (`research.py`), read-only GitHub analyzer (`github_tools.py`), and Vision/OCR/PDF/CSV/JSON/ZIP document analyzer (`documents.py`).
+- **`bot/ai_agent/v3/`** — Concurrent `TaskManager` with cancellation, live progress embeds, action/pagination views, and `XypherV3Orchestrator`.
+- **`bot/cogs/commands/np.py`** — Fixed Global No-Prefix (`np add/remove/list/status/reset`, `autonp`) with instant cached live-expiry prefix resolution.
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r bot/requirements.txt
+.venv/bin/pytest -v
+```
+
+See `bot/.env.example`, `bot/config.yml`, and `bot/README.md` for full setup and command docs.
+
+---
+
 <a id="contributing"></a>
 
 ## 🧑‍💻 Contributing
