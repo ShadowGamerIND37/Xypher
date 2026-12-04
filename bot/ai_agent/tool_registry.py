@@ -74,6 +74,23 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "github", "github.com", "repo", "repository", "patch", "diff", "pull request", "readme",
         "source code", "audit repo", "find bugs",
     ),
+    "v4_live_data": (
+        "weather", "temperature", "temp", "forecast", "rain", "humidity", "aqi", "air quality",
+        "climate", "hot", "cold", "wind", "storm", "monsoon", "snow",
+        "time in", "local time", "world time", "timezone", "time zone", "clock", "what time",
+        "currency", "exchange rate", "forex", "usd", "inr", "eur", "gbp", "jpy", "cad", "aud", "rupee", "dollar", "euro",
+        "crypto", "bitcoin", "btc", "ethereum", "eth", "solana", "sol", "doge", "dogecoin", "xrp", "bnb", "coin price",
+        "wikipedia", "wiki", "who is", "what is", "biography", "encyclopedia",
+        "news", "headlines", "breaking", "happening", "today's news", "latest news",
+    ),
+    "v4_analytics": (
+        "analyze", "analyse", "analysis", "dataset", "data", "csv", "tsv", "statistics", "stats",
+        "mean", "median", "outlier", "outliers", "correlation", "correlations", "distribution",
+        "chart", "graph", "plot", "bar chart", "line chart", "histogram", "visualize", "visualise",
+        "convert json", "convert yaml", "convert csv", "to json", "to yaml", "to csv", "to markdown",
+        "calculate", "calc", "math", "sqrt", "sin", "cos", "tan", "log", "factorial",
+        "convert", "miles", "km", "celsius", "fahrenheit", "kelvin", "pounds", "kg", "gb", "mb",
+    ),
 }
 
 _FOLLOWUP_HINTS: Tuple[str, ...] = (

@@ -106,8 +106,12 @@ def _tool_domain_emoji(tool_name: str) -> str:
         return ZMODULE
     if any(k in low for k in ("undo", "rollback")):
         return REWIND_ALT1
-    if any(k in low for k in ("search", "inspect", "list", "find", "info")):
+    if any(k in low for k in ("search", "inspect", "list", "find", "info", "wiki", "news")):
         return XYPHER_SEARCH
+    if any(k in low for k in ("weather", "time", "currency", "crypto")):
+        return TIME
+    if any(k in low for k in ("dataset", "chart", "format", "calculate")):
+        return CODEBASE
     if any(k in low for k in ("invite", "emoji", "sticker", "server", "nickname", "voice")):
         return ZSETTINGS
     return ZAI
@@ -260,7 +264,7 @@ def build_result_embed(
             bot_avatar = bot.user.display_avatar.url
         except Exception:
             bot_avatar = None
-    embed.set_author(name="Xypher AI V3", icon_url=bot_avatar)
+    embed.set_author(name="Xypher AI V4", icon_url=bot_avatar)
 
     if guild is not None and getattr(guild, "icon", None) is not None:
         try:

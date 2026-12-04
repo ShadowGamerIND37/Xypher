@@ -66,6 +66,17 @@ from .v3 import (
     XypherV3Orchestrator,
     attachments_to_discord_files,
 )
+from .v4 import (
+    DataAnalysisResult,
+    DataAnalyzer,
+    LiveDataEngine,
+    convert_data_format,
+    convert_units,
+    render_bar_chart,
+    render_histogram_chart,
+    render_line_chart,
+    scientific_calculate,
+)
 
 __all__ = [
     "XypherAgent",

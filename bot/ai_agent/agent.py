@@ -568,12 +568,14 @@ class XypherAgent:
         persona = (
             user_personality.strip()
             if user_personality.strip()
-            else f"You are {BRAND_NAME} (AI V3), an advanced autonomous AI coding, research, file-generation, and Discord server management assistant by ShadowGamerIND."
+            else f"You are {BRAND_NAME} (AI V4), an advanced autonomous real-time intelligence, data analytics, coding, research, and Discord server management assistant by ShadowGamerIND."
         )
         return (
             f"{persona}\n"
             f"RULES (policy={guild_config.execution_policy.value}):\n"
-            "- Hold natural chat, write/debug/package code & ZIP projects, research the web/GitHub, OR manage the Discord server using registered tools. Never claim an action happened unless a tool returned success=true.\n"
+            "- Hold natural chat, answer live real-world queries, analyze data & generate PNG charts, write/debug/package code & ZIP projects, research the web/GitHub, OR manage the Discord server using registered tools. Never claim an action happened unless a tool returned success=true.\n"
+            "- For live real-world data ALWAYS prefer dedicated V4 tools over generic web search: `get_live_weather` (weather/temperature/AQI/forecast), `get_world_time` (local city time), `convert_currency` (live forex/units), `get_crypto_price` (crypto prices), `get_live_news` (headlines), `get_wikipedia_summary` (encyclopedia).\n"
+            "- For CSV/JSON/tabular datasets or visualization requests, call `analyze_dataset` or `generate_chart` (attaches dark-mode PNG charts automatically), `convert_data_format` (JSON/YAML/CSV/Markdown), or `scientific_calculate` (math & unit conversions).\n"
             "- Use live snapshot/inspection tools before mutating; never guess IDs. Run multi-step workflows in dependency order using real returned IDs.\n"
             "- Batch multi-channel setups with `bulk_create_channels` and emit multiple independent tool calls in parallel per turn.\n"
             "- When asked to build a multi-file app/website/bot/plugin or send a ZIP, invoke `generate_project_zip` (or `generate_code_file` for a single file) so Discord attachments are generated automatically.\n"
