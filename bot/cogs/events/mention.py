@@ -57,7 +57,8 @@ class MentionSelectView(LayoutView):
                 Separator(visible=True),
                 TextDisplay(
                     f"> {HEART3} **Hey {message.author.mention}**\n"
-                    f"> {ARROWRED} **Prefix For This Server: `{prefix}`**\n\n"
+                    f"> {ARROWRED} **Prefix For This Server: `{prefix}`**\n"
+                    f"> {ZAI} **AI Agent:** Mention me with any instruction in **any channel**!\n\n"
                     f"___Type `{prefix}help` for more information.___"
                 ),
                 ActionRow(self.select),
@@ -76,7 +77,8 @@ class MentionSelectView(LayoutView):
         if selected == "Home":
             content = (
                 f"> {HEART3} **Hey {interaction.user.mention}**\n"
-                f"> {ARROWRED} **Prefix For This Server: `{self.prefix}`**\n\n"
+                f"> {ARROWRED} **Prefix For This Server: `{self.prefix}`**\n"
+                f"> {ZAI} **AI Agent:** Mention me with any instruction in **any channel**!\n\n"
                 f"___Type `{self.prefix}help` for more information.___"
             )
         elif selected == "About":

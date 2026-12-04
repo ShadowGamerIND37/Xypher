@@ -17,30 +17,34 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "channel", "channels", "text", "voice", "vc", "forum", "stage", "announcement",
         "topic", "slowmode", "nsfw", "bitrate", "rename", "reorder", "clone", "sync",
         "create", "delete", "remove", "move", "setup", "set up", "build", "make", "add",
-        "shop", "gaming", "community", "support", "ticket", "welcome", "rules", "logs",
+        "shop", "store", "gaming", "community", "support", "ticket", "welcome", "rules",
+        "logs", "clan", "esports", "club", "study", "template", "server", "complete", "full",
     ),
     "categories": (
         "category", "categories", "section", "group", "layout", "reorganize", "organize",
-        "setup", "set up", "build", "shop", "gaming", "community", "clone", "move", "rename",
+        "setup", "set up", "build", "shop", "store", "gaming", "community", "clan",
+        "esports", "club", "study", "template", "complete", "full", "clone", "move", "rename",
     ),
     "roles": (
         "role", "roles", "staff", "admin", "mod", "moderator", "vip", "member", "rank",
         "color", "colour", "hoist", "mentionable", "assign", "give", "grant", "strip",
-        "setup", "set up", "shop", "gaming", "community",
+        "setup", "set up", "shop", "store", "gaming", "community", "clan", "esports", "template",
     ),
     "permissions": (
         "permission", "permissions", "perm", "perms", "private", "lock", "unlock", "hide",
         "hidden", "visible", "visibility", "read-only", "readonly", "read only", "access",
         "overwrite", "allow", "deny", "restrict", "staff only", "staff-only", "only",
-        "setup", "set up", "shop",
+        "setup", "set up", "shop", "store", "template",
     ),
     "messages": (
         "message", "messages", "msg", "send", "post", "say", "announce", "announcement",
         "embed", "pin", "unpin", "purge", "clear", "prune", "clean", "bulk delete", "edit message",
+        "this message", "delete this", "pin this", "welcome message", "rules embed",
     ),
     "moderation": (
         "kick", "ban", "unban", "timeout", "mute", "unmute", "warn", "warning", "warnings",
         "modlog", "moderation", "punish", "strike", "infraction", "offense", "history",
+        "this user", "this guy", "this person", "spammer",
     ),
     "server": (
         "webhook", "webhooks", "emoji", "emojis", "emote", "sticker", "stickers",
@@ -107,6 +111,15 @@ class ToolRegistry:
             selected.update({"roles", "permissions"})
         if "<@" in low and "<@&" not in low:
             selected.update({"moderation", "roles", "server"})
+
+        # Replied-to message context ("@Xypher warn this user / delete this / pin this")
+        if "[replied-to message context:" in low:
+            if any(w in low for w in ("warn", "ban", "kick", "mute", "timeout", "punish", "user", "guy")):
+                selected.add("moderation")
+            if any(w in low for w in ("delete", "remove", "pin", "unpin", "edit", "embed", "send", "message")):
+                selected.add("messages")
+            if any(w in low for w in ("role", "give", "assign")):
+                selected.add("roles")
 
         # Undo / rollback shortcuts
         if any(w in low for w in ("undo", "rollback", "revert")):

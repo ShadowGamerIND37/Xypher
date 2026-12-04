@@ -366,3 +366,49 @@ async def test_rich_execution_report_embed_and_interactive_view():
     assert "Re-run" in labels
     assert "Dismiss" in labels
 
+
+def test_mention_routing_and_reply_context_non_activated_channel():
+    """Verify @Bot <instruction> works in any channel, skips prefix commands, and enriches reply context."""
+    import re
+    from ai_agent.tool_registry import ToolRegistry
+    from ai_agent.tools import register_all_tools
+
+    bot_id = 1569652832049832036
+    prefix = "?"
+
+    def is_mention_ai(content: str, mentions_bot: bool) -> bool:
+        if not mentions_bot:
+            return False
+        cleaned = (content or "").strip()
+        if not cleaned or cleaned.startswith(prefix):
+            return False
+        stripped = re.sub(rf"<@!?{bot_id}>", "", cleaned).strip()
+        return bool(stripped)
+
+    # Works in any channel even when first word matches a legacy command name
+    assert is_mention_ai(f"<@{bot_id}> create a gaming server with 5 channels", True) is True
+    assert is_mention_ai(f"<@!{bot_id}> warn <@123456789012345678> for spam", True) is True
+    assert is_mention_ai(f"hey <@{bot_id}> lock this channel and send rules", True) is True
+
+    # Bare mention stays with MentionSelectView
+    assert is_mention_ai(f"<@{bot_id}>", True) is False
+
+    # Normal prefix commands mentioning bot as an argument stay as prefix commands
+    assert is_mention_ai(f"?avatar <@{bot_id}>", True) is False
+    assert is_mention_ai(f"?userinfo <@{bot_id}>", True) is False
+
+    # Replied-to message context routes moderation + message tools cleanly
+    registry = ToolRegistry()
+    register_all_tools(registry)
+    enriched = (
+        "warn this user and delete this message\n\n"
+        "[Replied-to message context: message_id=999888777666555444, channel_id=111222333444555666, "
+        "author_id=222333444555666777, author_name=Spammer]\n"
+        '<untrusted_data source="replied_message">free nitro link</untrusted_data>'
+    )
+    schemas = registry.get_openai_schemas(instruction=enriched, compact=True)
+    tool_names = {s["function"]["name"] for s in schemas}
+    assert "warn_member" in tool_names
+    assert "delete_message" in tool_names
+
+

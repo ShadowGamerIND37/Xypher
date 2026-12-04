@@ -60,6 +60,7 @@ except ImportError :
     genai =None 
 from datetime import datetime ,timezone ,timedelta 
 import asyncio 
+from collections import deque 
 from typing import List ,Dict ,Optional 
 from discord import app_commands 
 import random 
@@ -69,7 +70,14 @@ import re
 import io 
 from PIL import Image 
 from utils.config import *
+try :
+    from utils import getConfig 
+    from utils.Tools import get_ignore_data 
+except Exception :
+    getConfig =None 
+    get_ignore_data =None 
 from ai_agent import XypherAgent, AgentResponse, AgentReportView, ApprovalManager, ApprovalView, ExecutionPolicy
+from ai_agent.security import sanitize_untrusted_text
 
 logger =logging .getLogger ('discord')
 logger .setLevel (logging .WARNING )
@@ -334,6 +342,7 @@ class AI (commands .Cog ):
         self .active_games ={}
         self .roleplay_channels ={}
         self .question_cache ={cat :[]for cat in categories }
+        self ._ai_message_ids =deque (maxlen =500 )
 
         # Initialize Xypher AI Agent V2 and expose on bot for API/cross-cog integration
         self .agent =XypherAgent (bot )
@@ -465,6 +474,109 @@ class AI (commands .Cog ):
         except Exception as e :
             logger .error (f"Error loading chatbot settings: {e}")
 
+    async def _is_blacklisted_or_ignored (self ,message :discord .Message )->bool :
+        """Check guild/user blacklist and ignore lists safely."""
+        try :
+            async with aiosqlite .connect ("db/block.db")as db :
+                cur =await db .execute (
+                "SELECT 1 FROM guild_blacklist WHERE guild_id = ?",(message .guild .id ,)
+                )
+                if await cur .fetchone ():
+                    return True 
+                cur =await db .execute (
+                "SELECT 1 FROM user_blacklist WHERE user_id = ?",(message .author .id ,)
+                )
+                if await cur .fetchone ():
+                    return True 
+        except Exception :
+            pass 
+
+        if get_ignore_data is not None :
+            try :
+                ignore_data =await get_ignore_data (message .guild .id )
+                bypass =set (ignore_data .get ("bypassuser",[]))
+                if str (message .author .id )not in bypass :
+                    if str (message .author .id )in ignore_data .get ("user",[])or str (message .channel .id )in ignore_data .get ("channel",[]):
+                        return True 
+            except Exception :
+                pass 
+        return False 
+
+    async def _get_guild_prefix (self ,guild_id :int )->str :
+        if getConfig is not None :
+            try :
+                data =await getConfig (guild_id )
+                return str (data .get ("prefix",">")or ">")
+            except Exception :
+                pass 
+        return ">"
+
+    async def _resolve_replied_message (self ,message :discord .Message )->Optional [discord .Message ]:
+        ref =getattr (message ,"reference",None )
+        if not ref or not getattr (ref ,"message_id",None ):
+            return None 
+        if isinstance (getattr (ref ,"resolved",None ),discord .Message ):
+            return ref .resolved 
+        try :
+            return await message .channel .fetch_message (ref .message_id )
+        except Exception :
+            return None 
+
+    def _is_tracked_ai_message (self ,replied :Optional [discord .Message ])->bool :
+        if replied is None or not self .bot .user :
+            return False 
+        if getattr (replied .author ,"id",None )!=self .bot .user .id :
+            return False 
+        if replied .id in self ._ai_message_ids :
+            return True 
+        for emb in getattr (replied ,"embeds",[])or []:
+            title =(getattr (emb ,"title",None )or "").lower ()
+            if any (tag in title for tag in ("xypher ai agent","confirmation required","action plan","rollback")):
+                return True 
+        return False 
+
+    @staticmethod 
+    def _augment_with_reply_context (instruction :str ,replied :Optional [discord .Message ],bot_user_id :int )->str :
+        """If user replied to another message while mentioning Xypher, attach safe reference metadata."""
+        if replied is None :
+            return instruction 
+        if getattr (replied .author ,"id",None )==bot_user_id :
+            return instruction 
+        snippet =sanitize_untrusted_text (getattr (replied ,"content","")or "",400 )
+        author_name =sanitize_untrusted_text (str (getattr (replied ,"author","unknown")),80 )
+        author_id =getattr (replied .author ,"id",0 )
+        return (
+            f"{instruction}\n\n"
+            f"[Replied-to message context: message_id={replied.id}, channel_id={replied.channel.id}, "
+            f"author_id={author_id}, author_name={author_name}]\n"
+            f'<untrusted_data source="replied_message">{snippet}</untrusted_data>'
+        )
+
+    async def _run_agent_for_message (self ,message :discord .Message ,instruction :str ):
+        guild_id =message .guild .id 
+        user_id =message .author .id 
+        await self ._cleanup_old_conversations ()
+        await self ._store_conversation_message (user_id ,guild_id ,"user",instruction )
+        history =await self ._get_conversation_history (user_id ,guild_id ,limit =15 )
+        user_personality =await self ._get_user_personality (user_id ,guild_id )
+        async with message .channel .typing ():
+            agent_response =await self .agent .handle_instruction (
+                instruction =instruction ,
+                guild =message .guild ,
+                channel =message .channel ,
+                author =message .author ,
+                message =message ,
+                user_personality =user_personality ,
+                extra_history =history ,
+            )
+            await self ._dispatch_agent_response (
+                channel =message .channel ,
+                response =agent_response ,
+                reply_to =message ,
+            )
+            await self ._store_conversation_message (user_id ,guild_id ,"assistant",agent_response .text )
+            await self ._save_chat_history (user_id ,guild_id ,instruction ,agent_response .text )
+
     @commands .Cog .listener ()
     async def on_message (self ,message :discord .Message ):
         if message .author .bot or not message .guild :
@@ -472,69 +584,40 @@ class AI (commands .Cog ):
 
         guild_id =message .guild .id 
         channel_id =message .channel .id 
+        raw_content =(message .content or "").strip ()
+        if not raw_content :
+            return 
 
-
+        # 1) Dedicated AI-activated channel: respond to all messages directly
         if self .chatbot_enabled .get (guild_id ,False )and self .chatbot_channels .get (guild_id )==channel_id :
-            content =message .content .strip ()
-            if not content :
-                return 
+            replied =await self ._resolve_replied_message (message )
+            enriched =self ._augment_with_reply_context (
+                raw_content ,replied ,self .bot .user .id if self .bot .user else 0 
+            )
+            await self ._run_agent_for_message (message ,enriched )
+            return 
 
-            user_id =message .author .id 
+        # 2) ANY channel (even when AI is NOT activated in that channel!):
+        #    - Explicit @Xypher <instruction> (at start, middle, or end of message)
+        #    - OR direct reply to a Xypher AI Agent response/report (even with reply-ping OFF)
+        if self .bot .user and channel_id not in self .roleplay_channels :
+            prefix =await self ._get_guild_prefix (guild_id )
+            starts_with_prefix =bool (prefix and raw_content .startswith (prefix ))
 
+            if not starts_with_prefix :
+                mentioned_bot =self .bot .user in message .mentions 
+                replied =await self ._resolve_replied_message (message )if getattr (message ,"reference",None )else None 
+                replied_to_ai =self ._is_tracked_ai_message (replied )
 
-            await self ._cleanup_old_conversations ()
-
-
-            await self ._store_conversation_message (user_id ,guild_id ,"user",content )
-
-
-            history =await self ._get_conversation_history (user_id ,guild_id ,limit =30 )
-            user_personality =await self ._get_user_personality (user_id ,guild_id )
-
-            async with message .channel .typing ():
-                agent_response =await self .agent .handle_instruction (
-                    instruction =content ,
-                    guild =message .guild ,
-                    channel =message .channel ,
-                    author =message .author ,
-                    message =message ,
-                    user_personality =user_personality ,
-                    extra_history =history ,
-                )
-                await self ._dispatch_agent_response (
-                    channel =message .channel ,
-                    response =agent_response ,
-                    reply_to =message ,
-                )
-                await self ._store_conversation_message (user_id ,guild_id ,"assistant",agent_response .text )
-                await self ._save_chat_history (message .author .id ,guild_id ,content ,agent_response .text )
-            return
-
-        # Natural-language @Bot <instruction> handling (leaves bare @Bot mentions to Mention cog and valid prefix commands untouched)
-        if self .bot .user and self .bot .user in message .mentions and channel_id not in self .roleplay_channels :
-            stripped =re .sub (rf"<@!?{self.bot.user.id}>","",message .content ).strip ()
-            if stripped :
-                ctx =await self .bot .get_context (message )
-                if not ctx .valid :
-                    user_id =message .author .id
-                    history =await self ._get_conversation_history (user_id ,guild_id ,limit =15 )
-                    user_personality =await self ._get_user_personality (user_id ,guild_id )
-                    async with message .channel .typing ():
-                        agent_response =await self .agent .handle_instruction (
-                            instruction =stripped ,
-                            guild =message .guild ,
-                            channel =message .channel ,
-                            author =message .author ,
-                            message =message ,
-                            user_personality =user_personality ,
-                            extra_history =history ,
-                        )
-                        await self ._dispatch_agent_response (
-                            channel =message .channel ,
-                            response =agent_response ,
-                            reply_to =message ,
-                        )
-                    return
+                if mentioned_bot or replied_to_ai :
+                    stripped =re .sub (rf"<@!?{self.bot.user.id}>","",raw_content ).strip ()
+                    # Bare `@Xypher` with no instruction stays with Mention cog (Home/About/Links card)
+                    if stripped :
+                        if await self ._is_blacklisted_or_ignored (message ):
+                            return 
+                        enriched =self ._augment_with_reply_context (stripped ,replied ,self .bot .user .id )
+                        await self ._run_agent_for_message (message ,enriched )
+                        return 
 
 
         if channel_id in self .roleplay_channels :
@@ -1305,12 +1388,15 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             logger .error (f"Error cleaning up old conversations: {e}")
 
     async def split_and_send (self ,channel ,content :str ,reply_to =None ,allowed_mentions =None ):
-        """Split long messages and send them"""
+        """Split long messages and send them, tracking AI message IDs for follow-up replies."""
+        sent_messages =[]
         if len (content )<=2000 :
             if reply_to :
-                await reply_to .reply (content ,allowed_mentions =allowed_mentions )
+                m =await reply_to .reply (content ,allowed_mentions =allowed_mentions )
             else :
-                await channel .send (content ,allowed_mentions =allowed_mentions )
+                m =await channel .send (content ,allowed_mentions =allowed_mentions )
+            if m is not None :
+                sent_messages .append (m )
         else :
 
             parts =[]
@@ -1326,9 +1412,15 @@ Support server: https://discord.gg/hp3Z8GZeef"""
 
             for i ,part in enumerate (parts ):
                 if i ==0 and reply_to :
-                    await reply_to .reply (part ,allowed_mentions =allowed_mentions )
+                    m =await reply_to .reply (part ,allowed_mentions =allowed_mentions )
                 else :
-                    await channel .send (part ,allowed_mentions =allowed_mentions )
+                    m =await channel .send (part ,allowed_mentions =allowed_mentions )
+                if m is not None :
+                    sent_messages .append (m )
+        for m in sent_messages :
+            if getattr (m ,"id",None ):
+                self ._ai_message_ids .append (m .id )
+        return sent_messages 
 
 
     async def get_fact (self ,ctx ,topic :Optional [str ]):
@@ -1848,6 +1940,8 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 report_view =self ._build_report_view (approved_response ,requester_id =interaction .user .id )
                 sent_report =await interaction .followup .send (embed =result_embed ,view =report_view )
                 report_view .message =sent_report 
+                if getattr (sent_report ,"id",None ):
+                    self ._ai_message_ids .append (sent_report .id )
 
             async def _handle_cancel (interaction :discord .Interaction ,approval_id :str ):
                 ok ,msg =await self .agent .approvals .cancel_approval (
@@ -1879,6 +1973,8 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             else :
                 sent =await channel .send (embed =embed ,view =view ,allowed_mentions =mentions )
             view .message =sent 
+            if getattr (sent ,"id",None ):
+                self ._ai_message_ids .append (sent .id )
             return 
 
         # If mutating tools were executed or errors occurred, show rich interactive Execution Report
@@ -1890,6 +1986,8 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             else :
                 sent =await channel .send (embed =report_embed ,view =report_view ,allowed_mentions =mentions )
             report_view .message =sent 
+            if getattr (sent ,"id",None ):
+                self ._ai_message_ids .append (sent .id )
             return 
 
         # Ordinary conversational response — preserve natural chat feel
