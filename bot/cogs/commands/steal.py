@@ -12,10 +12,10 @@
 # ║                                                                  ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
+import aiohttp
 import discord
 from discord.ext import commands
 from discord.ui import View, Button
-import requests
 from io import BytesIO
 import re
 from utils.Tools import *
@@ -70,8 +70,11 @@ class Steal(commands.Cog):
                 return
 
             sanitized_name = self.sanitize_name(name)
-            response = requests.get(url)
-            img = response.content
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+                async with session.get(url) as response:
+                    if response.status != 200:
+                        raise RuntimeError(f"Failed to download emoji (HTTP {response.status})")
+                    img = await response.read()
             emote = await ctx.guild.create_custom_emoji(name=sanitized_name, image=img)
             await ctx.send(embed=discord.Embed(title="Steal", description=f"Added emoji \"**{emote}**\"!", color=0xFF0000))
         except Exception as e:
@@ -84,8 +87,11 @@ class Steal(commands.Cog):
                 return
 
             sanitized_name = self.sanitize_name(name)
-            response = requests.get(url)
-            img = BytesIO(response.content)
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+                async with session.get(url) as response:
+                    if response.status != 200:
+                        raise RuntimeError(f"Failed to download sticker (HTTP {response.status})")
+                    img = BytesIO(await response.read())
             emoji = "⭐"  
             await ctx.guild.create_sticker(name=sanitized_name, description="Added by bot", file=discord.File(img, filename="sticker.png"), emoji=emoji)
             await ctx.send(embed=discord.Embed(title="Steal", description=f"Added sticker \"**{sanitized_name}**\"!", color=0xFF0000))

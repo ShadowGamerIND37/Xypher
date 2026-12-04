@@ -12,9 +12,63 @@
 # ║                                                                  ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
+import ast
+import operator
 from discord.ext import commands
 from discord.ui import View, Button, button
 import discord
+
+
+_BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+}
+_UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+_MAX_EXPR_LEN = 100
+_MAX_AST_NODES = 64
+_MAX_MAGNITUDE = 1e15
+
+
+def safe_eval_arithmetic(expression: str) -> str:
+    """Safely evaluate basic arithmetic expressions (+, -, *, /, parentheses) without eval()."""
+    expr = (expression or "").strip().replace("\n", "")
+    if not expr or len(expr) > _MAX_EXPR_LEN:
+        raise ValueError("Expression empty or too long")
+    tree = ast.parse(expr, mode="eval")
+    nodes = list(ast.walk(tree))
+    if len(nodes) > _MAX_AST_NODES:
+        raise ValueError("Expression too complex")
+
+    def _eval(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            val = float(node.value)
+            if abs(val) > _MAX_MAGNITUDE:
+                raise OverflowError("Value out of bounds")
+            return val
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _UNARY_OPS:
+            return _UNARY_OPS[type(node.op)](_eval(node.operand))
+        if isinstance(node, ast.BinOp) and type(node.op) in _BIN_OPS:
+            left = _eval(node.left)
+            right = _eval(node.right)
+            if isinstance(node.op, ast.Div) and right == 0:
+                raise ZeroDivisionError("Division by zero")
+            res = _BIN_OPS[type(node.op)](left, right)
+            if abs(res) > _MAX_MAGNITUDE:
+                raise OverflowError("Result out of bounds")
+            return res
+        raise ValueError("Unsupported syntax")
+
+    result = _eval(tree)
+    if result.is_integer():
+        return str(int(result))
+    return str(round(result, 10))
 
 
 class CalculatorView(View):
@@ -89,10 +143,10 @@ class CalculatorView(View):
             )
         try:
             expression = self.value.strip().replace("\n", "")
-            result = str(eval(expression))
+            result = safe_eval_arithmetic(expression)
             await self.update_embed(interaction, result)
             self.value = result  # Store the result for possible further calculations
-        except:
+        except Exception:
             await self.update_embed(interaction, "Error")
 
     @button(label="Clear", style=discord.ButtonStyle.red, row=4)

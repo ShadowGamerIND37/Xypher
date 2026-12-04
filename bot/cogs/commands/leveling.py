@@ -29,9 +29,9 @@ try :
     PIL_AVAILABLE =True 
 except ImportError :
     PIL_AVAILABLE =False 
+import aiohttp 
 import io 
 import os 
-import requests 
 import logging 
 
 
@@ -1070,6 +1070,18 @@ class Leveling (commands .Cog ):
         img .close ()
         return img_bytes 
 
+    async def _fetch_avatar_bytes (self ,url :str )->Optional [bytes ]:
+        """Download a Discord avatar asynchronously without blocking the event loop."""
+        try :
+            timeout =aiohttp .ClientTimeout (total =10 )
+            async with aiohttp .ClientSession (timeout =timeout )as session :
+                async with session .get (url )as resp :
+                    if resp .status ==200 :
+                        return await resp .read ()
+        except Exception :
+            return None 
+        return None 
+
     async def add_avatar_and_content_classic (self ,draw ,member ,level ,rank ,messages ,xp ,progress ,needed ,width ,height ,font_large ,font_medium ,font_small ):
         """Add avatar and content for classic design"""
 
@@ -1078,9 +1090,9 @@ class Leveling (commands .Cog ):
 
         try :
             avatar_url =str (member .display_avatar .with_size (256 ).url )
-            response =requests .get (avatar_url ,timeout =10 )
-            if response .status_code ==200 :
-                avatar_img =Image .open (io .BytesIO (response .content ))
+            avatar_bytes =await self ._fetch_avatar_bytes (avatar_url )
+            if avatar_bytes :
+                avatar_img =Image .open (io .BytesIO (avatar_bytes ))
                 avatar_img =avatar_img .resize ((avatar_size ,avatar_size ))
 
                 mask =Image .new ('L',(avatar_size ,avatar_size ),0 )
@@ -1170,9 +1182,9 @@ class Leveling (commands .Cog ):
 
         try :
             avatar_url =str (member .display_avatar .with_size (256 ).url )
-            response =requests .get (avatar_url ,timeout =10 )
-            if response .status_code ==200 :
-                avatar_img =Image .open (io .BytesIO (response .content ))
+            avatar_bytes =await self ._fetch_avatar_bytes (avatar_url )
+            if avatar_bytes :
+                avatar_img =Image .open (io .BytesIO (avatar_bytes ))
                 avatar_img =avatar_img .resize ((avatar_size ,avatar_size ))
 
                 mask =Image .new ('L',(avatar_size ,avatar_size ),0 )
@@ -1239,9 +1251,9 @@ class Leveling (commands .Cog ):
 
         try :
             avatar_url =str (member .display_avatar .with_size (256 ).url )
-            response =requests .get (avatar_url ,timeout =10 )
-            if response .status_code ==200 :
-                avatar_img =Image .open (io .BytesIO (response .content ))
+            avatar_bytes =await self ._fetch_avatar_bytes (avatar_url )
+            if avatar_bytes :
+                avatar_img =Image .open (io .BytesIO (avatar_bytes ))
                 avatar_img =avatar_img .resize ((avatar_size ,avatar_size ))
 
                 mask =Image .new ('L',(avatar_size ,avatar_size ),0 )
@@ -1309,9 +1321,9 @@ class Leveling (commands .Cog ):
 
         try :
             avatar_url =str (member .display_avatar .with_size (256 ).url )
-            response =requests .get (avatar_url ,timeout =10 )
-            if response .status_code ==200 :
-                avatar_img =Image .open (io .BytesIO (response .content ))
+            avatar_bytes =await self ._fetch_avatar_bytes (avatar_url )
+            if avatar_bytes :
+                avatar_img =Image .open (io .BytesIO (avatar_bytes ))
                 avatar_img =avatar_img .resize ((avatar_size ,avatar_size ))
 
                 mask =Image .new ('L',(avatar_size ,avatar_size ),0 )
@@ -1374,9 +1386,9 @@ class Leveling (commands .Cog ):
 
         try :
             avatar_url =str (member .display_avatar .with_size (256 ).url )
-            response =requests .get (avatar_url ,timeout =10 )
-            if response .status_code ==200 :
-                avatar_img =Image .open (io .BytesIO (response .content ))
+            avatar_bytes =await self ._fetch_avatar_bytes (avatar_url )
+            if avatar_bytes :
+                avatar_img =Image .open (io .BytesIO (avatar_bytes ))
                 avatar_img =avatar_img .resize ((avatar_size ,avatar_size ))
 
                 mask =Image .new ('L',(avatar_size ,avatar_size ),0 )
@@ -1444,9 +1456,9 @@ class Leveling (commands .Cog ):
 
         try :
             avatar_url =str (member .display_avatar .with_size (256 ).url )
-            response =requests .get (avatar_url ,timeout =10 )
-            if response .status_code ==200 :
-                avatar_img =Image .open (io .BytesIO (response .content ))
+            avatar_bytes =await self ._fetch_avatar_bytes (avatar_url )
+            if avatar_bytes :
+                avatar_img =Image .open (io .BytesIO (avatar_bytes ))
                 avatar_img =avatar_img .resize ((avatar_size ,avatar_size ))
 
                 mask =Image .new ('L',(avatar_size ,avatar_size ),0 )
@@ -1510,9 +1522,9 @@ class Leveling (commands .Cog ):
 
         try :
             avatar_url =str (member .display_avatar .with_size (256 ).url )
-            response =requests .get (avatar_url ,timeout =10 )
-            if response .status_code ==200 :
-                avatar_img =Image .open (io .BytesIO (response .content ))
+            avatar_bytes =await self ._fetch_avatar_bytes (avatar_url )
+            if avatar_bytes :
+                avatar_img =Image .open (io .BytesIO (avatar_bytes ))
                 avatar_img =avatar_img .resize ((avatar_size ,avatar_size ))
 
                 mask =Image .new ('L',(avatar_size ,avatar_size ),0 )
@@ -2702,9 +2714,9 @@ class Leveling (commands .Cog ):
 
                 try :
                     avatar_url =str (user .display_avatar .with_size (512 ).url )
-                    response =requests .get (avatar_url ,timeout =10 )
-                    if response .status_code ==200 :
-                        avatar_img =Image .open (io .BytesIO (response .content ))
+                    avatar_bytes =await self ._fetch_avatar_bytes (avatar_url )
+                    if avatar_bytes :
+                        avatar_img =Image .open (io .BytesIO (avatar_bytes ))
                         avatar_img =avatar_img .resize ((avatar_size ,avatar_size ),Image .Resampling .LANCZOS )
 
 
