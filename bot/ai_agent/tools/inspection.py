@@ -351,6 +351,52 @@ async def web_search_tool(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
     )
 
 
+async def check_my_permissions(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
+    """Audit the requesting member's (or specified member's) AND bot's Discord permissions cleanly."""
+    from ..permissions import format_permission_name
+
+    target_id = args.get("user_id")
+    member = ctx.author
+    if target_id:
+        found = ctx.guild.get_member(int(target_id))
+        if found is None:
+            return ToolResult(
+                tool_name="check_my_permissions",
+                success=False,
+                summary=f"Member `{target_id}` not found in this server.",
+                error="member not found",
+                status=StepStatus.FAILED,
+            )
+        member = found
+
+    user_summary = PermissionChecker.summarize_member_permissions(ctx.guild, member)
+    bot_member = getattr(ctx.guild, "me", None)
+    bot_summary = PermissionChecker.summarize_member_permissions(ctx.guild, bot_member) if bot_member else None
+
+    granted_labels = [format_permission_name(p) for p in user_summary["granted"]]
+    missing_labels = [format_permission_name(p) for p in user_summary["missing"]]
+    role_tag = "Server Owner" if user_summary["is_owner"] else ("Administrator" if user_summary["is_admin"] else user_summary["top_role"])
+    summary = (
+        f"Permissions for **{getattr(member, 'display_name', getattr(member, 'name', 'User'))}** (`{role_tag}`): "
+        f"{len(granted_labels)} granted, {len(missing_labels)} missing."
+    )
+    return ToolResult(
+        tool_name="check_my_permissions",
+        success=True,
+        summary=summary,
+        data={
+            "member": getattr(member, "display_name", getattr(member, "name", "User")),
+            "user_permissions": {
+                **user_summary,
+                "granted_labels": granted_labels,
+                "missing_labels": missing_labels,
+            },
+            "bot_permissions": bot_summary,
+        },
+        verified=True,
+    )
+
+
 def register_inspection_tools(registry: ToolRegistry) -> None:
     registry.register(
         ToolDefinition(
@@ -489,6 +535,22 @@ def register_inspection_tools(registry: ToolRegistry) -> None:
                 },
             },
             handler=list_recent_operations,
+            risk=RiskLevel.READ,
+            mutating=False,
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="check_my_permissions",
+            description="Inspect and clearly list a user's (and Xypher bot's) Discord permissions and highest role in this server.",
+            category="inspection",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "user_id": {"type": "string", "x-snowflake": True, "description": "Optional member ID (defaults to requesting user)."},
+                },
+            },
+            handler=check_my_permissions,
             risk=RiskLevel.READ,
             mutating=False,
         )

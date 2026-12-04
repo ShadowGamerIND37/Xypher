@@ -36,6 +36,7 @@ from ai_agent.v4 import (
     render_histogram_chart,
     render_line_chart,
     scientific_calculate,
+    text_crypto_utility,
 )
 
 
@@ -326,13 +327,39 @@ def test_scientific_calculator_units_and_format_converter():
 @pytest.mark.asyncio
 async def test_v4_registry_routing_and_tool_execution():
     reg = register_all_tools(ToolRegistry())
-    assert len(reg.list_names()) == 80
+    assert len(reg.list_names()) == 84
 
     cats_w, _ = reg.select_categories_for_instruction("What is the weather and AQI in Kolkata right now?")
     assert "v4_live_data" in cats_w
 
     cats_d, _ = reg.select_categories_for_instruction("Analyze this CSV dataset and plot a bar chart of revenue")
     assert "v4_analytics" in cats_d
+
+    # Regression: EVERY bulk-delete / clear phrasing MUST expose purge_messages (never inspection-only!)
+    cfg = GuildAgentConfig(guild_id=1)
+    for phrase in (
+        "bulk-delete 100",
+        "del 100",
+        "dlt 50",
+        "wipe 100",
+        "delete last 100",
+        "remove last 100",
+        "clear the last 100 messages",
+        "saaf karo 25",
+    ):
+        schemas = reg.get_openai_schemas(cfg, instruction=phrase, compact=True)
+        tool_names = {s["function"]["name"] for s in schemas}
+        assert "purge_messages" in tool_names, f"purge_messages missing for phrase: {phrase!r}"
+
+    # Permission check phrasing exposes check_my_permissions
+    perm_schemas = reg.get_openai_schemas(cfg, instruction="what permissions do I have?", compact=True)
+    assert "check_my_permissions" in {s["function"]["name"] for s in perm_schemas}
+
+    # Poll & chat recap phrasing expose create_poll & fetch_recent_messages
+    poll_schemas = reg.get_openai_schemas(cfg, instruction="make a poll for best game", compact=True)
+    assert "create_poll" in {s["function"]["name"] for s in poll_schemas}
+    recap_schemas = reg.get_openai_schemas(cfg, instruction="summarize the last 30 messages", compact=True)
+    assert "fetch_recent_messages" in {s["function"]["name"] for s in recap_schemas}
 
     ctx = ToolContext(
         bot=None,
@@ -355,6 +382,86 @@ async def test_v4_registry_routing_and_tool_execution():
     calc_tool = reg.get("scientific_calculate")
     res_calc = await calc_tool.handler(ctx, {"expression": "2^10 + sqrt(81)"})
     assert res_calc.success is True and res_calc.data["result"] == "1033"
+
+    # Developer text/crypto utility
+    ok_b64, enc, _ = text_crypto_utility("base64_encode", "Xypher V4")
+    assert ok_b64
+    ok_dec, dec, _ = text_crypto_utility("base64_decode", enc)
+    assert ok_dec and dec == "Xypher V4"
+    ok_sha, sha, _ = text_crypto_utility("sha256", "hello")
+    assert ok_sha and len(sha) == 64
+    ok_pwd, pwd, _ = text_crypto_utility("password", length=24)
+    assert ok_pwd and len(pwd) == 24
+    ok_uuid, u, _ = text_crypto_utility("uuid")
+    assert ok_uuid and len(u) == 36
+
+
+@pytest.mark.asyncio
+async def test_insufficient_permissions_clearly_reported_to_user(agent_env):
+    """When a user lacks required permissions (e.g. Manage Messages), Xypher clearly tells them so."""
+    from ai_agent.models import StepStatus, ToolCallRequest
+    from ai_agent.report_ui import build_result_embed
+
+    guild, bot, db, cfg, make_agent = agent_env
+    channel = guild.channels[1]
+    regular_user = guild.add_member("NormalMember", roles=[guild.default_role])  # NO manage_messages!
+
+    agent, _ = make_agent(
+        [
+            ProviderMessage(
+                tool_calls=[
+                    ToolCallRequest(
+                        call_id="p1",
+                        tool_name="purge_messages",
+                        arguments={"limit": 100},
+                    )
+                ]
+            ),
+        ]
+    )
+    resp = await agent.handle_instruction("delete last 100 messages", guild, channel, regular_user)
+    assert len(resp.failed_steps) == 1
+    assert resp.failed_steps[0].status == StepStatus.DENIED
+    assert "Insufficient Permissions" in resp.text
+    assert "Manage Messages" in resp.text
+
+    embed = build_result_embed(resp, guild=guild, bot=bot)
+    assert embed is not None
+    assert "Insufficient Permissions" in (embed.title or "")
+
+
+@pytest.mark.asyncio
+async def test_purge_messages_defaults_to_current_channel_and_supports_filters(agent_env):
+    """purge_messages defaults channel_id to ctx.channel and filters bots_only / contains / exclude_pinned."""
+    guild, bot, db, cfg, make_agent = agent_env
+    channel = guild.channels[1]
+    m_pin = await channel.send("pinned notice")
+    m_pin.pinned = True
+    await channel.send("spam link 1")
+    await channel.send("normal chat")
+
+    reg = register_all_tools(ToolRegistry())
+    purge_tool = reg.get("purge_messages")
+    ctx = ToolContext(
+        bot=bot,
+        guild=guild,
+        channel=channel,
+        author=guild.owner,
+        guild_config=GuildAgentConfig(guild_id=guild.id),
+    )
+    res = await purge_tool.handler(ctx, {"limit": 50, "contains": "spam", "exclude_pinned": True})
+    assert res.success is True
+    assert res.data["deleted_count"] == 1
+    assert any(m.content == "pinned notice" for m in channel._messages.values())
+
+    # Also test create_poll & check_my_permissions
+    poll_res = await reg.get("create_poll").handler(
+        ctx, {"question": "Best OS?", "options": ["Linux", "macOS", "Windows"]}
+    )
+    assert poll_res.success is True
+    perm_res = await reg.get("check_my_permissions").handler(ctx, {})
+    assert perm_res.success is True
+    assert perm_res.data["user_permissions"]["is_owner"] is True
 
 
 # ── 6. AI Cog V4 Command Preservation & Conflict-Free Registration ──
@@ -389,7 +496,7 @@ def test_ai_cog_registers_all_v4_commands_and_preserves_v2_v3():
 
     assert len(all_triggers) == len(set(all_triggers)), f"Duplicate AI command/alias detected: {all_triggers}"
     sub_set = set(subcommands)
-    for v4_cmd in ("weather", "time", "convert", "crypto", "news", "wiki", "data", "chart"):
+    for v4_cmd in ("weather", "time", "convert", "crypto", "news", "wiki", "data", "chart", "perms", "encode", "poll"):
         assert v4_cmd in sub_set, f"Missing V4 command: ai {v4_cmd}"
     for v3_cmd in ("create", "zip", "debug", "research", "github", "run", "cancel", "code", "analyze"):
         assert v3_cmd in sub_set, f"Missing V3 command: ai {v3_cmd}"

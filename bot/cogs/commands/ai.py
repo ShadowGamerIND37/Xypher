@@ -89,6 +89,7 @@ from ai_agent import (
     DiscordProgressTracker,
     ExecutionPolicy,
     LiveDataEngine,
+    PermissionChecker,
     V3CodeActionView,
     V3PaginatedEmbedView,
     attachments_to_discord_files,
@@ -96,7 +97,9 @@ from ai_agent import (
     render_bar_chart,
     render_histogram_chart,
     render_line_chart,
+    text_crypto_utility,
 )
+from ai_agent.permissions import format_permission_list, format_permission_name
 from ai_agent.v3.task_manager import TaskConcurrencyLimitError
 from ai_agent.security import sanitize_untrusted_text, redact_secrets
 
@@ -401,6 +404,53 @@ class AI (commands .Cog ):
         except Exception as e :
             logger .error (f"Error loading AI cog: {e}")
 
+    async def cog_command_error (self ,ctx :commands .Context ,error :commands .CommandError ):
+        """Give crystal-clear, human-friendly permission errors for all AI commands."""
+        orig =getattr (error ,"original",error )
+        if isinstance (orig ,commands .MissingPermissions ):
+            missing =format_permission_list (orig .missing_permissions )
+            embed =discord .Embed (
+                title =f"{ZWARNING} Insufficient Permissions",
+                description =(
+                    f"You don't have enough permissions to run `{ctx.command.qualified_name}`.\n"
+                    f"**Missing Permission(s):** {missing}\n\n"
+                    "Please ask a server administrator to grant you these permissions."
+                ),
+                color =0xF59E0B ,
+                timestamp =discord .utils .utcnow (),
+            )
+            embed .set_footer (text ="Xypher AI V4 • Permission Guard")
+            await ctx .send (embed =embed )
+            return 
+        if isinstance (orig ,commands .BotMissingPermissions ):
+            missing =format_permission_list (orig .missing_permissions )
+            embed =discord .Embed (
+                title =f"{CROSS} Bot Missing Permissions",
+                description =(
+                    f"I don't have the Discord permissions required to run `{ctx.command.qualified_name}`.\n"
+                    f"**Missing Bot Permission(s):** {missing}\n\n"
+                    "Please update my role permissions in Server Settings."
+                ),
+                color =0xEF4444 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            embed .set_footer (text ="Xypher AI V4 • Permission Guard")
+            await ctx .send (embed =embed )
+            return 
+        if isinstance (orig ,discord .Forbidden ):
+            embed =discord .Embed (
+                title =f"{CROSS} Discord Permission Denied (403 Forbidden)",
+                description =(
+                    "Discord rejected this action due to missing bot permissions or role hierarchy.\n"
+                    "Ensure my role is above the target role/member and has the required channel/server permissions."
+                ),
+                color =0xEF4444 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            await ctx .send (embed =embed )
+            return 
+        raise error 
+
     @commands .group (name ="ai",invoke_without_command =True ,description ="Xypher AI V4 live data, analytics, coding, research, and server agent commands")
     async def ai (self ,ctx ):
         """Xypher AI V4 command hub"""
@@ -415,15 +465,16 @@ class AI (commands .Cog ):
                     f"{ARROWRED} `ai convert <amount> <from> <to>` — Live forex (150+ currencies) & unit converter\n"
                     f"{ARROWRED} `ai crypto <coin> [usd|inr|eur]` — Live crypto price, 24h change & market cap\n"
                     f"{ARROWRED} `ai news <topic>` • `ai wiki <topic>` — Breaking headlines & Wikipedia summaries\n\n"
-                    f"**{INDEX} Data Analysis & PNG Chart Studio (V4)**\n"
-                    f"{ARROWRED} `ai data [question]` *(attach CSV/TSV/JSON or paste data)* — Full stats, outliers, correlations, PNG chart & AI insights\n"
-                    f"{ARROWRED} `ai chart <bar|line|histogram> <title> | <Label:Value, ...>` — Dark-mode PNG charts\n\n"
+                    f"**{INDEX} Data Analysis, PNG Charts & Dev Utilities (V4)**\n"
+                    f"{ARROWRED} `ai data [question]` *(attach CSV/TSV/JSON or paste data)* — Stats, outliers, correlations, PNG chart & AI insights\n"
+                    f"{ARROWRED} `ai chart <bar|line|histogram> <title> | <Label:Value, ...>` — Dark-mode PNG charts\n"
+                    f"{ARROWRED} `ai encode <base64_encode|sha256|uuid|password|...>` • `ai poll <Q> | <opt1, opt2>` • `ai perms [member]`\n\n"
                     f"**{CODEBASE} Coding, Files, Research & Sandbox (V3)**\n"
                     f"{ARROWRED} `ai code` • `ai create` • `ai zip` • `ai debug` • `ai run <python|node>`\n"
                     f"{ARROWRED} `ai research <query/URL>` • `ai github <owner/repo>` • `ai analyze` *(attach file)*\n\n"
                     f"**{ZSAFE} Autonomous Server Agent & Memory (V2+)**\n"
                     f"{ARROWRED} `ai agent <instruction>` • `ai memory` • `ai policy` • `ai history` • `ai undo`\n"
-                    f"{ARROWRED} `ai status` — Health, 80 tools & sandbox status • `ai cancel [task_id]`"
+                    f"{ARROWRED} `ai status` — Health, 84 tools & sandbox status • `ai cancel [task_id]`"
                 ),
                 color =0x5865F2 ,
                 timestamp =discord .utils .utcnow (),
@@ -3113,6 +3164,88 @@ Support server: https://discord.gg/hp3Z8GZeef"""
         embed .set_image (url =f"attachment://{fname}")
         embed .set_footer (text =f"Xypher AI V4 • {ctype.title()} Chart ({len(values)} points)")
         await ctx .send (embed =embed ,file =file )
+
+    @ai .command (name ="perms",aliases =["permissions","myperms"],description ="Check your (or a member's) and Xypher bot's Discord permissions")
+    @app_commands .describe (member ="Optional member to inspect (defaults to you)")
+    async def ai_perms (self ,ctx :commands .Context ,member :Optional [discord .Member ]=None ):
+        """Clearly inspect a member's and Xypher bot's Discord permissions."""
+        if not ctx .guild :
+            await ctx .send (f"{INFO} Server permissions are only available inside a Discord server.")
+            return 
+        target =member or ctx .author 
+        usum =PermissionChecker .summarize_member_permissions (ctx .guild ,target )
+        bsum =PermissionChecker .summarize_member_permissions (ctx .guild ,ctx .guild .me )if ctx .guild .me else None 
+
+        granted_txt =", ".join (f"`{format_permission_name(p)}`"for p in usum ["granted"])or "*None*"
+        missing_txt =", ".join (f"`{format_permission_name(p)}`"for p in usum ["missing"])or "*None — Full Access*"
+        badge ="Server Owner"if usum ["is_owner"]else ("Administrator"if usum ["is_admin"]else usum ["top_role"])
+
+        embed =discord .Embed (
+            title =f"{ZSAFE} Permission Audit — {target.display_name}",
+            description =f"**Highest Role:** `{badge}` (pos `{usum['top_role_position']}`)",
+            color =0x10B981 if usum ["is_admin"]else 0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .add_field (name =f"{TICK} Granted ({len(usum['granted'])})",value =granted_txt [:1024 ],inline =False )
+        embed .add_field (name =f"{CROSS} Missing ({len(usum['missing'])})",value =missing_txt [:1024 ],inline =False )
+        if bsum :
+            bot_miss =", ".join (f"`{format_permission_name(p)}`"for p in bsum ["missing"])or "*None — Full Bot Access*"
+            embed .add_field (
+                name =f"{ZBOT} Xypher Bot Missing Permissions",
+                value =bot_miss [:1024 ],
+                inline =False ,
+            )
+        embed .set_footer (text ="Xypher AI V4 • Permission Guard")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="encode",aliases =["hash","b64","keygen"],description ="Base64/Hex/URL encode-decode, SHA-256/512/MD5 hash, UUID, secure password, or JSON prettify")
+    @app_commands .describe (mode ="base64_encode | base64_decode | hex_encode | hex_decode | url_encode | url_decode | sha256 | sha512 | md5 | uuid | password | json_pretty",text ="Input text (or password length for password mode)")
+    async def ai_encode (self ,ctx :commands .Context ,mode :str ,*,text :str =""):
+        """Developer encoding, hashing, UUID & secure password generator."""
+        length =20 
+        if mode .strip ().lower ()in ("password","keygen","pass")and text .strip ().isdigit ():
+            length =int (text .strip ())
+        ok ,out ,err =text_crypto_utility (mode ,text ,length =length )
+        if not ok :
+            await ctx .send (f"{CROSS} {err}")
+            return 
+        embed =discord .Embed (
+            title =f"{CODEBASE} Utility — `{mode}`",
+            description =f"```\n{out[:1900]}\n```",
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_footer (text ="Xypher AI V4 • Developer Utility")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="poll",description ="Create an instant numbered reaction poll: ai poll Question | Option 1, Option 2, ...")
+    @app_commands .describe (spec ="Question | Option 1, Option 2, Option 3")
+    async def ai_poll (self ,ctx :commands .Context ,*,spec :str ):
+        """Create a styled Discord reaction poll."""
+        if "|"not in spec :
+            await ctx .send (f"{INFO} Usage: `ai poll Best language? | Python, Rust, TypeScript, Go`")
+            return 
+        question ,opts_raw =spec .split ("|",1 )
+        question =question .strip ()[:256 ]
+        options =[o .strip ()[:120 ]for o in re .split (r"[,;\n]+",opts_raw )if o .strip ()][:10 ]
+        if not question or len (options )<2 :
+            await ctx .send (f"{CROSS} Provide a question and at least **2** comma-separated options.")
+            return 
+        poll_emojis =("1️⃣","2️⃣","3️⃣","4️⃣","5️⃣","6️⃣","7️⃣","8️⃣","9️⃣","🔟")
+        lines =[f"{poll_emojis[i]}  {opt}"for i ,opt in enumerate (options )]
+        embed =discord .Embed (
+            title =f"📊 {question}",
+            description ="\n\n".join (lines ),
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_footer (text =f"Poll by {ctx.author.display_name} • React below to vote • Xypher AI V4")
+        msg =await ctx .send (embed =embed )
+        for i in range (len (options )):
+            try :
+                await msg .add_reaction (poll_emojis [i ])
+            except Exception :
+                break 
 
 
 

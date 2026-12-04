@@ -26,6 +26,7 @@ from .utilities import (
     convert_data_format,
     convert_units,
     scientific_calculate,
+    text_crypto_utility,
 )
 
 __all__ = [
@@ -47,4 +48,5 @@ __all__ = [
     "convert_units",
     "UnitConversionResult",
     "convert_data_format",
+    "text_crypto_utility",
 ]

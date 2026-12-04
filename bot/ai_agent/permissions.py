@@ -33,10 +33,71 @@ SENSITIVE_PERMISSION_FLAGS = {
 }
 
 
+# Human-readable labels for Discord permission flags
+_PERMISSION_LABELS: Dict[str, str] = {
+    "administrator": "Administrator",
+    "manage_guild": "Manage Server",
+    "manage_roles": "Manage Roles",
+    "manage_channels": "Manage Channels",
+    "manage_webhooks": "Manage Webhooks",
+    "ban_members": "Ban Members",
+    "kick_members": "Kick Members",
+    "moderate_members": "Timeout Members (Moderate Members)",
+    "manage_messages": "Manage Messages",
+    "read_message_history": "Read Message History",
+    "send_messages": "Send Messages",
+    "embed_links": "Embed Links",
+    "add_reactions": "Add Reactions",
+    "mention_everyone": "Mention Everyone",
+    "manage_nicknames": "Manage Nicknames",
+    "manage_expressions": "Manage Expressions",
+    "manage_emojis_and_stickers": "Manage Emojis & Stickers",
+    "manage_threads": "Manage Threads",
+    "manage_events": "Manage Events",
+    "move_members": "Move Members",
+    "create_instant_invite": "Create Invite",
+    "view_channel": "View Channel",
+}
+
+KEY_AUDIT_PERMISSIONS: Tuple[str, ...] = (
+    "administrator",
+    "manage_guild",
+    "manage_channels",
+    "manage_roles",
+    "manage_messages",
+    "kick_members",
+    "ban_members",
+    "moderate_members",
+    "manage_webhooks",
+    "manage_nicknames",
+    "move_members",
+    "send_messages",
+    "embed_links",
+    "read_message_history",
+)
+
+
+def format_permission_name(perm: str) -> str:
+    low = (perm or "").strip().lower()
+    return _PERMISSION_LABELS.get(low, low.replace("_", " ").title())
+
+
+def format_permission_list(perms: Iterable[str]) -> str:
+    return ", ".join(f"**{format_permission_name(p)}** (`{p}`)" for p in perms)
+
+
 @dataclass
 class PermissionCheckResult:
     allowed: bool
     reason: Optional[str] = None
+    missing_user_permissions: List[str] = None  # type: ignore[assignment]
+    missing_bot_permissions: List[str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.missing_user_permissions is None:
+            self.missing_user_permissions = []
+        if self.missing_bot_permissions is None:
+            self.missing_bot_permissions = []
 
 
 class PermissionChecker:
@@ -53,18 +114,58 @@ class PermissionChecker:
         return owner is not None and getattr(owner, "id", None) == getattr(member, "id", None)
 
     @staticmethod
-    def has_guild_permissions(member: Any, guild: Any, perms: Iterable[str]) -> Tuple[bool, List[str]]:
-        if not perms:
+    def has_guild_permissions(member: Any, guild: Any, perms: Iterable[str], channel: Optional[Any] = None) -> Tuple[bool, List[str]]:
+        perm_list = list(perms)
+        if not perm_list:
             return True, []
         if PermissionChecker.is_guild_owner(guild, member):
             return True, []
         member_perms = getattr(member, "guild_permissions", None)
         if member_perms is None:
-            return False, list(perms)
+            return False, perm_list
         if getattr(member_perms, "administrator", False):
             return True, []
-        missing = [p for p in perms if not getattr(member_perms, p, False)]
+
+        # Also check channel-level overwrites when running against a real Discord channel
+        chan_perms = None
+        if channel is not None and callable(getattr(channel, "permissions_for", None)):
+            try:
+                cp = channel.permissions_for(member)
+                if isinstance(cp, discord.Permissions):
+                    chan_perms = cp
+            except Exception:
+                chan_perms = None
+
+        missing: List[str] = []
+        for p in perm_list:
+            has_guild_p = bool(getattr(member_perms, p, False))
+            has_chan_p = bool(getattr(chan_perms, p, False)) if chan_perms is not None else has_guild_p
+            if not (has_guild_p or has_chan_p):
+                missing.append(p)
         return len(missing) == 0, missing
+
+    @classmethod
+    def summarize_member_permissions(cls, guild: Any, member: Any) -> Dict[str, Any]:
+        """Return a structured summary of a member's key Discord permissions & highest role."""
+        is_owner = cls.is_guild_owner(guild, member)
+        perms = getattr(member, "guild_permissions", None)
+        is_admin = is_owner or bool(perms and getattr(perms, "administrator", False))
+        granted: List[str] = []
+        missing: List[str] = []
+        for flag in KEY_AUDIT_PERMISSIONS:
+            if is_admin or bool(perms and getattr(perms, flag, False)):
+                granted.append(flag)
+            else:
+                missing.append(flag)
+        top_role = getattr(member, "top_role", None)
+        return {
+            "is_owner": is_owner,
+            "is_admin": is_admin,
+            "top_role": getattr(top_role, "name", "@everyone"),
+            "top_role_position": getattr(top_role, "position", 0),
+            "granted": granted,
+            "missing": missing,
+        }
 
     @staticmethod
     def check_tool_allowed_by_guild_config(
@@ -114,22 +215,32 @@ class PermissionChecker:
         if actor_guild is not None and getattr(actor_guild, "id", None) != getattr(guild, "id", None):
             return PermissionCheckResult(False, "Cross-guild action rejected: actor does not belong to target guild.")
 
-        ok_user, missing_user = cls.has_guild_permissions(actor, guild, tool.user_permissions)
+        ok_user, missing_user = cls.has_guild_permissions(actor, guild, tool.user_permissions, channel=channel)
         if not ok_user:
+            pretty = format_permission_list(missing_user)
             return PermissionCheckResult(
                 False,
-                f"You lack required permission(s) for `{tool.name}`: {', '.join(missing_user)}.",
+                (
+                    f"Insufficient Permissions: You need the {pretty} permission(s) to use `{tool.name}`. "
+                    "Please ask a server administrator to grant you this permission."
+                ),
+                missing_user_permissions=missing_user,
             )
 
         bot_member = getattr(guild, "me", None)
         if bot_member is None:
             return PermissionCheckResult(False, "Bot member context is unavailable in this guild.")
 
-        ok_bot, missing_bot = cls.has_guild_permissions(bot_member, guild, tool.bot_permissions)
+        ok_bot, missing_bot = cls.has_guild_permissions(bot_member, guild, tool.bot_permissions, channel=channel)
         if not ok_bot:
+            pretty = format_permission_list(missing_bot)
             return PermissionCheckResult(
                 False,
-                f"I lack required Discord permission(s) for `{tool.name}`: {', '.join(missing_bot)}.",
+                (
+                    f"Bot Missing Permissions: I need the {pretty} permission(s) to run `{tool.name}`. "
+                    "Please update my role permissions in Server Settings."
+                ),
+                missing_bot_permissions=missing_bot,
             )
 
         if channel is not None and tool.mutating:

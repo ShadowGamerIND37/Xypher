@@ -6,13 +6,19 @@
 from __future__ import annotations
 
 import ast
+import base64
 import csv
+import hashlib
 import io
 import json
 import math
 import operator
+import secrets
+import string
+import uuid
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import quote, unquote
 
 import yaml
 
@@ -273,3 +279,60 @@ def convert_data_format(
         return True, out, att, None
     except Exception as exc:
         return False, "", None, f"Failed to convert to `{dst}`: {exc}"
+
+
+# ── Developer Text, Hashing, Encoding & Password Utility ───────────
+
+def text_crypto_utility(mode: str, text: str = "", length: int = 20) -> tuple[bool, str, Optional[str]]:
+    """
+    Zero-dependency developer utility:
+    base64_encode | base64_decode | hex_encode | hex_decode | url_encode | url_decode |
+    sha256 | sha512 | md5 | uuid | password | json_pretty
+    """
+    op = (mode or "").strip().lower().replace("-", "_")
+    raw = text or ""
+
+    try:
+        if op in ("base64_encode", "b64_encode", "b64e", "base64"):
+            return True, base64.b64encode(raw.encode("utf-8")).decode("ascii"), None
+        if op in ("base64_decode", "b64_decode", "b64d"):
+            padded = raw.strip() + "=" * (-len(raw.strip()) % 4)
+            return True, base64.b64decode(padded.encode("ascii")).decode("utf-8", errors="replace"), None
+        if op in ("hex_encode", "hex"):
+            return True, raw.encode("utf-8").hex(), None
+        if op in ("hex_decode", "unhex"):
+            return True, bytes.fromhex(raw.strip().replace(" ", "")).decode("utf-8", errors="replace"), None
+        if op in ("url_encode", "urlencode"):
+            return True, quote(raw, safe=""), None
+        if op in ("url_decode", "urldecode"):
+            return True, unquote(raw), None
+        if op == "sha256":
+            return True, hashlib.sha256(raw.encode("utf-8")).hexdigest(), None
+        if op == "sha512":
+            return True, hashlib.sha512(raw.encode("utf-8")).hexdigest(), None
+        if op == "md5":
+            return True, hashlib.md5(raw.encode("utf-8")).hexdigest(), None
+        if op in ("uuid", "uuid4"):
+            return True, str(uuid.uuid4()), None
+        if op in ("password", "keygen", "pass"):
+            pwd_len = max(8, min(int(length or 20), 64))
+            alphabet = string.ascii_letters + string.digits + "!@#$%^&*-_=+"
+            # Ensure character class diversity
+            chars = [
+                secrets.choice(string.ascii_uppercase),
+                secrets.choice(string.ascii_lowercase),
+                secrets.choice(string.digits),
+                secrets.choice("!@#$%^&*-_=+"),
+            ] + [secrets.choice(alphabet) for _ in range(pwd_len - 4)]
+            secrets.SystemRandom().shuffle(chars)
+            return True, "".join(chars), None
+        if op in ("json_pretty", "prettify", "beautify"):
+            return True, json.dumps(json.loads(raw), indent=2, ensure_ascii=False), None
+        return (
+            False,
+            "",
+            "Unsupported mode. Use: `base64_encode`, `base64_decode`, `hex_encode`, `hex_decode`, "
+            "`url_encode`, `url_decode`, `sha256`, `sha512`, `md5`, `uuid`, `password`, `json_pretty`.",
+        )
+    except Exception as exc:
+        return False, "", f"`{op}` failed: {exc}"

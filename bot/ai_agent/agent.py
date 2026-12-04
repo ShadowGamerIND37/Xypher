@@ -424,6 +424,22 @@ class XypherAgent:
                     requester_id=author_id,
                 )
 
+            # Short-circuit cleanly when every attempted step was explicitly DENIED due to insufficient
+            # user/bot permissions or server policy — never let the LLM hallucinate workarounds!
+            if (
+                not executed_results
+                and failed_results
+                and all(r.status == StepStatus.DENIED for r in failed_results)
+            ):
+                denied_lines = [
+                    f"{ZWARNING} **Permission / Policy Check Blocked This Action:**"
+                ]
+                for r in failed_results[:6]:
+                    reason = redact_secrets(r.error or r.summary or "Permission denied.")
+                    denied_lines.append(f"{ZARROW} {CROSS} **`{r.tool_name}`** — {reason}")
+                final_text = "\n".join(denied_lines)
+                break
+
         if not final_text:
             final_text = self._synthesize_report(executed_results, failed_results, skipped_results)
 
@@ -575,7 +591,9 @@ class XypherAgent:
             f"RULES (policy={guild_config.execution_policy.value}):\n"
             "- Hold natural chat, answer live real-world queries, analyze data & generate PNG charts, write/debug/package code & ZIP projects, research the web/GitHub, OR manage the Discord server using registered tools. Never claim an action happened unless a tool returned success=true.\n"
             "- For live real-world data ALWAYS prefer dedicated V4 tools over generic web search: `get_live_weather` (weather/temperature/AQI/forecast), `get_world_time` (local city time), `convert_currency` (live forex/units), `get_crypto_price` (crypto prices), `get_live_news` (headlines), `get_wikipedia_summary` (encyclopedia).\n"
-            "- For CSV/JSON/tabular datasets or visualization requests, call `analyze_dataset` or `generate_chart` (attaches dark-mode PNG charts automatically), `convert_data_format` (JSON/YAML/CSV/Markdown), or `scientific_calculate` (math & unit conversions).\n"
+            "- For CSV/JSON/tabular datasets or visualization requests, call `analyze_dataset` or `generate_chart` (attaches dark-mode PNG charts automatically), `convert_data_format` (JSON/YAML/CSV/Markdown), `scientific_calculate` (math & unit conversions), or `text_crypto_utility` (Base64/Hex/URL/hashes/UUID/passwords).\n"
+            "- For message management: use `purge_messages` to bulk-delete up to 200 messages (defaults to current channel if `channel_id` omitted, supports user/bot/keyword filters), `fetch_recent_messages` to read/summarize recent chat, `create_poll` for reaction polls, and `check_my_permissions` to audit user/bot permissions.\n"
+            "- NEVER tell the user you lack a built-in bulk-delete/moderation/management tool or ask them to 'grant you a tool'. If any tool returns status=`denied` due to insufficient user or bot permissions, clearly tell the user the exact Discord permission(s) missing.\n"
             "- Use live snapshot/inspection tools before mutating; never guess IDs. Run multi-step workflows in dependency order using real returned IDs.\n"
             "- Batch multi-channel setups with `bulk_create_channels` and emit multiple independent tool calls in parallel per turn.\n"
             "- When asked to build a multi-file app/website/bot/plugin or send a ZIP, invoke `generate_project_zip` (or `generate_code_file` for a single file) so Discord attachments are generated automatically.\n"

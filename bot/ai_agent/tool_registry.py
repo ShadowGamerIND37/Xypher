@@ -5,10 +5,23 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from .models import GuildAgentConfig, ToolDefinition
 from .security import validate_snowflake
+
+# Regex matchers for phrasing variants (hyphenated, numeric counts, casual shortcuts)
+_BULK_MESSAGE_RE = re.compile(
+    r"\b(?:clear|clean|cleanup|purge|prune|delete|del|dlt|remove|rm|wipe|erase|nuke|flush|sweep|hatao|saaf)\b.*\b\d+\b"
+    r"|\b(?:last|recent|past|previous)\s+\d+\b"
+    r"|\bbulk[-_\s]*del(?:ete)?\b",
+    re.IGNORECASE,
+)
+_PERM_AUDIT_RE = re.compile(
+    r"\b(?:my|your|bot'?s?)\s+perm(?:s|ission|issions)?\b|\bwhat\s+perm(?:s|issions?)\b|\bcheck\s+perm",
+    re.IGNORECASE,
+)
 
 # Lightweight intent-to-category router that slashes LLM token consumption by 65-90%
 # while still giving the model every tool it could possibly need for the user's request.
@@ -31,20 +44,25 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "setup", "set up", "shop", "store", "gaming", "community", "clan", "esports", "template",
     ),
     "permissions": (
-        "permission", "permissions", "perm", "perms", "private", "lock", "unlock", "hide",
-        "hidden", "visible", "visibility", "read-only", "readonly", "read only", "access",
-        "overwrite", "allow", "deny", "restrict", "staff only", "staff-only", "only",
+        "permission", "permissions", "perm", "perms", "private", "lock", "unlock", "lockdown",
+        "hide", "unhide", "hidden", "visible", "visibility", "read-only", "readonly", "read only",
+        "access", "overwrite", "allow", "deny", "restrict", "staff only", "staff-only", "only",
         "setup", "set up", "shop", "store", "template",
     ),
     "messages": (
-        "message", "messages", "msg", "send", "post", "say", "announce", "announcement",
-        "embed", "pin", "unpin", "purge", "clear", "prune", "clean", "bulk delete", "edit message",
-        "this message", "delete this", "pin this", "welcome message", "rules embed",
+        "message", "messages", "msg", "msgs", "chat", "send", "post", "say", "announce",
+        "announcement", "embed", "pin", "unpin", "pinned", "purge", "clear", "prune", "clean",
+        "cleanup", "clean up", "bulk delete", "bulk-delete", "bulk_delete", "bulk", "wipe",
+        "erase", "nuke", "flush", "sweep", "delete", "remove", "del ", "dlt ", "hatao", "saaf",
+        "edit message", "this message", "delete this", "pin this", "welcome message", "rules embed",
+        "summarize", "summary", "recap", "read chat", "recent messages", "chat history",
+        "poll", "vote", "voting", "spam", "flood",
     ),
     "moderation": (
-        "kick", "ban", "unban", "timeout", "mute", "unmute", "warn", "warning", "warnings",
-        "modlog", "moderation", "punish", "strike", "infraction", "offense", "history",
-        "this user", "this guy", "this person", "spammer",
+        "kick", "ban", "unban", "softban", "timeout", "untimeout", "mute", "unmute",
+        "warn", "warning", "warnings", "modlog", "moderation", "punish", "strike",
+        "infraction", "offense", "history", "spammer", "raider", "raid",
+        "this user", "this guy", "this person",
     ),
     "server": (
         "webhook", "webhooks", "emoji", "emojis", "emote", "sticker", "stickers",
@@ -54,6 +72,7 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "inspection": (
         "list", "show", "inspect", "check", "audit", "overview", "info", "stats",
         "find", "search", "what", "which", "how many", "recent", "history", "operations",
+        "permissions", "perms",
     ),
     "utility": (
         "search", "google", "web", "latest", "news", "weather", "price", "current", "online",
@@ -90,6 +109,8 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "convert json", "convert yaml", "convert csv", "to json", "to yaml", "to csv", "to markdown",
         "calculate", "calc", "math", "sqrt", "sin", "cos", "tan", "log", "factorial",
         "convert", "miles", "km", "celsius", "fahrenheit", "kelvin", "pounds", "kg", "gb", "mb",
+        "base64", "encode", "decode", "hash", "sha256", "sha512", "md5", "uuid", "password",
+        "keygen", "hex", "url encode", "prettify", "beautify", "minify",
     ),
 }
 
@@ -137,9 +158,19 @@ class ToolRegistry:
             if any(kw in low for kw in keywords):
                 selected.add(cat)
 
+        # Regex safety nets for bulk message deletion / cleanup / permission audits
+        if _BULK_MESSAGE_RE.search(low):
+            selected.add("messages")
+            pinned.update({"purge_messages", "delete_message", "fetch_recent_messages"})
+        if _PERM_AUDIT_RE.search(low):
+            selected.add("inspection")
+            pinned.add("check_my_permissions")
+        if "this channel" in low or "in here" in low:
+            selected.update({"messages", "permissions"})
+
         # Discord mentions (<#id>, <@&id>, <@id>) strongly signal server actions
         if "<#" in low:
-            selected.update({"channels", "permissions"})
+            selected.update({"channels", "permissions", "messages"})
         if "<@&" in low:
             selected.update({"roles", "permissions"})
         if "<@" in low and "<@&" not in low:
