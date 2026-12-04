@@ -22,6 +22,10 @@ _PERM_AUDIT_RE = re.compile(
     r"\b(?:my|your|bot'?s?)\s+perm(?:s|ission|issions)?\b|\bwhat\s+perm(?:s|issions?)\b|\bcheck\s+perm",
     re.IGNORECASE,
 )
+_WEATHER_RE = re.compile(
+    r"\b(?:weather|temperature|temp|forecast|aqi|air\s*quality|humidity|rain(?:ing)?|monsoon|mausam|mosam|baar?ish|garmi|sardi|uv\s*index)\b",
+    re.IGNORECASE,
+)
 
 # Lightweight intent-to-category router that slashes LLM token consumption by 65-90%
 # while still giving the model every tool it could possibly need for the user's request.
@@ -94,8 +98,10 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "source code", "audit repo", "find bugs",
     ),
     "v4_live_data": (
-        "weather", "temperature", "temp", "forecast", "rain", "humidity", "aqi", "air quality",
-        "climate", "hot", "cold", "wind", "storm", "monsoon", "snow",
+        "weather", "temperature", "temp", "forecast", "rain", "raining", "humidity", "humid",
+        "aqi", "air quality", "climate", "hot", "cold", "wind", "storm", "monsoon", "snow",
+        "sunny", "cloudy", "fog", "foggy", "uv", "uv index", "sunrise", "sunset",
+        "mausam", "mosam", "barish", "baarish", "garmi", "sardi", "thand",
         "time in", "local time", "world time", "timezone", "time zone", "clock", "what time",
         "currency", "exchange rate", "forex", "usd", "inr", "eur", "gbp", "jpy", "cad", "aud", "rupee", "dollar", "euro",
         "crypto", "bitcoin", "btc", "ethereum", "eth", "solana", "sol", "doge", "dogecoin", "xrp", "bnb", "coin price",
@@ -165,6 +171,9 @@ class ToolRegistry:
         if _PERM_AUDIT_RE.search(low):
             selected.add("inspection")
             pinned.add("check_my_permissions")
+        if _WEATHER_RE.search(low):
+            selected.add("v4_live_data")
+            pinned.add("get_live_weather")
         if "this channel" in low or "in here" in low:
             selected.update({"messages", "permissions"})
 

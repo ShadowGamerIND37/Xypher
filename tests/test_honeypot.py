@@ -396,4 +396,18 @@ async def test_honeypot_activate_creates_top_channel_and_deactivate_deletes_it(t
     await cog.on_honeypot_channel_delete(hp_ch2)
     cfg_auto = await cog.db.get_config(guild.id)
     assert cfg_auto.is_armed is False
+
+    # 5) MissingRequiredArgument (e.g. `?honeypot set` without #channel) is handled cleanly without raising!
+    from discord.ext import commands as dpy_cmds
+
+    fake_param = dpy_cmds.Parameter("channel", dpy_cmds.Parameter.POSITIONAL_OR_KEYWORD)
+    err_ctx = SimpleNamespace(
+        command=SimpleNamespace(qualified_name="honeypot set", signature="<channel>"),
+        clean_prefix="?",
+        send=ctx.send,
+    )
+    await cog.cog_command_error(err_ctx, dpy_cmds.MissingRequiredArgument(fake_param))
+    assert "Missing Required Argument" in (sent_ctx[-1]["embed"].title or "")
+    assert "channel" in (sent_ctx[-1]["embed"].description or "")
+    assert "honeypot activate" in (sent_ctx[-1]["embed"].description or "")
     await cog.cog_unload()

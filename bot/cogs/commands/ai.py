@@ -2882,15 +2882,26 @@ Support server: https://discord.gg/hp3Z8GZeef"""
 
     # ── Xypher AI V4: Live World Data, Statistical Analytics & PNG Charts ─
 
-    @ai .command (name ="weather",aliases =["w","aqi","forecast"],description ="Live weather, temperature, humidity, wind, US AQI & 3-day forecast for any city")
+    @ai .command (name ="weather",aliases =["w","aqi","forecast"],description ="Live weather, temperature, humidity, wind, UV, US AQI & 3-day forecast for any city")
     @app_commands .describe (location ="City or region name (e.g. Kolkata, Tokyo, New York)")
     async def ai_weather (self ,ctx :commands .Context ,*,location :str ):
-        """Fetch real-time weather + US Air Quality Index + 3-day forecast (zero API key)."""
+        """Fetch real-time weather + US Air Quality Index + 3-day forecast (WeatherAPI / OpenWeatherMap / Open-Meteo / wttr.in)."""
         await ctx .defer ()
         report =await self .v4_live .get_live_weather (location ,days =3 )
         if not report .success :
             await ctx .send (f"{CROSS} {report.error or f'Could not fetch weather for `{location}`.'}")
             return 
+
+        wind_extra =f" {report.wind_dir}"if report .wind_dir else ""
+        extra_bits =[]
+        if report .uv_index is not None :
+            extra_bits .append (f"**UV:** `{report.uv_index}`")
+        if report .visibility_km is not None :
+            extra_bits .append (f"**Visibility:** `{report.visibility_km} km`")
+        if report .pressure_mb is not None :
+            extra_bits .append (f"**Pressure:** `{report.pressure_mb} mb`")
+        extra_line =("\n"+" • ".join (extra_bits ))if extra_bits else ""
+        sun_line =f"\n**Sunrise:** `{report.sunrise}` • **Sunset:** `{report.sunset}`"if (report .sunrise and report .sunset )else ""
 
         embed =discord .Embed (
             title =f"{THUNDER} Live Weather — {report.location_name}",
@@ -2898,12 +2909,15 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 f"> **{report.condition}** • Timezone `{report.timezone_name}`\n"
                 f"**Temperature:** `{report.temperature_c}°C` (`{report.temperature_f}°F`) • "
                 f"**Feels Like:** `{report.feels_like_c}°C`\n"
-                f"**Humidity:** `{report.humidity_pct}%` • **Wind:** `{report.wind_kmh} km/h` • "
+                f"**Humidity:** `{report.humidity_pct}%` • **Wind:** `{report.wind_kmh} km/h{wind_extra}` • "
                 f"**Precipitation:** `{report.precipitation_mm} mm`"
+                f"{extra_line}{sun_line}"
             ),
             color =0x38BDF8 ,
             timestamp =discord .utils .utcnow (),
         )
+        if report .icon_url :
+            embed .set_thumbnail (url =report .icon_url )
         if report .aqi_us is not None :
             pm_part =f" • PM2.5 `{report.pm25} µg/m³`"if report .pm25 is not None else ""
             embed .add_field (
@@ -2917,7 +2931,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 for d in report .forecast [:5 ]
             ]
             embed .add_field (name =f"{TIME} Forecast",value ="\n".join (fc_lines )[:1024 ],inline =False )
-        embed .set_footer (text ="Xypher AI V4 • Open-Meteo Real-Time Weather & Air Quality")
+        embed .set_footer (text =f"Xypher AI V4 • {report.provider} Real-Time Weather & Air Quality")
         await ctx .send (embed =embed )
 
     @ai .command (name ="time",aliases =["clock","tz"],description ="Get exact live local time, date & UTC offset for any city or timezone")
