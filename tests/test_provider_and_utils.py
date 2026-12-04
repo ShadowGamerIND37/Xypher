@@ -412,3 +412,68 @@ def test_mention_routing_and_reply_context_non_activated_channel():
     assert "delete_message" in tool_names
 
 
+@pytest.mark.asyncio
+async def test_transient_tool_use_failed_preserves_native_tools_and_prunes_dead_queue():
+    cfg = AgentGlobalConfig(
+        api_key="gsk_test_dummy_key_123456789012345",
+        model="openai/gpt-oss-120b",
+        fallback_models=["dead-model-a", "dead-model-b", "dead-model-c"],
+        max_retries=0,
+    )
+    provider = GroqProvider(cfg)
+    captured_payloads = []
+
+    async def fake_post(url, headers, payload, timeout):
+        captured_payloads.append(payload)
+        model = payload["model"]
+        if model == "openai/gpt-oss-120b" and "tools" in payload:
+            return 400, '{"error":{"code":"tool_use_failed","message":"Failed to call a function. Please adjust your prompt."}}', {}
+        if model == "openai/gpt-oss-120b":
+            # Ensure existing `role: tool` and `tool_calls` were flattened cleanly!
+            roles = [m["role"] for m in payload["messages"]]
+            assert "tool" not in roles
+            assert all("tool_calls" not in m for m in payload["messages"])
+            return 200, json.dumps({"choices": [{"message": {"content": "Recovered in JSON mode"}}]}), {}
+        return 404, '{"error":{"code":"model_not_found"}}', {}
+
+    provider._post_json = fake_post
+    tools = [{"type": "function", "function": {"name": "list_channels", "description": "List", "parameters": {"type": "object", "properties": {}}}}]
+    messages = [
+        {"role": "user", "content": "check channels"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "list_channels", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "c1", "name": "list_channels", "content": '{"ok": true}'},
+    ]
+
+    res = await provider.chat_completion(messages=messages, tools=tools)
+    assert res.content == "Recovered in JSON mode"
+    # Native tool calling MUST remain enabled for future calls after a transient tool_use_failed!
+    assert await provider.supports_tool_calling("openai/gpt-oss-120b") is True
+
+    # Now test live discovery pruning dead models already queued after the first 404
+    cfg2 = AgentGlobalConfig(
+        api_key="gsk_test_dummy_key_123456789012345",
+        model="dead-model-1",
+        fallback_models=["dead-model-2", "dead-model-3"],
+        max_retries=0,
+    )
+    provider2 = GroqProvider(cfg2)
+    tried_models = []
+
+    async def fake_post_404(url, headers, payload, timeout):
+        tried_models.append(payload["model"])
+        if payload["model"] == "qwen/qwen3.8-27b":
+            return 200, json.dumps({"choices": [{"message": {"content": "Live model worked"}}]}), {}
+        return 404, '{"error":{"code":"model_not_found"}}', {}
+
+    async def fake_get_models(url, headers, timeout=6.0):
+        return 200, json.dumps({"data": [{"id": "qwen/qwen3.8-27b"}, {"id": "allam-2-7b"}]})
+
+    provider2._post_json = fake_post_404
+    provider2._get_json = fake_get_models
+    res2 = await provider2.chat_completion(messages=[{"role": "user", "content": "hi"}])
+    assert res2.content == "Live model worked"
+    # dead-model-2 and dead-model-3 MUST have been pruned immediately without firing extra 404s!
+    assert tried_models == ["dead-model-1", "qwen/qwen3.8-27b"]
+
+
+

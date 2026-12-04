@@ -68,9 +68,8 @@ class AgentGlobalConfig:
     vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"
     fallback_models: List[str] = field(default_factory=lambda: [
         "openai/gpt-oss-20b",
-        "qwen/qwen3-32b",
-        "meta-llama/llama-4-scout-17b-16e-instruct",
-        "llama-3.3-70b-versatile",
+        "qwen/qwen3.8-27b",
+        "allam-2-7b",
     ])
     execution_policy: ExecutionPolicy = ExecutionPolicy.SMART
     max_tool_calls: int = 15
