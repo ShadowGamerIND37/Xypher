@@ -17,16 +17,17 @@ AI_AGENT:
   MAX_TOOL_CALLS: 15
   MAX_PLAN_STEPS: 20
   MAX_EXECUTION_SECONDS: 90
-  MAX_RETRIES: 3
+  MAX_RETRIES: 2
   APPROVAL_TTL_SECONDS: 300
   RATE_LIMIT_PER_MINUTE: 15
   MEMORY_ENABLED: true
   MEMORY_MAX_MESSAGES: 30
   MEMORY_RETENTION_HOURS: 24
   FALLBACK_MODELS:
-    - llama-3.3-70b-versatile
     - openai/gpt-oss-20b
-    - llama-3.1-8b-instant
+    - qwen/qwen3-32b
+    - meta-llama/llama-4-scout-17b-16e-instruct
+    - llama-3.3-70b-versatile
 
 Discord: https://discord.gg/hp3Z8GZeef
 

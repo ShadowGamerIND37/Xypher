@@ -31,6 +31,7 @@ from .models import (
 from .permissions import PermissionChecker
 from .planner import PlanValidator
 from .provider import GroqProvider, LLMProvider, ProviderError
+from .report_ui import AgentReportView, build_result_embed, build_steps_detail_embed
 from .tool_registry import ToolRegistry
 from .tools import register_all_tools
 
@@ -38,6 +39,9 @@ __all__ = [
     "XypherAgent",
     "ApprovalManager",
     "ApprovalView",
+    "AgentReportView",
+    "build_result_embed",
+    "build_steps_detail_embed",
     "requires_confirmation",
     "AuditLogger",
     "OperationHistoryManager",

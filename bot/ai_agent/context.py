@@ -14,9 +14,9 @@ from .security import sanitize_untrusted_text
 class ServerContextBuilder:
     """Builds a fresh, sanitized snapshot of the live Discord guild state for LLM reasoning."""
 
-    MAX_CATEGORIES_INLINE = 20
-    MAX_CHANNELS_PER_CATEGORY_INLINE = 15
-    MAX_ROLES_INLINE = 35
+    MAX_CATEGORIES_INLINE = 12
+    MAX_CHANNELS_PER_CATEGORY_INLINE = 10
+    MAX_ROLES_INLINE = 20
 
     @classmethod
     def build_guild_snapshot(cls, guild: Any, channel: Any, actor: Any) -> str:

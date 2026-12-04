@@ -1,0 +1,625 @@
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║   Xypher AI Agent V2 — Rich Execution Report & Interactive UI    ║
+# ║   © 2026 ShadowGamerIND — MIT License                            ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+from __future__ import annotations
+
+import io
+import json
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+
+import discord
+
+from .emojis import (
+    ARROWRED,
+    CHANNEL,
+    CODEBASE,
+    CROSS,
+    DELETE_ALT1,
+    INDEX,
+    INFO,
+    LOCK,
+    MESSAGE,
+    MUTE,
+    PIN,
+    REWIND_ALT1,
+    SKIP,
+    SWORD,
+    SYSTEM,
+    THUNDER,
+    TICK,
+    TIME,
+    XYPHERLINKS,
+    XYPHER_SEARCH,
+    ZAI,
+    ZARROW,
+    ZBAN,
+    ZMODULE,
+    ZPEOPLE,
+    ZROCKET,
+    ZSAFE,
+    ZSETTINGS,
+    ZWARNING,
+)
+from .models import AgentResponse, ToolResult
+from .security import redact_secrets
+
+
+def _partial_emoji(raw: str) -> Optional[discord.PartialEmoji]:
+    try:
+        return discord.PartialEmoji.from_str(raw)
+    except Exception:
+        return None
+
+
+def _humanize_tool_name(name: str) -> str:
+    return " ".join(part.capitalize() for part in (name or "action").split("_") if part)
+
+
+def _short_model_name(model: Optional[str]) -> str:
+    if not model:
+        return "auto"
+    short = model.split("/")[-1]
+    return short[:26]
+
+
+def _format_duration(elapsed_ms: int) -> str:
+    if elapsed_ms <= 0:
+        return "<0.1s"
+    if elapsed_ms < 1000:
+        return f"{elapsed_ms}ms"
+    secs = elapsed_ms / 1000.0
+    if secs < 60:
+        return f"{secs:.2f}s"
+    mins = int(secs // 60)
+    rem = secs % 60
+    return f"{mins}m {rem:.0f}s"
+
+
+def _progress_bar(completed: int, total: int, width: int = 10) -> str:
+    if total <= 0:
+        return f"`{'█' * width}` **100%**"
+    ratio = max(0.0, min(1.0, completed / total))
+    filled = int(round(ratio * width))
+    bar = "█" * filled + "░" * (width - filled)
+    return f"`{bar}` **{int(round(ratio * 100))}%**"
+
+
+def _tool_domain_emoji(tool_name: str) -> str:
+    low = (tool_name or "").lower()
+    if "ban" in low:
+        return ZBAN
+    if "timeout" in low or "mute" in low:
+        return MUTE
+    if any(k in low for k in ("kick", "warn", "moderation")):
+        return SWORD
+    if any(k in low for k in ("permission", "visibility", "lock", "sync")):
+        return LOCK
+    if any(k in low for k in ("pin",)):
+        return PIN
+    if any(k in low for k in ("message", "embed", "purge", "webhook")):
+        return MESSAGE
+    if any(k in low for k in ("channel", "category")):
+        return CHANNEL
+    if "role" in low:
+        return ZMODULE
+    if any(k in low for k in ("undo", "rollback")):
+        return REWIND_ALT1
+    if any(k in low for k in ("search", "inspect", "list", "find", "info")):
+        return XYPHER_SEARCH
+    if any(k in low for k in ("invite", "emoji", "sticker", "server", "nickname", "voice")):
+        return ZSETTINGS
+    return ZAI
+
+
+def _extract_mentions_from_result(result: ToolResult) -> List[str]:
+    """Extract clickable Discord mentions (<#id>, <@&id>, <@id>) from a verified tool result."""
+    mentions: List[str] = []
+    seen: set[str] = set()
+
+    def _add(m: str) -> None:
+        if m not in seen:
+            seen.add(m)
+            mentions.append(m)
+
+    # 1) Structured entities_referenced
+    for ent in result.entities_referenced or []:
+        etype = str(ent.get("type") or "").lower()
+        eid = str(ent.get("id") or "").strip()
+        if not eid.isdigit():
+            continue
+        if etype in ("channel", "category"):
+            _add(f"<#{eid}>")
+        elif etype == "role":
+            _add(f"<@&{eid}>")
+        elif etype in ("member", "user"):
+            _add(f"<@{eid}>")
+
+    # 2) Structured data payload
+    data = result.data or {}
+    for key in ("channel_id", "category_id", "id"):
+        val = data.get(key)
+        if val and str(val).isdigit():
+            low = result.tool_name.lower()
+            if key in ("channel_id", "category_id") or "channel" in low or "category" in low:
+                _add(f"<#{val}>")
+            elif "role" in low:
+                _add(f"<@&{val}>")
+            elif any(k in low for k in ("member", "warn", "kick", "ban", "timeout", "nick")):
+                _add(f"<@{val}>")
+
+    if data.get("role_id") and str(data["role_id"]).isdigit():
+        _add(f"<@&{data['role_id']}>")
+    if data.get("user_id") and str(data["user_id"]).isdigit():
+        _add(f"<@{data['user_id']}>")
+    if data.get("member_id") and str(data["member_id"]).isdigit():
+        _add(f"<@{data['member_id']}>")
+
+    for ch in data.get("created") or []:
+        if isinstance(ch, dict) and str(ch.get("id", "")).isdigit():
+            _add(f"<#{ch['id']}>")
+
+    return mentions
+
+
+def collect_affected_mentions(results: List[ToolResult], limit: int = 12) -> List[str]:
+    all_mentions: List[str] = []
+    seen: set[str] = set()
+    for r in results:
+        if not r.success:
+            continue
+        for m in _extract_mentions_from_result(r):
+            if m not in seen:
+                seen.add(m)
+                all_mentions.append(m)
+            if len(all_mentions) >= limit:
+                return all_mentions
+    return all_mentions
+
+
+def collect_reversible_operation_ids(results: List[ToolResult]) -> List[str]:
+    """Return reversible operation IDs in reverse chronological execution order (LIFO)."""
+    op_ids: List[str] = []
+    for r in reversed(results):
+        if r.success and r.reversible and r.operation_id and r.operation_id not in op_ids:
+            op_ids.append(r.operation_id)
+    return op_ids
+
+
+def build_result_embed(
+    response: AgentResponse,
+    guild: Any = None,
+    bot: Any = None,
+    title_override: Optional[str] = None,
+    approved_by: Optional[Any] = None,
+) -> Optional[discord.Embed]:
+    """
+    Build a rich, sleek Xypher AI Agent Execution Report embed.
+    Returns None for pure conversational chat (no mutating actions / no errors) so casual chat stays natural.
+    """
+    if not response.results and not response.failed_steps and not response.skipped_steps:
+        return None
+
+    mutating_ops = [r for r in response.results if r.operation_id or r.verified]
+    read_ops = [r for r in response.results if r not in mutating_ops]
+
+    if not mutating_ops and not response.failed_steps and not response.skipped_steps:
+        return None
+
+    ok_count = len(mutating_ops) if mutating_ops else len(response.results)
+    fail_count = len(response.failed_steps)
+    skip_count = len(response.skipped_steps)
+    total_tracked = ok_count + fail_count + skip_count
+
+    if fail_count == 0 and skip_count == 0:
+        color = 0x10B981  # Emerald
+        status_icon = TICK
+        status_label = "Completed"
+        default_title = f"{THUNDER} Xypher AI Agent • Execution Report"
+    elif ok_count > 0:
+        color = 0xF59E0B  # Amber
+        status_icon = ZWARNING
+        status_label = "Completed with Issues"
+        default_title = f"{ZWARNING} Xypher AI Agent • Partial Execution Report"
+    else:
+        color = 0xEF4444  # Crimson
+        status_icon = CROSS
+        status_label = "Execution Failed"
+        default_title = f"{CROSS} Xypher AI Agent • Execution Failed"
+
+    # Build top status banner + progress bar + clean summary
+    dur_text = _format_duration(response.elapsed_ms)
+    bar_text = _progress_bar(ok_count, total_tracked)
+    banner_lines = [
+        f"> {status_icon} **{status_label}** • `{ok_count}/{total_tracked}` actions verified • `{dur_text}`",
+        f"> {bar_text}",
+    ]
+    if approved_by is not None:
+        banner_lines.append(f"> {ZSAFE} Approved & executed by {getattr(approved_by, 'mention', str(approved_by))}")
+
+    summary_body = redact_secrets((response.text or "").strip())
+    if len(summary_body) > 2200:
+        summary_body = summary_body[:2197].rstrip() + "..."
+
+    description = "\n".join(banner_lines)
+    if summary_body:
+        description += f"\n\n{summary_body}"
+
+    embed = discord.Embed(
+        title=title_override or default_title,
+        description=description[:4000],
+        color=color,
+        timestamp=discord.utils.utcnow(),
+    )
+
+    # Author & Server Thumbnail branding
+    bot_avatar = None
+    if bot is not None and getattr(bot, "user", None) is not None:
+        try:
+            bot_avatar = bot.user.display_avatar.url
+        except Exception:
+            bot_avatar = None
+    embed.set_author(name="Xypher AI Agent V2", icon_url=bot_avatar)
+
+    if guild is not None and getattr(guild, "icon", None) is not None:
+        try:
+            embed.set_thumbnail(url=guild.icon.url)
+        except Exception:
+            pass
+
+    # Verified Actions field with domain emojis + mentions + reversibility badge
+    if mutating_ops:
+        action_lines: List[str] = []
+        for r in mutating_ops[:8]:
+            dom_icon = _tool_domain_emoji(r.tool_name)
+            label = _humanize_tool_name(r.tool_name)
+            undo_tag = f" {REWIND_ALT1}" if r.reversible and r.operation_id else ""
+            op_tag = f" `{r.operation_id}`" if r.operation_id else ""
+            summary_short = r.summary if len(r.summary) <= 105 else r.summary[:102].rstrip() + "..."
+            action_lines.append(f"{dom_icon} **{label}**{undo_tag} — {summary_short}{op_tag}")
+        if len(mutating_ops) > 8:
+            action_lines.append(f"{ZARROW} *...and **{len(mutating_ops) - 8}** more verified action(s) (click **Inspect Steps**)*")
+        embed.add_field(
+            name=f"{TICK} Verified Actions ({len(mutating_ops)})",
+            value="\n".join(action_lines)[:1024],
+            inline=False,
+        )
+
+    # Quick-Jump Affected Resources (clickable mentions!)
+    mentions = collect_affected_mentions(mutating_ops or response.results, limit=12)
+    if mentions:
+        embed.add_field(
+            name=f"{XYPHERLINKS} Affected Resources",
+            value=" • ".join(mentions)[:1024],
+            inline=False,
+        )
+
+    # Failed steps
+    if response.failed_steps:
+        fail_lines = []
+        for r in response.failed_steps[:5]:
+            reason = redact_secrets(r.error or r.summary or "Unknown error")
+            if len(reason) > 120:
+                reason = reason[:117].rstrip() + "..."
+            fail_lines.append(f"{CROSS} **{_humanize_tool_name(r.tool_name)}** — {reason}")
+        if len(response.failed_steps) > 5:
+            fail_lines.append(f"{ZARROW} *...+{len(response.failed_steps) - 5} more failure(s)*")
+        embed.add_field(
+            name=f"{CROSS} Failed ({len(response.failed_steps)})",
+            value="\n".join(fail_lines)[:1024],
+            inline=False,
+        )
+
+    # Skipped steps
+    if response.skipped_steps:
+        skip_lines = [
+            f"{SKIP} **{_humanize_tool_name(r.tool_name)}** — {r.summary[:110]}"
+            for r in response.skipped_steps[:4]
+        ]
+        if len(response.skipped_steps) > 4:
+            skip_lines.append(f"{ZARROW} *...+{len(response.skipped_steps) - 4} more skipped*")
+        embed.add_field(
+            name=f"{SKIP} Skipped ({len(response.skipped_steps)})",
+            value="\n".join(skip_lines)[:1024],
+            inline=False,
+        )
+
+    # Compact 3-column Execution Telemetry Strip
+    reversible_ops = collect_reversible_operation_ids(response.results)
+    exec_stats = f"{TICK} **{ok_count}** OK • {CROSS} **{fail_count}** Fail"
+    if read_ops:
+        exec_stats += f"\n{XYPHER_SEARCH} **{len(read_ops)}** Read"
+    exec_stats += f"\n{TIME} **{dur_text}**"
+
+    safety_stats = (
+        f"{ZSAFE} Policy: `{response.policy_used}`\n"
+        f"{REWIND_ALT1} Undoable: **{len(reversible_ops)}**"
+    )
+
+    model_short = _short_model_name(response.model_used)
+    engine_stats = f"{SYSTEM} `{model_short}`\n{INFO} Turns: **{max(1, response.iterations)}**"
+    if response.tokens_used > 0:
+        engine_stats += f"\n{THUNDER} Tokens: `{response.tokens_used:,}`"
+
+    embed.add_field(name=f"{THUNDER} Execution", value=exec_stats, inline=True)
+    embed.add_field(name=f"{ZSAFE} Safety", value=safety_stats, inline=True)
+    embed.add_field(name=f"{SYSTEM} Engine", value=engine_stats, inline=True)
+
+    footer_parts = [f"Req: {response.request_id}"]
+    if reversible_ops:
+        footer_parts.append("Undo available below")
+    footer_parts.append("Xypher AI Agent V2")
+    embed.set_footer(text=" • ".join(footer_parts))
+    return embed
+
+
+def build_steps_detail_embed(response: AgentResponse) -> discord.Embed:
+    """Build an ephemeral deep-dive audit embed listing every read, write, fail, and skip step."""
+    embed = discord.Embed(
+        title=f"{INDEX} Execution Audit Breakdown — `{response.request_id}`",
+        color=0x5865F2,
+        timestamp=discord.utils.utcnow(),
+    )
+
+    if response.instruction:
+        prompt_preview = response.instruction if len(response.instruction) <= 300 else response.instruction[:297] + "..."
+        embed.add_field(name=f"{ZAI} Instruction", value=f"> {prompt_preview}", inline=False)
+
+    all_steps: List[Tuple[str, ToolResult]] = (
+        [("OK", r) for r in response.results]
+        + [("FAIL", r) for r in response.failed_steps]
+        + [("SKIP", r) for r in response.skipped_steps]
+    )
+
+    lines: List[str] = []
+    for idx, (tag, r) in enumerate(all_steps[:20], start=1):
+        icon = TICK if tag == "OK" else (CROSS if tag == "FAIL" else SKIP)
+        dom = _tool_domain_emoji(r.tool_name)
+        meta: List[str] = []
+        if r.operation_id:
+            meta.append(f"op=`{r.operation_id}`")
+        if r.verified:
+            meta.append("verified")
+        if r.reversible and r.operation_id:
+            meta.append("reversible")
+        if r.target_ids:
+            meta.append(f"ids={','.join(str(x) for x in r.target_ids[:3])}")
+        meta_str = f" ({', '.join(meta)})" if meta else ""
+        detail = redact_secrets(r.error or r.summary or "")
+        if len(detail) > 100:
+            detail = detail[:97].rstrip() + "..."
+        lines.append(f"**{idx}.** {icon} {dom} `{r.tool_name}`{meta_str}\n{ARROWRED} {detail}")
+
+    if len(all_steps) > 20:
+        lines.append(f"*...+{len(all_steps) - 20} additional step(s)*")
+
+    embed.description = "\n".join(lines)[:4000] if lines else "No tool steps recorded."
+    embed.set_footer(
+        text=f"Model: {response.model_used or 'auto'} • Duration: {_format_duration(response.elapsed_ms)} • Tokens: {response.tokens_used:,}"
+    )
+    return embed
+
+
+def build_export_json_bytes(response: AgentResponse) -> bytes:
+    """Serialize a clean, secrets-redacted JSON audit report for downloadable export."""
+    payload = {
+        "request_id": response.request_id,
+        "instruction": redact_secrets(response.instruction),
+        "policy": response.policy_used,
+        "model": response.model_used,
+        "elapsed_ms": response.elapsed_ms,
+        "iterations": response.iterations,
+        "tokens_used": response.tokens_used,
+        "summary": redact_secrets(response.text),
+        "succeeded": [
+            {
+                "tool": r.tool_name,
+                "operation_id": r.operation_id,
+                "verified": r.verified,
+                "reversible": r.reversible,
+                "target_ids": [str(tid) for tid in r.target_ids],
+                "summary": redact_secrets(r.summary),
+            }
+            for r in response.results
+        ],
+        "failed": [
+            {
+                "tool": r.tool_name,
+                "error": redact_secrets(r.error or r.summary),
+            }
+            for r in response.failed_steps
+        ],
+        "skipped": [
+            {
+                "tool": r.tool_name,
+                "summary": redact_secrets(r.summary),
+            }
+            for r in response.skipped_steps
+        ],
+    }
+    return json.dumps(payload, indent=2).encode("utf-8")
+
+
+class AgentReportView(discord.ui.View):
+    """
+    Interactive action bar attached to Xypher AI Agent Execution Reports:
+    - Inspect Steps (ephemeral deep-dive breakdown)
+    - Undo Changes (one-click LIFO rollback of reversible operations)
+    - Export JSON (ephemeral downloadable staff audit log)
+    - Re-run (one-click re-execution of the original instruction)
+    - Dismiss (clean up the report message)
+    """
+
+    def __init__(
+        self,
+        response: AgentResponse,
+        requester_id: int,
+        on_undo: Optional[Callable[[discord.Interaction, List[str]], Awaitable[Tuple[int, int, List[str]]]]] = None,
+        on_rerun: Optional[Callable[[discord.Interaction, str], Awaitable[None]]] = None,
+        timeout: float = 600.0,
+    ):
+        super().__init__(timeout=timeout)
+        self.response = response
+        self.requester_id = requester_id
+        self.on_undo = on_undo
+        self.on_rerun = on_rerun
+        self.reversible_op_ids = collect_reversible_operation_ids(response.results)
+        self.undone = False
+        self.message: Optional[discord.Message] = None
+
+        # Configure Undo button visibility/label dynamically
+        if not self.reversible_op_ids or self.on_undo is None:
+            self.remove_item(self.undo_button)
+        else:
+            count = len(self.reversible_op_ids)
+            self.undo_button.label = f"Undo ({count})" if count > 1 else "Undo Change"
+
+        # Configure Re-run button visibility
+        if not response.instruction or self.on_rerun is None:
+            self.remove_item(self.rerun_button)
+
+    def _is_authorized(self, interaction: discord.Interaction) -> bool:
+        user = interaction.user
+        if user.id == self.requester_id:
+            return True
+        guild = interaction.guild
+        if guild and getattr(guild, "owner_id", None) == user.id:
+            return True
+        perms = getattr(user, "guild_permissions", None)
+        return bool(perms and (perms.administrator or perms.manage_guild))
+
+    @discord.ui.button(
+        label="Inspect Steps",
+        style=discord.ButtonStyle.secondary,
+        emoji=_partial_emoji(INDEX),
+    )
+    async def inspect_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        embed = build_steps_detail_embed(self.response)
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+    @discord.ui.button(
+        label="Undo Changes",
+        style=discord.ButtonStyle.danger,
+        emoji=_partial_emoji(REWIND_ALT1),
+    )
+    async def undo_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self._is_authorized(interaction):
+            await interaction.response.send_message(
+                f"{CROSS} Only the requester or a server administrator can undo these changes.",
+                ephemeral=True,
+            )
+            return
+        if self.undone or not self.on_undo:
+            await interaction.response.send_message(
+                f"{INFO} These changes have already been rolled back.",
+                ephemeral=True,
+            )
+            return
+
+        await interaction.response.defer()
+        self.undone = True
+        button.disabled = True
+        button.label = "Rolled Back"
+        try:
+            ok_count, fail_count, details = await self.on_undo(interaction, list(self.reversible_op_ids))
+        except Exception as exc:
+            self.undone = False
+            button.disabled = False
+            button.label = f"Undo ({len(self.reversible_op_ids)})"
+            await interaction.followup.send(
+                f"{CROSS} Rollback encountered an error: `{redact_secrets(str(exc))}`",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            if interaction.message:
+                await interaction.message.edit(view=self)
+        except Exception:
+            pass
+
+        rb_embed = discord.Embed(
+            title=f"{REWIND_ALT1} Rollback Complete" if fail_count == 0 else f"{ZWARNING} Partial Rollback",
+            description="\n".join(details[:12])[:3800] or f"{TICK} Rolled back **{ok_count}** operation(s).",
+            color=0x10B981 if fail_count == 0 else 0xF59E0B,
+            timestamp=discord.utils.utcnow(),
+        )
+        rb_embed.set_footer(text=f"Rolled back by {interaction.user} • {ok_count} OK, {fail_count} failed")
+        await interaction.followup.send(embed=rb_embed)
+
+    @discord.ui.button(
+        label="Export JSON",
+        style=discord.ButtonStyle.secondary,
+        emoji=_partial_emoji(CODEBASE),
+    )
+    async def export_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self._is_authorized(interaction):
+            await interaction.response.send_message(
+                f"{CROSS} Only the requester or a server administrator can export this audit log.",
+                ephemeral=True,
+            )
+            return
+        data = build_export_json_bytes(self.response)
+        file = discord.File(io.BytesIO(data), filename=f"xypher_report_{self.response.request_id}.json")
+        await interaction.response.send_message(
+            content=f"{CODEBASE} Exported execution audit report for `{self.response.request_id}`:",
+            file=file,
+            ephemeral=True,
+        )
+
+    @discord.ui.button(
+        label="Re-run",
+        style=discord.ButtonStyle.primary,
+        emoji=_partial_emoji(ZROCKET),
+    )
+    async def rerun_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self._is_authorized(interaction):
+            await interaction.response.send_message(
+                f"{CROSS} Only the requester or a server administrator can re-run this instruction.",
+                ephemeral=True,
+            )
+            return
+        if not self.on_rerun:
+            return
+        button.disabled = True
+        try:
+            await interaction.response.defer()
+            if interaction.message:
+                await interaction.message.edit(view=self)
+            await self.on_rerun(interaction, self.response.instruction)
+        except Exception as exc:
+            await interaction.followup.send(
+                f"{CROSS} Re-run failed: `{redact_secrets(str(exc))}`",
+                ephemeral=True,
+            )
+
+    @discord.ui.button(
+        label="Dismiss",
+        style=discord.ButtonStyle.secondary,
+        emoji=_partial_emoji(DELETE_ALT1),
+    )
+    async def dismiss_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self._is_authorized(interaction):
+            await interaction.response.send_message(
+                f"{CROSS} Only the requester or a server administrator can dismiss this report.",
+                ephemeral=True,
+            )
+            return
+        try:
+            await interaction.response.defer()
+            if interaction.message:
+                await interaction.message.delete()
+        except Exception:
+            pass
+        self.stop()
+
+    async def on_timeout(self) -> None:
+        for child in self.children:
+            if isinstance(child, discord.ui.Button):
+                child.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass

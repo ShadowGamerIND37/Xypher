@@ -69,7 +69,7 @@ import re
 import io 
 from PIL import Image 
 from utils.config import *
-from ai_agent import XypherAgent, ApprovalManager, ApprovalView, ExecutionPolicy
+from ai_agent import XypherAgent, AgentResponse, AgentReportView, ApprovalManager, ApprovalView, ExecutionPolicy
 
 logger =logging .getLogger ('discord')
 logger .setLevel (logging .WARNING )
@@ -1749,35 +1749,105 @@ Support server: https://discord.gg/hp3Z8GZeef"""
 
     # ── Xypher AI Agent V2 Dispatch & Commands ─────────────────────
 
+    def _build_report_view (self ,response :AgentResponse ,requester_id :int ):
+        """Attach interactive Inspect / Undo / Export JSON / Re-run / Dismiss buttons to execution reports."""
+
+        async def _handle_undo (interaction :discord .Interaction ,op_ids :list ):
+            ok_count =0 
+            fail_count =0 
+            details =[]
+            for op_id in op_ids :
+                ok ,msg =await self .agent .history .rollback_operation (
+                    operation_id =op_id ,
+                    guild =interaction .guild ,
+                    actor =interaction .user ,
+                )
+                if ok :
+                    ok_count +=1 
+                    details .append (f"{TICK} `{op_id}` — {msg}")
+                else :
+                    fail_count +=1 
+                    details .append (f"{CROSS} `{op_id}` — {msg}")
+            return ok_count ,fail_count ,details 
+
+        async def _handle_rerun (interaction :discord .Interaction ,instruction :str ):
+            user_personality =await self ._get_user_personality (interaction .user .id ,interaction .guild .id )
+            history =await self ._get_conversation_history (interaction .user .id ,interaction .guild .id ,limit =8 )
+            fresh =await self .agent .handle_instruction (
+                instruction =instruction ,
+                guild =interaction .guild ,
+                channel =interaction .channel ,
+                author =interaction .user ,
+                user_personality =user_personality ,
+                extra_history =history ,
+            )
+            await self ._dispatch_agent_response (interaction .channel ,fresh )
+
+        return AgentReportView (
+            response =response ,
+            requester_id =requester_id ,
+            on_undo =_handle_undo ,
+            on_rerun =_handle_rerun ,
+        )
+
     async def _dispatch_agent_response (self ,channel ,response ,reply_to =None ):
-        """Send natural reply, execution report embed, or Smart Confirmation buttons."""
+        """Send natural reply, rich interactive execution report, or Smart Confirmation buttons."""
         mentions =discord .AllowedMentions (everyone =False ,roles =False ,users =True )
+        guild =getattr (channel ,"guild",None )
+        requester_id =response .requester_id or (reply_to .author .id if reply_to and getattr (reply_to ,"author",None )else 0 )
 
         # If destructive/sensitive actions require explicit confirmation, present ApprovalView
         if response .pending_approval is not None :
-            approval =response .pending_approval
+            approval =response .pending_approval 
             embed =ApprovalManager .build_approval_embed (approval )
 
             async def _handle_approve (interaction :discord .Interaction ,approval_id :str ):
                 await interaction .response .defer ()
-                ok ,report ,_ =await self .agent .execute_approved_plan (
+                import time as _t 
+                _t0 =_t .monotonic ()
+                ok ,report ,all_results =await self .agent .execute_approved_plan (
                     approval_id =approval_id ,
                     guild =interaction .guild ,
                     channel =interaction .channel ,
                     approver =interaction .user ,
                 )
-                result_embed =discord .Embed (
-                    title =f"{TICK} Approved Plan Executed"if ok else f"{ZWARNING} Approved Plan Completed with Issues",
-                    description =report [:3900 ],
-                    color =0x10B981 if ok else 0xF59E0B ,
-                    timestamp =discord .utils .utcnow (),
+                elapsed_ms =int ((_t .monotonic ()-_t0 )*1000 )
+                ok_results =[r for r in all_results if r .success ]
+                fail_results =[r for r in all_results if not r .success ]
+                approved_response =AgentResponse (
+                    text =report ,
+                    request_id =approval_id ,
+                    results =ok_results ,
+                    failed_steps =fail_results ,
+                    model_used =response .model_used ,
+                    iterations =1 ,
+                    elapsed_ms =elapsed_ms ,
+                    instruction =approval .plan .instruction ,
+                    policy_used =response .policy_used ,
+                    requester_id =interaction .user .id ,
                 )
-                result_embed .set_footer (text =f"Approved by {interaction.user} • {approval_id}")
+                result_embed =self .agent .build_result_embed (
+                    approved_response ,
+                    guild =interaction .guild ,
+                    bot =self .bot ,
+                    title_override =f"{ZSAFE} Xypher AI Agent • Approved Plan Report"if ok else f"{ZWARNING} Xypher AI Agent • Approved Plan Issues",
+                    approved_by =interaction .user ,
+                )
+                if result_embed is None :
+                    result_embed =discord .Embed (
+                        title =f"{TICK} Approved Plan Executed"if ok else f"{ZWARNING} Approved Plan Completed with Issues",
+                        description =report [:3900 ],
+                        color =0x10B981 if ok else 0xF59E0B ,
+                        timestamp =discord .utils .utcnow (),
+                    )
+                    result_embed .set_footer (text =f"Approved by {interaction.user} • {approval_id}")
                 try :
                     await interaction .message .edit (view =view )
                 except Exception :
                     pass
-                await interaction .followup .send (embed =result_embed )
+                report_view =self ._build_report_view (approved_response ,requester_id =interaction .user .id )
+                sent_report =await interaction .followup .send (embed =result_embed ,view =report_view )
+                report_view .message =sent_report 
 
             async def _handle_cancel (interaction :discord .Interaction ,approval_id :str ):
                 ok ,msg =await self .agent .approvals .cancel_approval (
@@ -1787,7 +1857,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 )
                 if not ok :
                     await interaction .response .send_message (msg ,ephemeral =True )
-                    return
+                    return 
                 cancel_embed =discord .Embed (
                     title =f"{CROSS} Action Plan Cancelled",
                     description =msg ,
@@ -1808,17 +1878,19 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 sent =await reply_to .reply (embed =embed ,view =view ,mention_author =True ,allowed_mentions =mentions )
             else :
                 sent =await channel .send (embed =embed ,view =view ,allowed_mentions =mentions )
-            view .message =sent
-            return
+            view .message =sent 
+            return 
 
-        # If mutating tools were executed or errors occurred, show structured execution embed
-        report_embed =self .agent .build_result_embed (response )
+        # If mutating tools were executed or errors occurred, show rich interactive Execution Report
+        report_embed =self .agent .build_result_embed (response ,guild =guild ,bot =self .bot )
         if report_embed is not None :
+            report_view =self ._build_report_view (response ,requester_id =requester_id )
             if reply_to :
-                await reply_to .reply (embed =report_embed ,mention_author =True ,allowed_mentions =mentions )
+                sent =await reply_to .reply (embed =report_embed ,view =report_view ,mention_author =True ,allowed_mentions =mentions )
             else :
-                await channel .send (embed =report_embed ,allowed_mentions =mentions )
-            return
+                sent =await channel .send (embed =report_embed ,view =report_view ,allowed_mentions =mentions )
+            report_view .message =sent 
+            return 
 
         # Ordinary conversational response — preserve natural chat feel
         await self .split_and_send (channel ,response .text or "Done!",reply_to =reply_to ,allowed_mentions =mentions )

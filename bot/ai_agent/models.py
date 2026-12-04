@@ -143,13 +143,52 @@ class ToolDefinition:
             return self.risk(arguments)
         return self.risk
 
-    def to_openai_schema(self) -> Dict[str, Any]:
+    def to_openai_schema(self, compact: bool = False) -> Dict[str, Any]:
+        if not compact:
+            return {
+                "type": "function",
+                "function": {
+                    "name": self.name,
+                    "description": self.description,
+                    "parameters": self.parameters,
+                },
+            }
+
+        # Token-efficient schema: keep exact parameter names/types/enums/required, trim verbose prose
+        compact_props: Dict[str, Any] = {}
+        for prop_name, prop_spec in (self.parameters.get("properties") or {}).items():
+            if not isinstance(prop_spec, dict):
+                compact_props[prop_name] = prop_spec
+                continue
+            trimmed: Dict[str, Any] = {}
+            for key in ("type", "enum", "items", "minimum", "maximum", "additionalProperties"):
+                if key in prop_spec:
+                    trimmed[key] = prop_spec[key]
+            desc = prop_spec.get("description")
+            if isinstance(desc, str) and desc.strip():
+                short_desc = desc.strip().split(".")[0]
+                if len(short_desc) > 55:
+                    short_desc = short_desc[:52].rstrip() + "..."
+                trimmed["description"] = short_desc
+            compact_props[prop_name] = trimmed
+
+        compact_params: Dict[str, Any] = {
+            "type": self.parameters.get("type", "object"),
+            "properties": compact_props,
+        }
+        if self.parameters.get("required"):
+            compact_params["required"] = self.parameters["required"]
+
+        short_tool_desc = self.description.strip()
+        if len(short_tool_desc) > 90:
+            short_tool_desc = short_tool_desc.split(".")[0][:87].rstrip() + "."
+
         return {
             "type": "function",
             "function": {
                 "name": self.name,
-                "description": self.description,
-                "parameters": self.parameters,
+                "description": short_tool_desc,
+                "parameters": compact_params,
             },
         }
 
@@ -264,3 +303,8 @@ class AgentResponse:
     model_used: Optional[str] = None
     iterations: int = 0
     error: Optional[str] = None
+    elapsed_ms: int = 0
+    instruction: str = ""
+    policy_used: str = "smart"
+    tokens_used: int = 0
+    requester_id: int = 0

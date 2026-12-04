@@ -65,15 +65,16 @@ class AgentGlobalConfig:
     api_key: str = ""
     model: str = "openai/gpt-oss-120b"
     fallback_models: List[str] = field(default_factory=lambda: [
-        "llama-3.3-70b-versatile",
         "openai/gpt-oss-20b",
-        "llama-3.1-8b-instant",
+        "qwen/qwen3-32b",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "llama-3.3-70b-versatile",
     ])
     execution_policy: ExecutionPolicy = ExecutionPolicy.SMART
     max_tool_calls: int = 15
     max_plan_steps: int = 20
     max_execution_seconds: int = 90
-    max_retries: int = 3
+    max_retries: int = 2
     approval_ttl_seconds: int = 300
     rate_limit_per_minute: int = 15
     memory_enabled: bool = True
@@ -89,7 +90,12 @@ class AgentGlobalConfig:
         fallback_models = list(
             section.get(
                 "FALLBACK_MODELS",
-                ["llama-3.3-70b-versatile", "openai/gpt-oss-20b", "llama-3.1-8b-instant"],
+                [
+                    "openai/gpt-oss-20b",
+                    "qwen/qwen3-32b",
+                    "meta-llama/llama-4-scout-17b-16e-instruct",
+                    "llama-3.3-70b-versatile",
+                ],
             )
         )
         env_fallbacks = os.getenv("AI_AGENT_FALLBACK_MODELS", "").strip()
@@ -126,7 +132,7 @@ class AgentGlobalConfig:
                 5,
                 300,
             ),
-            max_retries=_env_int("AI_AGENT_MAX_RETRIES", int(section.get("MAX_RETRIES", 3)), 0, 8),
+            max_retries=_env_int("AI_AGENT_MAX_RETRIES", int(section.get("MAX_RETRIES", 2)), 0, 8),
             approval_ttl_seconds=_env_int(
                 "AI_AGENT_APPROVAL_TTL_SECONDS",
                 int(section.get("APPROVAL_TTL_SECONDS", 300)),
