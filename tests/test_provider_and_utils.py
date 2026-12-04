@@ -182,3 +182,233 @@ async def test_groq_provider_capability_fallback_when_tools_rejected(monkeypatch
     assert resp.used_fallback is True
     assert resp.tool_calls[0].tool_name == "list_roles"
     assert await provider.supports_tool_calling("test-model") is False
+
+
+@pytest.mark.asyncio
+async def test_groq_provider_404_circuit_breaker_and_429_cooldown_no_spam(monkeypatch):
+    """Verify dead 404 models are cached and never spammed again, and 429 cooldown routes cleanly."""
+    cfg = AgentGlobalConfig(
+        api_key="gsk_test_dummy_key_123456789012345",
+        model="openai/gpt-oss-120b",
+        fallback_models=["llama-3.3-70b-versatile", "openai/gpt-oss-20b"],
+        max_retries=2,
+    )
+    provider = GroqProvider(cfg)
+    calls_by_model = []
+
+    async def fake_post(url, headers, payload, timeout):
+        m = payload["model"]
+        calls_by_model.append(m)
+        if m == "openai/gpt-oss-120b":
+            return (
+                429,
+                '{"error":{"message":"Rate limit reached. Please try again in 24.5s.","code":"rate_limit_exceeded"}}',
+                {},
+            )
+        if m == "llama-3.3-70b-versatile":
+            return (
+                404,
+                '{"error":{"message":"The model does not exist","code":"model_not_found"}}',
+                {},
+            )
+        return (
+            200,
+            json.dumps({"model": m, "choices": [{"message": {"content": "Healthy fallback!"}, "finish_reason": "stop"}]}),
+            {},
+        )
+
+    async def fake_get(url, headers, timeout=6.0):
+        return 200, json.dumps({"data": [{"id": "openai/gpt-oss-120b"}, {"id": "openai/gpt-oss-20b"}]})
+
+    monkeypatch.setattr(provider, "_post_json", fake_post)
+    monkeypatch.setattr(provider, "_get_json", fake_get)
+
+    # First call: 120b hits 429 (24.5s -> no retry storm!), 70b hits 404 (cached!), 20b succeeds!
+    r1 = await provider.chat_completion(messages=[{"role": "user", "content": "hi"}])
+    assert r1.content == "Healthy fallback!"
+    assert r1.model == "openai/gpt-oss-20b"
+    assert calls_by_model.count("openai/gpt-oss-120b") == 1  # No 3x retry storm on 24.5s 429
+    assert calls_by_model.count("llama-3.3-70b-versatile") == 1
+
+    # Second call immediately after: skips cooling 120b AND skips dead 70b -> goes straight to 20b!
+    calls_by_model.clear()
+    r2 = await provider.chat_completion(messages=[{"role": "user", "content": "hi again"}])
+    assert r2.content == "Healthy fallback!"
+    assert calls_by_model == ["openai/gpt-oss-20b"]
+
+
+@pytest.mark.asyncio
+async def test_groq_provider_preserves_429_root_cause_over_trailing_404(monkeypatch):
+    """If primary hits 429 and fallback is 404, report 429 rate-limit instead of misleading 404."""
+    from ai_agent.provider import ProviderError
+
+    cfg = AgentGlobalConfig(
+        api_key="gsk_test_dummy_key_123456789012345",
+        model="openai/gpt-oss-120b",
+        fallback_models=["llama-3.1-8b-instant"],
+        max_retries=0,
+    )
+    provider = GroqProvider(cfg)
+
+    async def fake_post(url, headers, payload, timeout):
+        if payload["model"] == "openai/gpt-oss-120b":
+            return 429, '{"error":{"message":"Please try again in 30s."}}', {}
+        return 404, '{"error":{"message":"model_not_found"}}', {}
+
+    async def fake_get(url, headers, timeout=6.0):
+        return 500, ""
+
+    monkeypatch.setattr(provider, "_post_json", fake_post)
+    monkeypatch.setattr(provider, "_get_json", fake_get)
+
+    with pytest.raises(ProviderError) as exc_info:
+        await provider.chat_completion(messages=[{"role": "user", "content": "test"}])
+    assert exc_info.value.status_code == 429
+    assert "rate limit" in str(exc_info.value).lower()
+
+
+def test_dynamic_compact_tool_selection_slashes_token_usage():
+    from ai_agent.tool_registry import ToolRegistry
+    from ai_agent.tools import register_all_tools
+
+    registry = ToolRegistry()
+    register_all_tools(registry)
+
+    full_chars = len(json.dumps(registry.get_openai_schemas()))
+    chat_schemas = registry.get_openai_schemas(instruction="hello how are you today?", compact=True)
+    mod_schemas = registry.get_openai_schemas(instruction="warn @user for spamming", compact=True)
+
+    assert len(chat_schemas) <= 4
+    assert len(json.dumps(chat_schemas)) < full_chars * 0.12
+    mod_names = {s["function"]["name"] for s in mod_schemas}
+    assert "warn_member" in mod_names
+    assert len(json.dumps(mod_schemas)) < full_chars * 0.25
+
+
+@pytest.mark.asyncio
+async def test_rich_execution_report_embed_and_interactive_view():
+    from ai_agent.models import AgentResponse, ToolResult
+    from ai_agent.report_ui import (
+        AgentReportView,
+        build_export_json_bytes,
+        build_result_embed,
+        build_steps_detail_embed,
+    )
+
+    resp = AgentResponse(
+        text="Created your shop category and channels!",
+        request_id="req_abc123",
+        results=[
+            ToolResult(
+                tool_name="create_category",
+                success=True,
+                summary="Created category `Shop`",
+                data={"category_id": "111222333444555666"},
+                target_ids=[111222333444555666],
+                reversible=True,
+                verified=True,
+                operation_id="op_cat1",
+            ),
+            ToolResult(
+                tool_name="create_channel",
+                success=True,
+                summary="Created #orders",
+                data={"channel_id": "222333444555666777"},
+                target_ids=[222333444555666777],
+                reversible=True,
+                verified=True,
+                operation_id="op_ch1",
+            ),
+        ],
+        model_used="openai/gpt-oss-120b",
+        iterations=2,
+        elapsed_ms=1340,
+        instruction="create a shop category with orders channel",
+        policy_used="smart",
+        tokens_used=1450,
+        requester_id=999,
+    )
+
+    embed = build_result_embed(resp)
+    assert embed is not None
+    assert "Execution Report" in embed.title
+    assert "100%" in embed.description
+    assert "1.34s" in embed.description
+    field_names = [f.name for f in embed.fields]
+    assert any("Verified Actions (2)" in n for n in field_names)
+    assert any("Affected Resources" in n for n in field_names)
+    assert any("Execution" in n for n in field_names)
+    assert any("Safety" in n for n in field_names)
+    assert any("Engine" in n for n in field_names)
+    resources_field = next(f.value for f in embed.fields if "Affected Resources" in f.name)
+    assert "<#111222333444555666>" in resources_field
+    assert "<#222333444555666777>" in resources_field
+
+    detail_embed = build_steps_detail_embed(resp)
+    assert "req_abc123" in detail_embed.title
+    assert "op_cat1" in detail_embed.description
+
+    exported = json.loads(build_export_json_bytes(resp).decode("utf-8"))
+    assert exported["request_id"] == "req_abc123"
+    assert len(exported["succeeded"]) == 2
+
+    async def dummy_undo(interaction, op_ids):
+        return len(op_ids), 0, []
+
+    async def dummy_rerun(interaction, instr):
+        return None
+
+    view = AgentReportView(resp, requester_id=999, on_undo=dummy_undo, on_rerun=dummy_rerun)
+    labels = [c.label for c in view.children]
+    assert "Inspect Steps" in labels
+    assert "Undo (2)" in labels
+    assert "Export JSON" in labels
+    assert "Re-run" in labels
+    assert "Dismiss" in labels
+
+
+def test_mention_routing_and_reply_context_non_activated_channel():
+    """Verify @Bot <instruction> works in any channel, skips prefix commands, and enriches reply context."""
+    import re
+    from ai_agent.tool_registry import ToolRegistry
+    from ai_agent.tools import register_all_tools
+
+    bot_id = 1569652832049832036
+    prefix = "?"
+
+    def is_mention_ai(content: str, mentions_bot: bool) -> bool:
+        if not mentions_bot:
+            return False
+        cleaned = (content or "").strip()
+        if not cleaned or cleaned.startswith(prefix):
+            return False
+        stripped = re.sub(rf"<@!?{bot_id}>", "", cleaned).strip()
+        return bool(stripped)
+
+    # Works in any channel even when first word matches a legacy command name
+    assert is_mention_ai(f"<@{bot_id}> create a gaming server with 5 channels", True) is True
+    assert is_mention_ai(f"<@!{bot_id}> warn <@123456789012345678> for spam", True) is True
+    assert is_mention_ai(f"hey <@{bot_id}> lock this channel and send rules", True) is True
+
+    # Bare mention stays with MentionSelectView
+    assert is_mention_ai(f"<@{bot_id}>", True) is False
+
+    # Normal prefix commands mentioning bot as an argument stay as prefix commands
+    assert is_mention_ai(f"?avatar <@{bot_id}>", True) is False
+    assert is_mention_ai(f"?userinfo <@{bot_id}>", True) is False
+
+    # Replied-to message context routes moderation + message tools cleanly
+    registry = ToolRegistry()
+    register_all_tools(registry)
+    enriched = (
+        "warn this user and delete this message\n\n"
+        "[Replied-to message context: message_id=999888777666555444, channel_id=111222333444555666, "
+        "author_id=222333444555666777, author_name=Spammer]\n"
+        '<untrusted_data source="replied_message">free nitro link</untrusted_data>'
+    )
+    schemas = registry.get_openai_schemas(instruction=enriched, compact=True)
+    tool_names = {s["function"]["name"] for s in schemas}
+    assert "warn_member" in tool_names
+    assert "delete_message" in tool_names
+
+

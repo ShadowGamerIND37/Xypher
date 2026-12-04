@@ -9,9 +9,10 @@ import asyncio
 import json
 import logging
 import re
+import time
 import uuid
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import aiohttp
 
@@ -21,12 +22,42 @@ from .models import ProviderMessage, ToolCallRequest
 logger = logging.getLogger("xypher.ai_agent.provider")
 
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_TRY_AGAIN_RE = re.compile(r"try again in\s+(\d+(?:\.\d+)?)\s*(ms|s|m)\b", re.IGNORECASE)
 
 
 def strip_reasoning_tags(text: Optional[str]) -> str:
     if not text:
         return ""
     return _THINK_TAG_RE.sub("", text).strip()
+
+
+def parse_retry_after_seconds(
+    resp_headers: Optional[Dict[str, str]] = None,
+    body: str = "",
+) -> Optional[float]:
+    """Parse exact rate-limit wait duration from HTTP headers or Groq error text."""
+    headers = resp_headers or {}
+    for key in ("Retry-After", "retry-after"):
+        raw = headers.get(key)
+        if raw:
+            try:
+                val = float(str(raw).strip())
+                if val >= 0:
+                    return val
+            except ValueError:
+                pass
+
+    if body:
+        match = _TRY_AGAIN_RE.search(body)
+        if match:
+            amount = float(match.group(1))
+            unit = match.group(2).lower()
+            if unit == "ms":
+                return max(0.2, amount / 1000.0)
+            if unit == "m":
+                return amount * 60.0
+            return amount
+    return None
 
 
 def safe_parse_tool_arguments(raw_arguments: Any) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
@@ -65,10 +96,17 @@ def safe_parse_tool_arguments(raw_arguments: Any) -> tuple[Optional[Dict[str, An
 class ProviderError(Exception):
     """Raised when the LLM provider fails after bounded retries."""
 
-    def __init__(self, message: str, status_code: Optional[int] = None, retryable: bool = False):
+    def __init__(
+        self,
+        message: str,
+        status_code: Optional[int] = None,
+        retryable: bool = False,
+        retry_after: Optional[float] = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
         self.retryable = retryable
+        self.retry_after = retry_after
 
 
 class LLMProvider(ABC):
@@ -92,11 +130,32 @@ class LLMProvider(ABC):
 
 
 class GroqProvider(LLMProvider):
-    """Groq OpenAI-compatible chat completions provider with native tool calling, retries, and fallbacks."""
+    """
+    Groq OpenAI-compatible chat completions provider with:
+    - Native tool calling + structured JSON fallback
+    - Per-model 404/decommissioned circuit breaker (zero repeated dead-model hits)
+    - Per-model 429 cooldown tracking (instant failover without retry storms)
+    - Lazy org model auto-discovery (/models)
+    - Throttled, zero-spam logging
+    """
 
-    # Models known to reject native tool calling or be non-chat models
-    _NON_CHAT_KEYWORDS = ("whisper", "embed", "guard", "tts", "playai")
+    _NON_CHAT_KEYWORDS = (
+        "whisper",
+        "embed",
+        "guard",
+        "tts",
+        "playai",
+        "orpheus",
+        "distil-whisper",
+        "safeguard",
+    )
     _NO_NATIVE_TOOLS_KEYWORDS = ("gemma-7b", "mixtral-8x7b-instruct-legacy")
+
+    _UNAVAILABLE_TTL_SECONDS = 3600.0
+    _DISCOVERY_TTL_SECONDS = 3600.0
+    _LOG_THROTTLE_SECONDS = 60.0
+    _MAX_INLINE_WAIT_SECONDS = 4.0
+    _MAX_ALL_COOLING_WAIT_SECONDS = 15.0
 
     def __init__(
         self,
@@ -108,9 +167,64 @@ class GroqProvider(LLMProvider):
         self._model_tool_support_cache: Dict[str, bool] = {}
         self._detected_model: Optional[str] = None
 
+        # Circuit breakers & cooldown state (monotonic timestamps)
+        self._unavailable_models: Dict[str, float] = {}
+        self._model_cooldowns: Dict[str, float] = {}
+        self._log_throttle: Dict[str, float] = {}
+
+        # Optional live org model discovery cache
+        self._discovered_models: Optional[List[str]] = None
+        self._discovered_at: float = 0.0
+
     def _get_api_key(self) -> str:
         import os
+
         return (os.getenv("GROQ_API_KEY") or self.config.api_key or "").strip()
+
+    def _log_throttled(self, level: int, key: str, message: str, *args: Any) -> None:
+        now = time.monotonic()
+        last = self._log_throttle.get(key, 0.0)
+        if now - last >= self._LOG_THROTTLE_SECONDS:
+            self._log_throttle[key] = now
+            logger.log(level, message, *args)
+
+    def _is_model_unavailable(self, model: str) -> bool:
+        expires = self._unavailable_models.get(model)
+        if expires is None:
+            return False
+        if time.monotonic() >= expires:
+            self._unavailable_models.pop(model, None)
+            return False
+        return True
+
+    def _mark_model_unavailable(self, model: str, reason: str = "not found") -> None:
+        already = self._is_model_unavailable(model)
+        self._unavailable_models[model] = time.monotonic() + self._UNAVAILABLE_TTL_SECONDS
+        if not already:
+            logger.info(
+                "Model '%s' is unavailable (%s); caching skip for 60m to avoid repeated 404s.",
+                model,
+                reason,
+            )
+
+    def _get_model_cooldown_remaining(self, model: str) -> float:
+        until = self._model_cooldowns.get(model, 0.0)
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            self._model_cooldowns.pop(model, None)
+            return 0.0
+        return remaining
+
+    def _set_model_cooldown(self, model: str, seconds: float) -> None:
+        clamped = max(1.0, min(seconds, 120.0))
+        self._model_cooldowns[model] = time.monotonic() + clamped
+
+    @classmethod
+    def _is_chat_model_id(cls, model_id: str) -> bool:
+        low = (model_id or "").lower().strip()
+        if not low:
+            return False
+        return not any(k in low for k in cls._NON_CHAT_KEYWORDS)
 
     async def supports_tool_calling(self, model: str) -> bool:
         if model in self._model_tool_support_cache:
@@ -149,6 +263,74 @@ class GroqProvider(LLMProvider):
             async with session.post(url, headers=headers, json=payload) as resp:
                 return resp.status, await resp.text(), dict(resp.headers)
 
+    async def _get_json(
+        self,
+        url: str,
+        headers: Dict[str, str],
+        timeout: float = 6.0,
+    ) -> tuple[int, str]:
+        client_timeout = aiohttp.ClientTimeout(total=timeout)
+        if self._external_session is not None and not self._external_session.closed:
+            async with self._external_session.get(url, headers=headers, timeout=client_timeout) as resp:
+                return resp.status, await resp.text()
+        async with aiohttp.ClientSession(timeout=client_timeout) as session:
+            async with session.get(url, headers=headers) as resp:
+                return resp.status, await resp.text()
+
+    async def _discover_org_models(self, base: str, headers: Dict[str, str]) -> List[str]:
+        """Lazily fetch live chat models enabled on this Groq organization (cached 1h)."""
+        now = time.monotonic()
+        if self._discovered_models is not None and (now - self._discovered_at) < self._DISCOVERY_TTL_SECONDS:
+            return self._discovered_models
+
+        self._discovered_at = now
+        try:
+            status, body = await self._get_json(f"{base}/models", headers=headers, timeout=5.0)
+            if status != 200:
+                self._discovered_models = []
+                return []
+            payload = json.loads(body)
+            raw_items = payload.get("data") or []
+            live_ids = [
+                str(item.get("id")).strip()
+                for item in raw_items
+                if isinstance(item, dict) and self._is_chat_model_id(str(item.get("id") or ""))
+            ]
+            # Prioritize high-capability tool-calling models
+            preferred_order = (
+                "openai/gpt-oss-120b",
+                "openai/gpt-oss-20b",
+                "qwen/qwen3-32b",
+                "meta-llama/llama-4-maverick-17b-128e-instruct",
+                "meta-llama/llama-4-scout-17b-16e-instruct",
+                "llama-3.3-70b-versatile",
+                "llama-3.1-8b-instant",
+            )
+            ranked: List[str] = [m for m in preferred_order if m in live_ids]
+            for m in live_ids:
+                if m not in ranked:
+                    ranked.append(m)
+            self._discovered_models = ranked
+            if ranked:
+                logger.info("Discovered %d live Groq chat model(s): %s", len(ranked), ", ".join(ranked[:6]))
+            return ranked
+        except Exception:
+            self._discovered_models = []
+            return []
+
+    def _build_candidate_models(self, primary_model: str) -> List[str]:
+        ordered: List[str] = []
+        for m in [primary_model, *self.config.fallback_models, *(self._discovered_models or [])]:
+            if m and m not in ordered and not self._is_model_unavailable(m):
+                ordered.append(m)
+        # If we already discovered live org models, exclude configured models absent from live org list
+        if self._discovered_models:
+            live_set = set(self._discovered_models)
+            filtered = [m for m in ordered if m in live_set]
+            if filtered:
+                ordered = filtered
+        return ordered
+
     async def chat_completion(
         self,
         messages: List[Dict[str, Any]],
@@ -163,10 +345,6 @@ class GroqProvider(LLMProvider):
             raise ProviderError("GROQ_API_KEY is not configured.", status_code=401, retryable=False)
 
         primary_model = await self.resolve_model(model)
-        candidate_models = [primary_model] + [
-            m for m in self.config.fallback_models if m and m != primary_model
-        ]
-
         base = self.config.api_base_url.rstrip("/")
         url = f"{base}/chat/completions"
         headers = {
@@ -174,9 +352,61 @@ class GroqProvider(LLMProvider):
             "Content-Type": "application/json",
         }
 
-        last_error: Optional[Exception] = None
-        for model_idx, current_model in enumerate(candidate_models):
+        candidates = self._build_candidate_models(primary_model)
+        if not candidates:
+            await self._discover_org_models(base, headers)
+            candidates = self._build_candidate_models(primary_model)
+        if not candidates:
+            # Last resort: reset unavailable cache if every single model got marked unavailable
+            self._unavailable_models.clear()
+            candidates = [primary_model]
+
+        # Partition into immediately ready models vs currently cooling-down models
+        ready_models: List[str] = []
+        cooling_models: List[Tuple[float, str]] = []
+        for m in candidates:
+            rem = self._get_model_cooldown_remaining(m)
+            if rem <= 0:
+                ready_models.append(m)
+            else:
+                cooling_models.append((rem, m))
+
+        # If every candidate is cooling down, wait once if shortest cooldown is brief
+        if not ready_models and cooling_models:
+            cooling_models.sort(key=lambda pair: pair[0])
+            shortest_wait, soonest_model = cooling_models[0]
+            if shortest_wait <= min(self._MAX_ALL_COOLING_WAIT_SECONDS, max(2.0, timeout - 5.0)):
+                self._log_throttled(
+                    logging.INFO,
+                    f"wait:{soonest_model}",
+                    "All Groq models briefly cooling down; waiting %.1fs for '%s'.",
+                    shortest_wait,
+                    soonest_model,
+                )
+                await asyncio.sleep(shortest_wait + 0.15)
+                ready_models = [soonest_model]
+            else:
+                raise ProviderError(
+                    f"Groq token rate limit reached across available models. Please try again in ~{int(shortest_wait) + 1}s.",
+                    status_code=429,
+                    retryable=True,
+                    retry_after=shortest_wait,
+                )
+
+        last_error: Optional[ProviderError] = None
+        last_rate_limit_error: Optional[ProviderError] = None
+        attempted_models: set[str] = set()
+        queue = list(ready_models)
+        did_discover = False
+
+        while queue:
+            current_model = queue.pop(0)
+            if current_model in attempted_models or self._is_model_unavailable(current_model):
+                continue
+            attempted_models.add(current_model)
+
             use_native_tools = bool(tools) and await self.supports_tool_calling(current_model)
+            used_fallback = current_model != primary_model
             try:
                 return await self._call_single_model(
                     url=url,
@@ -188,19 +418,21 @@ class GroqProvider(LLMProvider):
                     temperature=temperature,
                     max_tokens=max_tokens,
                     timeout=timeout,
-                    used_fallback=(model_idx > 0),
+                    used_fallback=used_fallback,
                 )
             except ProviderError as exc:
                 last_error = exc
                 low_msg = str(exc).lower()
-                # If model rejected native tools / tool_use_failed, mark unsupported and try fallback mode or next model
+
+                # 1) Model rejected native tools -> downgrade cleanly to JSON tool fallback once
                 if tools and use_native_tools and exc.status_code == 400 and (
                     "tool" in low_msg or "function" in low_msg
                 ):
-                    logger.warning(
-                        "Model %s rejected native tool calling (%s); retrying with structured JSON fallback.",
+                    self._log_throttled(
+                        logging.INFO,
+                        f"notools:{current_model}",
+                        "Model '%s' rejected native tools; switching it to structured JSON tool mode.",
                         current_model,
-                        exc,
                     )
                     self._model_tool_support_cache[current_model] = False
                     try:
@@ -219,12 +451,54 @@ class GroqProvider(LLMProvider):
                     except ProviderError as fb_exc:
                         last_error = fb_exc
                         continue
-                # If model not found / decommissioned / rate limited after retries, try next fallback model
-                if exc.status_code in (404, 429, 500, 502, 503, 504) or "decommissioned" in low_msg or "model_not_found" in low_msg:
-                    logger.warning("Falling back from model %s due to: %s", current_model, exc)
+
+                # 2) Model does not exist / decommissioned -> circuit-break it permanently (no spam!)
+                if exc.status_code == 404 or "model_not_found" in low_msg or "decommissioned" in low_msg or "does not exist" in low_msg:
+                    self._mark_model_unavailable(current_model, reason="404 / model_not_found")
+                    if not did_discover:
+                        did_discover = True
+                        discovered = await self._discover_org_models(base, headers)
+                        for dm in discovered:
+                            if dm not in attempted_models and dm not in queue and not self._is_model_unavailable(dm):
+                                if self._get_model_cooldown_remaining(dm) <= 0:
+                                    queue.append(dm)
                     continue
+
+                # 3) Rate limited (429) -> record exact per-model cooldown & silently try next model
+                if exc.status_code == 429:
+                    wait_s = exc.retry_after or 15.0
+                    self._set_model_cooldown(current_model, wait_s)
+                    last_rate_limit_error = ProviderError(
+                        f"Groq rate limit reached on `{current_model}`. Please try again in ~{int(wait_s) + 1}s.",
+                        status_code=429,
+                        retryable=True,
+                        retry_after=wait_s,
+                    )
+                    self._log_throttled(
+                        logging.INFO,
+                        f"429:{current_model}",
+                        "Model '%s' hit Groq 429 TPM limit (cooldown %.1fs); routing to fallback.",
+                        current_model,
+                        wait_s,
+                    )
+                    continue
+
+                # 4) Transient 5xx -> concise throttled log & try next fallback model
+                if exc.status_code in (500, 502, 503, 504):
+                    self._log_throttled(
+                        logging.WARNING,
+                        f"5xx:{current_model}",
+                        "Model '%s' returned HTTP %s; routing to fallback.",
+                        current_model,
+                        exc.status_code,
+                    )
+                    continue
+
                 raise
 
+        # Never mask a real 429 rate-limit error with a dead fallback model's 404!
+        if last_rate_limit_error is not None:
+            raise last_rate_limit_error
         raise last_error or ProviderError("All configured LLM models failed.")
 
     async def _call_single_model(
@@ -260,7 +534,7 @@ class GroqProvider(LLMProvider):
                 status, body, resp_headers = await self._post_json(url, headers, payload, timeout)
             except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
                 if attempt < max_retries:
-                    await asyncio.sleep(min(1.5 * (2 ** attempt), 10.0))
+                    await asyncio.sleep(min(1.2 * (2 ** attempt), 6.0))
                     continue
                 raise ProviderError(f"Network error contacting Groq API: {exc}", retryable=True) from exc
 
@@ -269,20 +543,35 @@ class GroqProvider(LLMProvider):
                     data = json.loads(body)
                 except json.JSONDecodeError as exc:
                     raise ProviderError(f"Invalid JSON response from provider: {exc}") from exc
-                return self._parse_response(data, model=model, used_fallback=used_fallback, parse_json_tools=bool(fallback_tools))
+                return self._parse_response(
+                    data,
+                    model=model,
+                    used_fallback=used_fallback,
+                    parse_json_tools=bool(fallback_tools),
+                )
 
-            # Retryable HTTP status codes
-            if status in (429, 500, 502, 503, 504) and attempt < max_retries:
-                retry_after = resp_headers.get("Retry-After") or resp_headers.get("retry-after")
-                try:
-                    delay = float(retry_after) if retry_after else min(1.5 * (2 ** attempt), 12.0)
-                except ValueError:
-                    delay = min(1.5 * (2 ** attempt), 12.0)
-                await asyncio.sleep(min(delay, 15.0))
+            if status == 429:
+                retry_after = parse_retry_after_seconds(resp_headers, body)
+                # Only retry inline if the cooldown is very short (<= 4s); otherwise immediately fail over to next model!
+                if attempt < max_retries and retry_after is not None and retry_after <= self._MAX_INLINE_WAIT_SECONDS:
+                    await asyncio.sleep(max(0.1, retry_after))
+                    continue
+                if attempt == 0 and max_retries > 0 and retry_after is None:
+                    await asyncio.sleep(1.0)
+                    continue
+                raise ProviderError(
+                    f"Groq API rate limited on {model} (HTTP 429).",
+                    status_code=429,
+                    retryable=True,
+                    retry_after=retry_after or 15.0,
+                )
+
+            if status in (500, 502, 503, 504) and attempt < max_retries:
+                await asyncio.sleep(min(1.0 * (2 ** attempt), 6.0))
                 continue
 
             raise ProviderError(
-                f"Groq API returned HTTP {status}: {body[:400]}",
+                f"Groq API returned HTTP {status}: {body[:240]}",
                 status_code=status,
                 retryable=status in (429, 500, 502, 503, 504),
             )

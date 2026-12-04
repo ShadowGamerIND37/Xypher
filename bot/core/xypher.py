@@ -129,6 +129,41 @@ class xypher(commands.AutoShardedBot):
             else:
                 return commands.when_mentioned_or('')(self, message)
 
+    async def is_mention_ai_instruction(self, message: discord.Message) -> bool:
+        """
+        Return True when a guild message addresses the bot via @mention with a
+        natural-language instruction (and does NOT start with the server's text prefix).
+        Those messages are handled by Xypher AI Agent V2 in ANY channel rather than
+        getting hijacked by legacy prefix commands.
+        """
+        if message.author.bot or not message.guild or not self.user:
+            return False
+        if self.user not in message.mentions:
+            return False
+        content = (message.content or "").strip()
+        if not content:
+            return False
+        try:
+            data = await getConfig(message.guild.id)
+            prefix = data.get("prefix", ">")
+        except Exception:
+            prefix = ">"
+        # If the message begins with the server's text prefix (e.g. `?avatar @Xypher`),
+        # keep it as a normal prefix command where the bot is just an argument.
+        if prefix and content.startswith(prefix):
+            return False
+        # Strip only the bot's own mention(s); bare `@Xypher` stays with Mention cog.
+        import re
+        stripped = re.sub(rf"<@!?{self.user.id}>", "", content).strip()
+        return bool(stripped)
+
+    async def process_commands(self, message: discord.Message):
+        if message.author.bot:
+            return
+        if await self.is_mention_ai_instruction(message):
+            return
+        await super().process_commands(message)
+
     async def on_message_edit(self, before, after):
         ctx: Context = await self.get_context(after, cls=Context)
         if before.content != after.content:
