@@ -292,6 +292,7 @@ class AI (commands .Cog ):
         self .groq_api_key =os .getenv ("GROQ_API_KEY")
         if not self .groq_api_key :
             logger .warning ("GROQ_API_KEY environment variable not set. Groq AI will not work.")
+        self ._groq_model =None
         self .chatbot_enabled ={}
         self .chatbot_channels ={}
         self .conversation_history ={}
@@ -521,6 +522,47 @@ class AI (commands .Cog ):
             logger .error (f"Gemini AI error: {e}")
             return f"Sorry, I encountered an error while processing your request: {str(e)}"
 
+    async def _resolve_groq_model (self )->str :
+        """Pick a Groq model the key can actually use.
+
+        Uses GROQ_MODEL if set, otherwise queries Groq's /models endpoint and
+        selects a chat-capable model the account has access to. Caches the result.
+        """
+        env_model =os .getenv ("GROQ_MODEL")
+        if env_model :
+            return env_model
+        if self ._groq_model :
+            return self ._groq_model
+        fallback ="openai/gpt-oss-120b"
+        if not self .groq_api_key :
+            self ._groq_model =fallback
+            return fallback
+        try :
+            url ="https://api.groq.com/openai/v1/models"
+            headers ={"Authorization":f"Bearer {self.groq_api_key}"}
+            async with aiohttp .ClientSession ()as session :
+                async with session .get (url ,headers =headers )as resp :
+                    if resp .status ==200 :
+                        data =await resp .json ()
+                        ids =[m .get ("id")for m in data .get ("data" ,[])if m .get ("id")]
+                        preferred =("openai/gpt-oss-120b" ,"openai/gpt-oss-20b" ,"llama-3.3-70b-versatile" ,"llama-3.1-8b-instant")
+                        for p in preferred :
+                            if p in ids :
+                                self ._groq_model =p
+                                logger .info (f"Auto-detected Groq model: {p}")
+                                return p
+                        for mid in ids :
+                            low =mid .lower ()
+                            if "whisper"in low or "embed"in low or "guard"in low :
+                                continue
+                            self ._groq_model =mid
+                            logger .info (f"Auto-detected Groq model: {mid}")
+                            return mid
+        except Exception as e :
+            logger .warning (f"Groq model auto-detection failed, using fallback {fallback}: {e}")
+        self ._groq_model =fallback
+        return fallback
+
     async def _get_groq_response (self ,message :str ,context_messages :list )->str :
         """Get a response from Groq AI with full context."""
         try :
@@ -552,7 +594,7 @@ class AI (commands .Cog ):
                         })
 
             data ={
-            "model":os .getenv ("GROQ_MODEL" ,"openai/gpt-oss-120b"),
+            "model":await self ._resolve_groq_model (),
             "messages":api_messages ,
             "temperature":0.8 ,
             "max_tokens":1000 ,
