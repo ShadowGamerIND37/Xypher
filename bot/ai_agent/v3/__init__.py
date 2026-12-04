@@ -6,6 +6,7 @@
 from .orchestrator import XypherV3Orchestrator
 from .progress import (
     DiscordProgressTracker,
+    ProjectDeliveryView,
     V3CodeActionView,
     V3PaginatedEmbedView,
     attachments_to_discord_files,
@@ -15,6 +16,7 @@ from .task_manager import TaskManager, TaskState, V3TaskRecord
 __all__ = [
     "XypherV3Orchestrator",
     "DiscordProgressTracker",
+    "ProjectDeliveryView",
     "V3CodeActionView",
     "V3PaginatedEmbedView",
     "attachments_to_discord_files",

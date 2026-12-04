@@ -240,3 +240,119 @@ class V3CodeActionView(discord.ui.View):
         except Exception:
             pass
         self.stop()
+
+
+class _ProjectFileSelect(discord.ui.Select):
+    """Dropdown allowing users to preview any generated file inside Discord without unzipping first."""
+
+    def __init__(self, files: List[object]):
+        self._file_map = {}
+        options: List[discord.SelectOption] = []
+        for idx, gf in enumerate(files[:25]):
+            path = str(getattr(gf, "path", f"file_{idx}"))
+            size = int(getattr(gf, "size_bytes", 0))
+            size_txt = f"{size / 1024:.1f} KB" if size >= 1024 else f"{size} B"
+            key = str(idx)
+            self._file_map[key] = gf
+            options.append(
+                discord.SelectOption(
+                    label=path[:100],
+                    value=key,
+                    description=f"Preview file ({size_txt})"[:100],
+                    emoji=_partial_emoji(CODEBASE),
+                )
+            )
+        super().__init__(
+            placeholder="Inspect any generated file...",
+            min_values=1,
+            max_values=1,
+            options=options,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        gf = self._file_map.get(self.values[0])
+        if gf is None:
+            await interaction.response.send_message(f"{CROSS} File not found.", ephemeral=True)
+            return
+        path = str(getattr(gf, "path", "file.txt"))
+        content = str(getattr(gf, "content", ""))
+        ext = path.rsplit(".", 1)[-1].lower() if "." in path else "txt"
+        lang_map = {"py": "python", "js": "javascript", "ts": "typescript", "yml": "yaml", "sh": "bash", "md": "markdown"}
+        lang = lang_map.get(ext, ext)
+
+        if len(content) <= 3500:
+            embed = discord.Embed(
+                title=f"{CODEBASE} `{path}`",
+                description=f"```{lang}\n{content[:3600]}\n```",
+                color=0x5865F2,
+            )
+            embed.set_footer(text=f"{len(content.encode('utf-8')):,} bytes • Xypher AI V4 File Preview")
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+        else:
+            snippet = content[:1800]
+            embed = discord.Embed(
+                title=f"{CODEBASE} `{path}` (Preview + Full File Attached)",
+                description=f"```{lang}\n{snippet}\n... (truncated — full file attached below)\n```",
+                color=0x5865F2,
+            )
+            fname = path.rsplit("/", 1)[-1]
+            dfile = discord.File(io.BytesIO(content.encode("utf-8")), filename=fname)
+            await interaction.response.send_message(embed=embed, file=dfile, ephemeral=True)
+
+
+class ProjectDeliveryView(discord.ui.View):
+    """
+    Interactive delivery bar for `/ai zip` and `/ai create` projects:
+    - Inspect any generated file right inside Discord (dropdown menu)
+    - One-click `Download ZIP` button (re-delivers fresh `.zip` attachment ephemerally anytime)
+    - `Dismiss` button
+    """
+
+    def __init__(
+        self,
+        requester_id: int,
+        attachments: List[GeneratedAttachment],
+        generated_files: Optional[List[object]] = None,
+        timeout: float = 600.0,
+    ):
+        super().__init__(timeout=timeout)
+        self.requester_id = requester_id
+        self.attachments = list(attachments or [])
+        self.generated_files = list(generated_files or [])
+
+        if self.generated_files:
+            self.add_item(_ProjectFileSelect(self.generated_files))
+        if not self.attachments:
+            self.remove_item(self.download_zip_button)
+        else:
+            zip_att = next((a for a in self.attachments if a.filename.lower().endswith(".zip")), None)
+            if zip_att is not None:
+                self.download_zip_button.label = f"Download ZIP ({zip_att.size_bytes / 1024:.1f} KB)"[:80]
+            else:
+                self.download_zip_button.label = f"Download Files ({len(self.attachments)})"
+
+    @discord.ui.button(label="Download ZIP", style=discord.ButtonStyle.success, emoji=_partial_emoji(ZROCKET))
+    async def download_zip_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self.attachments:
+            await interaction.response.send_message(f"{CROSS} No ZIP archive available.", ephemeral=True)
+            return
+        files = attachments_to_discord_files(self.attachments[:10])
+        names = ", ".join(f"`{a.filename}`" for a in self.attachments[:5])
+        await interaction.response.send_message(
+            content=f"{TICK} Here is your downloadable project archive: {names}",
+            files=files,
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="Dismiss", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(DELETE_ALT1))
+    async def dismiss_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if interaction.user.id != self.requester_id:
+            await interaction.response.send_message(f"{CROSS} Only the requester can dismiss this.", ephemeral=True)
+            return
+        try:
+            await interaction.response.defer()
+            if interaction.message:
+                await interaction.message.delete()
+        except Exception:
+            pass
+        self.stop()

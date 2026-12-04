@@ -221,15 +221,43 @@ def validate_file_syntax(file: GeneratedFile) -> List[FileValidationIssue]:
     return issues
 
 
+def _salvage_partial_json_files(text: str) -> List[GeneratedFile]:
+    """
+    Rescue completed {"path": "...", "content": "..."} entries even when an LLM
+    hit max_tokens and truncated the outer JSON array/object.
+    """
+    rescued: List[GeneratedFile] = []
+    # Match individual JSON string fields for path and content (handling escaped chars)
+    entry_re = re.compile(
+        r'\{\s*"(?:path|filename|name)"\s*:\s*"((?:\\.|[^"\\])+)"\s*,'
+        r'\s*"content"\s*:\s*"((?:\\.|[^"\\])*)"'
+        r'(?:\s*,\s*"description"\s*:\s*"((?:\\.|[^"\\])*)")?',
+        flags=re.DOTALL,
+    )
+    for m in entry_re.finditer(text):
+        try:
+            raw_path = json.loads(f'"{m.group(1)}"')
+            content = json.loads(f'"{m.group(2)}"')
+            desc = json.loads(f'"{m.group(3)}"') if m.group(3) else ""
+            safe_path = normalize_safe_relpath(str(raw_path))
+        except Exception:
+            continue
+        rescued.append(GeneratedFile(path=safe_path, content=str(content), description=str(desc)))
+    return rescued
+
+
 def parse_files_from_ai_response(raw_text: str) -> List[GeneratedFile]:
     """
     Parse one or multiple generated files from an AI response.
-    Supports:
-      1. Structured JSON: {"files": [{"path": "...", "content": "..."}]}
-      2. Labeled fenced blocks:
-         `### path/to/file.py` or `**path/to/file.py**` or `FILE: path/to/file.py`
-         followed by ```lang ... ```
-      3. Fenced blocks with filename on info line: ```python:app.py
+    Supports (in priority order):
+      1. Delimiter blocks: `===FILE: path/to/file.ext===` ... `===END_FILE===`
+         (immune to JSON string escaping & quote issues!)
+      2. Structured JSON: {"files": [{"path": "...", "content": "..."}]}
+         plus tolerant partial-JSON salvage if truncated mid-stream.
+      3. Labeled fenced blocks:
+         `### path/to/file.py`, `### 1. path/to/file.py`, `**path/to/file.py**:`,
+         `FILE: path/to/file.py`, or `` `path/to/file.py` `` followed by ```lang ... ```
+      4. Fenced blocks with filename on info line: ```python:app.py
     """
     if not raw_text or not raw_text.strip():
         return []
@@ -237,11 +265,33 @@ def parse_files_from_ai_response(raw_text: str) -> List[GeneratedFile]:
     text = raw_text.strip()
     files: List[GeneratedFile] = []
 
-    # 1) Try JSON object extraction
+    # 1) Delimiter block parser (===FILE: path=== ... ===END_FILE===)
+    delim_re = re.compile(
+        r"===\s*FILE\s*:\s*([^\n=]+?)\s*===\r?\n(.*?)(?:\r?\n===\s*END_FILE\s*===|(?=\r?\n===\s*FILE\s*:)|\Z)",
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    for m in delim_re.finditer(text):
+        raw_path = m.group(1).strip().strip("`'\"* ")
+        body = m.group(2)
+        # Strip accidental outer markdown fence if model wrapped file body in ```lang ... ```
+        fence_wrap = re.match(r"^```[a-zA-Z0-9_.:/-]*\r?\n(.*?)\r?\n```\s*$", body.strip(), flags=re.DOTALL)
+        if fence_wrap:
+            body = fence_wrap.group(1)
+        try:
+            safe_path = normalize_safe_relpath(raw_path)
+        except ValueError:
+            continue
+        files.append(GeneratedFile(path=safe_path, content=body))
+    if files:
+        return _deduplicate_files(files)
+
+    # 2) Structured JSON object extraction
     json_candidates: List[str] = []
     if text.startswith("{"):
         json_candidates.append(text)
-    json_candidates.extend(re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL))
+    # Match outermost ```json ... ``` blocks greedily to avoid stopping early at inner braces
+    for m in re.finditer(r"```(?:json)?\s*\n(\{.*?\})\s*\n```", text, flags=re.DOTALL):
+        json_candidates.append(m.group(1))
     first_brace = text.find("{")
     last_brace = text.rfind("}")
     if first_brace != -1 and last_brace > first_brace:
@@ -274,11 +324,17 @@ def parse_files_from_ai_response(raw_text: str) -> List[GeneratedFile]:
             if files:
                 return _deduplicate_files(files)
 
-    # 2) Parse labeled fenced code blocks
+    # 2b) Tolerant partial-JSON salvage if response was truncated mid-JSON
+    if '"files"' in text and '"content"' in text:
+        salvaged = _salvage_partial_json_files(text)
+        if salvaged:
+            return _deduplicate_files(salvaged)
+
+    # 3) Enhanced labeled fenced code blocks (supports numbering, File:, backticks, bold, colons & blank lines)
     pattern = re.compile(
-        r"(?:(?:^|\n)(?:#{1,6}\s*|FILE:\s*|\*\*)`?([A-Za-z0-9_./-]+\.[A-Za-z0-9_.-]+)`?\*?\*?\s*\n)?"
-        r"```([a-zA-Z0-9_.:/-]*)\n(.*?)```",
-        flags=re.DOTALL,
+        r"(?:(?:^|\n)(?:(?:#{1,6}\s*|\*\*|-\s*|\d+\.\s*)*(?:FILE\s*:\s*)?`?([A-Za-z0-9_./-]+\.[A-Za-z0-9_.-]+)`?\*?\*?\s*:?\s*\n+))?"
+        r"```([a-zA-Z0-9_.:/-]*)\r?\n(.*?)```",
+        flags=re.DOTALL | re.IGNORECASE,
     )
     counter = 0
     for match in pattern.finditer(text):
@@ -291,6 +347,9 @@ def parse_files_from_ai_response(raw_text: str) -> List[GeneratedFile]:
         if not chosen_path and "." in info and "/" in info:
             chosen_path = info.strip()
         if not chosen_path:
+            # Skip json blocks that look like malformed wrapper JSON instead of real project files
+            if info.strip().lower() == "json" and '"files"' in code_body and '"content"' in code_body:
+                continue
             counter += 1
             lang_hint = info.split(":")[0].strip().lower()
             ext = extension_for_language(lang_hint)

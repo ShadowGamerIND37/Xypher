@@ -90,6 +90,7 @@ from ai_agent import (
     ExecutionPolicy,
     LiveDataEngine,
     PermissionChecker,
+    ProjectDeliveryView,
     V3CodeActionView,
     V3PaginatedEmbedView,
     attachments_to_discord_files,
@@ -446,6 +447,33 @@ class AI (commands .Cog ):
                 ),
                 color =0xEF4444 ,
                 timestamp =discord .utils .utcnow (),
+            )
+            await ctx .send (embed =embed )
+            return 
+        if isinstance (orig ,commands .MissingRequiredArgument ):
+            cmd_name =ctx .command .qualified_name if ctx .command else "ai"
+            sig =ctx .command .signature if ctx .command else ""
+            prefix =getattr (ctx ,"clean_prefix","?")or "?"
+            embed =discord .Embed (
+                title =f"{ZWARNING} Missing Required Argument",
+                description =(
+                    f"{CROSS} Missing required parameter: **`{orig.param.name}`**\n"
+                    f"{ZARROW} **Usage:** `{prefix}{cmd_name} {sig}`"
+                ),
+                color =0xF59E0B ,
+                timestamp =discord .utils .utcnow (),
+            )
+            embed .set_footer (text ="Xypher AI V4 • Command Help")
+            await ctx .send (embed =embed )
+            return 
+        if isinstance (orig ,(commands .BadArgument ,commands .ChannelNotFound ,commands .RoleNotFound )):
+            cmd_name =ctx .command .qualified_name if ctx .command else "ai"
+            sig =ctx .command .signature if ctx .command else ""
+            prefix =getattr (ctx ,"clean_prefix","?")or "?"
+            embed =discord .Embed (
+                title =f"{CROSS} Invalid Argument",
+                description =f"{ZWARNING} {orig}\n{ZARROW} **Usage:** `{prefix}{cmd_name} {sig}`",
+                color =0xEF4444 ,
             )
             await ctx .send (embed =embed )
             return 
@@ -1618,36 +1646,68 @@ Support server: https://discord.gg/hp3Z8GZeef"""
         except Exception as e :
             logger .error (f"Error cleaning up old conversations: {e}")
 
+    @staticmethod 
+    def _smart_split_markdown (content :str ,limit :int =1950 )->list :
+        """Split long AI output at clean line/paragraph boundaries while preserving open ```code``` fences."""
+        text =(content or "").strip ()
+        if not text :
+            return ["Done!"]
+        if len (text )<=limit :
+            return [text ]
+
+        chunks =[]
+        remaining =text 
+        open_fence_lang =None 
+
+        while remaining :
+            prefix =f"```{open_fence_lang}\n"if open_fence_lang is not None else ""
+            max_body =limit -len (prefix )-8  # reserve space for closing ```
+            if len (remaining )<=max_body :
+                part =prefix +remaining 
+                chunks .append (part )
+                break 
+
+            # Prefer splitting on paragraph break, then line break, then space
+            cut =remaining .rfind ("\n\n",0 ,max_body )
+            if cut <max_body //3 :
+                cut =remaining .rfind ("\n",0 ,max_body )
+            if cut <max_body //3 :
+                cut =remaining .rfind (" ",0 ,max_body )
+            if cut <=0 :
+                cut =max_body 
+
+            segment =remaining [:cut ].rstrip ()
+            remaining =remaining [cut :].lstrip ("\n")
+
+            # Track whether a code fence is open after this segment
+            fence_state =open_fence_lang 
+            for line in segment .splitlines ():
+                stripped =line .strip ()
+                if stripped .startswith ("```"):
+                    if fence_state is None :
+                        fence_state =stripped [3 :].strip ()
+                    else :
+                        fence_state =None 
+
+            part =prefix +segment 
+            if fence_state is not None :
+                part =part +"\n```"
+            chunks .append (part )
+            open_fence_lang =fence_state 
+
+        return chunks or [text [:limit ]]
+
     async def split_and_send (self ,channel ,content :str ,reply_to =None ,allowed_mentions =None ):
-        """Split long messages and send them, tracking AI message IDs for follow-up replies."""
+        """Split long messages cleanly (preserving code blocks) and track AI message IDs for follow-up replies."""
         sent_messages =[]
-        if len (content )<=2000 :
-            if reply_to :
-                m =await reply_to .reply (content ,allowed_mentions =allowed_mentions )
+        parts =self ._smart_split_markdown (content ,limit =1950 )
+        for i ,part in enumerate (parts ):
+            if i ==0 and reply_to :
+                m =await reply_to .reply (part ,allowed_mentions =allowed_mentions )
             else :
-                m =await channel .send (content ,allowed_mentions =allowed_mentions )
+                m =await channel .send (part ,allowed_mentions =allowed_mentions )
             if m is not None :
                 sent_messages .append (m )
-        else :
-
-            parts =[]
-            while len (content )>2000 :
-                split_point =content .rfind (' ',0 ,2000 )
-                if split_point ==-1 :
-                    split_point =2000 
-                parts .append (content [:split_point ])
-                content =content [split_point :].lstrip ()
-            if content :
-                parts .append (content )
-
-
-            for i ,part in enumerate (parts ):
-                if i ==0 and reply_to :
-                    m =await reply_to .reply (part ,allowed_mentions =allowed_mentions )
-                else :
-                    m =await channel .send (part ,allowed_mentions =allowed_mentions )
-                if m is not None :
-                    sent_messages .append (m )
         for m in sent_messages :
             if getattr (m ,"id",None ):
                 self ._ai_message_ids .append (m .id )
@@ -2600,17 +2660,44 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             iss_lines =[f"{ZWARNING} `{i.path}`: {i.message}"for i in result .validation_issues [:5 ]]
             embed .add_field (name =f"{ZWARNING} Validation Notices",value ="\n".join (iss_lines )[:1024 ],inline =False )
 
+        if result .zip_package :
+            embed .add_field (
+                name =f"{ZROCKET} Downloadable ZIP Archive",
+                value =(
+                    f"{TICK} **`{result.zip_package.archive_name}`** "
+                    f"(`{result.zip_package.compressed_bytes / 1024:.1f} KB` compressed • "
+                    f"`{result.zip_package.total_uncompressed_bytes / 1024:.1f} KB` source • "
+                    f"`{result.zip_package.file_count}` files)\n"
+                    f"{ZARROW} Attached directly to this message — click the file or press **`Download ZIP`** below!"
+                ),
+                inline =False ,
+            )
+
         footer =f"Task: {rec.task_id} • Model: {result.model_used or 'auto'}"
         if result .zip_package :
             footer +=f" • ZIP: {result.zip_package.compressed_bytes / 1024:.1f} KB"
         embed .set_footer (text =footer )
 
         files =attachments_to_discord_files (result .attachments )
+        delivery_view =ProjectDeliveryView (
+            requester_id =ctx .author .id ,
+            attachments =result .attachments ,
+            generated_files =result .files ,
+        )
         try :
             await status_msg .delete ()
         except Exception :
             pass 
-        await ctx .send (embed =embed ,files =files [:10 ])
+        try :
+            await ctx .send (embed =embed ,files =files [:10 ],view =delivery_view )
+        except discord .HTTPException :
+            # Fallback if a slash-command interaction token expired during a long project build
+            await ctx .channel .send (
+                content =f"{ctx.author.mention} {TICK} Your project archive is ready!",
+                embed =embed ,
+                files =attachments_to_discord_files (result .attachments )[:10 ],
+                view =delivery_view ,
+            )
 
     @ai .command (name ="create",aliases =["project","build"],description ="Plan, generate, validate, and package a complete multi-file project")
     @app_commands .describe (request ="Describe the application, bot, website, or plugin to build")
