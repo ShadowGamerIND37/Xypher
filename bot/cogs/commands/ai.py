@@ -18,7 +18,40 @@ import aiosqlite
 from discord .ext import commands ,tasks 
 from discord.ui import LayoutView, TextDisplay, Separator, Container
 from utils.cv2 import CV2, build_container
-from utils.emoji import CROSS, TICK, ENABLE, DISABLE, MENTION, SEED, TIME
+from utils.emoji import (
+    ARROWRED,
+    CODEBASE,
+    CROSS,
+    DELETE_ALT1,
+    DISABLE,
+    ENABLE,
+    GAMES,
+    HEART3,
+    INDEX,
+    INFO,
+    KING,
+    LEVEL_UP,
+    MENTION,
+    MESSAGE,
+    MUSIC,
+    REWIND_ALT1,
+    SEED,
+    STAR,
+    SYSTEM,
+    THUNDER,
+    TICK,
+    TIME,
+    XYPHERLINKS,
+    XYPHER_SEARCH,
+    ZAI,
+    ZBOT,
+    ZMODULE,
+    ZSAFE,
+    ZSETTINGS,
+    ZTADA,
+    ZWARNING,
+    ZWRENCH,
+)
 try :
     import google .generativeai as genai 
     GEMINI_AVAILABLE =True 
@@ -36,6 +69,7 @@ import re
 import io 
 from PIL import Image 
 from utils.config import *
+from ai_agent import XypherAgent, ApprovalManager, ApprovalView, ExecutionPolicy
 
 logger =logging .getLogger ('discord')
 logger .setLevel (logging .WARNING )
@@ -249,12 +283,12 @@ Ready to have meaningful conversations and help with anything you need! 💖"""
             )
             await self .ai_cog .bot .db .commit ()
 
-            view = CV2View("✨ Personality Set", "Your AI personality has been updated! The AI will now respond according to your preferences.", f"**Your Personality:**\n{personality[:1024]}")
+            view = CV2View(f"{STAR} Personality Set", "Your AI personality has been updated! The AI will now respond according to your preferences.", f"**Your Personality:**\n{personality[:1024]}")
             await interaction .followup .send (view=view, ephemeral =True )
 
         except Exception as e :
             logger .error (f"Error saving personality: {e}")
-            view = CV2View("❌ Error", f"Failed to save personality: {e}")
+            view = CV2View(f"{CROSS} Error", f"Failed to save personality: {e}")
             await interaction .followup .send (view=view, ephemeral =True )
 
 class TriviaAnswerView (discord .ui .View ):
@@ -301,6 +335,9 @@ class AI (commands .Cog ):
         self .roleplay_channels ={}
         self .question_cache ={cat :[]for cat in categories }
 
+        # Initialize Xypher AI Agent V2 and expose on bot for API/cross-cog integration
+        self .agent =XypherAgent (bot )
+        self .bot .ai_agent =self .agent
 
         asyncio .create_task (self ._delayed_init ())
 
@@ -396,6 +433,7 @@ class AI (commands .Cog ):
         await self .bot .wait_until_ready ()
         await self ._create_tables ()
         await self ._load_data ()
+        await self .agent .initialize ()
 
     async def _load_data (self ):
         try :
@@ -451,18 +489,52 @@ class AI (commands .Cog ):
 
 
             history =await self ._get_conversation_history (user_id ,guild_id ,limit =30 )
+            user_personality =await self ._get_user_personality (user_id ,guild_id )
 
             async with message .channel .typing ():
-                response =await self ._get_response (content ,history ,guild_id ,user_id )
-                await message .reply (
-                response ,
-                mention_author =True ,
-                allowed_mentions =discord .AllowedMentions (users =True )
+                agent_response =await self .agent .handle_instruction (
+                    instruction =content ,
+                    guild =message .guild ,
+                    channel =message .channel ,
+                    author =message .author ,
+                    message =message ,
+                    user_personality =user_personality ,
+                    extra_history =history ,
                 )
+                await self ._dispatch_agent_response (
+                    channel =message .channel ,
+                    response =agent_response ,
+                    reply_to =message ,
+                )
+                await self ._store_conversation_message (user_id ,guild_id ,"assistant",agent_response .text )
+                await self ._save_chat_history (message .author .id ,guild_id ,content ,agent_response .text )
+            return
 
-
-                await self ._store_conversation_message (user_id ,guild_id ,"assistant",response )
-                await self ._save_chat_history (message .author .id ,guild_id ,content ,response )
+        # Natural-language @Bot <instruction> handling (leaves bare @Bot mentions to Mention cog and valid prefix commands untouched)
+        if self .bot .user and self .bot .user in message .mentions and channel_id not in self .roleplay_channels :
+            stripped =re .sub (rf"<@!?{self.bot.user.id}>","",message .content ).strip ()
+            if stripped :
+                ctx =await self .bot .get_context (message )
+                if not ctx .valid :
+                    user_id =message .author .id
+                    history =await self ._get_conversation_history (user_id ,guild_id ,limit =15 )
+                    user_personality =await self ._get_user_personality (user_id ,guild_id )
+                    async with message .channel .typing ():
+                        agent_response =await self .agent .handle_instruction (
+                            instruction =stripped ,
+                            guild =message .guild ,
+                            channel =message .channel ,
+                            author =message .author ,
+                            message =message ,
+                            user_personality =user_personality ,
+                            extra_history =history ,
+                        )
+                        await self ._dispatch_agent_response (
+                            channel =message .channel ,
+                            response =agent_response ,
+                            reply_to =message ,
+                        )
+                    return
 
 
         if channel_id in self .roleplay_channels :
@@ -636,7 +708,7 @@ class AI (commands .Cog ):
 
                 system_context .append ({
                 "role":"system",
-                "content":"You are a Discord bot with many features including moderation, entertainment, music, games, AI capabilities, and utilities. Support server: https://discord.gg/shadowgamerind"
+                "content":"You are a Discord bot with many features including moderation, entertainment, music, games, AI capabilities, and utilities. Support server: https://discord.gg/hp3Z8GZeef"
                 })
             else :
 
@@ -648,7 +720,7 @@ You have a caring, helpful personality and can remember conversations with users
 
 Be natural, conversational, and genuine in your responses. Don't be overly formal or robotic. Use the conversation history to provide personalized responses that feel like talking to a real friend who happens to be very knowledgeable and helpful.
 
-Support server: https://discord.gg/shadowgamerind"""
+Support server: https://discord.gg/hp3Z8GZeef"""
                 })
 
 
@@ -698,12 +770,12 @@ Support server: https://discord.gg/shadowgamerind"""
 
 
                 else :
-                    view = CV2View("🔍 Analysis", "The replied message has no content to analyze (no text or images).")
+                    view = CV2View(f"{XYPHER_SEARCH} Analysis", "The replied message has no content to analyze (no text or images).")
                     await ctx .send (view=view)
                     return 
 
             except discord .NotFound :
-                view = CV2View("🔍 Analysis", "Could not find the replied message.")
+                view = CV2View(f"{XYPHER_SEARCH} Analysis", "Could not find the replied message.")
                 await ctx .send (view=view)
                 return 
 
@@ -720,7 +792,7 @@ Support server: https://discord.gg/shadowgamerind"""
                     await self .analyze_text (ctx ,ctx .message .content )
                     return 
                 else :
-                    view = CV2View("🖼️ Image Analysis / 📝 Text Analysis", "No images or text found in recent messages. Please provide an image URL, text, or reply to a message with an image/text.")
+                    view = CV2View(f"{XYPHER_SEARCH} Image / Text Analysis", "No images or text found in recent messages. Please provide an image URL, text, or reply to a message with an image/text.")
                     await ctx .send (view=view)
                     return 
 
@@ -731,7 +803,7 @@ Support server: https://discord.gg/shadowgamerind"""
         """Analyze an image using the Gemini Vision API and return CV2View"""
         try :
             if not self .gemini_api_key :
-                return CV2View("🖼️ Image Analysis", "Gemini API key not configured.")
+                return CV2View(f"{XYPHER_SEARCH} Image Analysis", "Gemini API key not configured.")
 
             genai .configure (api_key =self .gemini_api_key )
             model =genai .GenerativeModel ('gemini-1.5-pro')
@@ -744,17 +816,17 @@ Support server: https://discord.gg/shadowgamerind"""
             try :
                 image =Image .open (io .BytesIO (image_data ))
             except ImportError :
-                return CV2View("🖼️ Image Analysis", "PIL library not available for image processing.")
+                return CV2View(f"{XYPHER_SEARCH} Image Analysis", "PIL library not available for image processing.")
 
             prompt ="What is shown in this image? Provide a detailed description."
 
 
             response =model .generate_content ([prompt ,image ])
 
-            return CV2View("🖼️ Image Analysis", response.text, f"🔗 [View Image]({image_url})", f"Analyzed by **{ctx.author}**")
+            return CV2View(f"{XYPHER_SEARCH} Image Analysis", response.text, f"{XYPHERLINKS} [View Image]({image_url})", f"Analyzed by **{ctx.author}**")
         except Exception as e :
             logger .error (f"Error analyzing image: {e}")
-            return CV2View("🖼️ Image Analysis", "An error occurred during analysis.")
+            return CV2View(f"{XYPHER_SEARCH} Image Analysis", "An error occurred during analysis.")
 
     @ai .command (name ="code",description ="Generate code in any programming language")
     @app_commands .describe (language ="Programming language",description ="Description of what the code should do")
@@ -773,7 +845,7 @@ Support server: https://discord.gg/shadowgamerind"""
 
 
             if len (formatted_code )<=3900 :
-                view = CV2View("💻 Generated Code", f"**Language:** {language}\n**Task:** {description}\n\n{formatted_code}", f"Generated for **{ctx.author}**")
+                view = CV2View(f"{CODEBASE} Generated Code", f"**Language:** {language}\n**Task:** {description}\n\n{formatted_code}", f"Generated for **{ctx.author}**")
                 await ctx .send (view=view)
             else :
 
@@ -795,7 +867,7 @@ Support server: https://discord.gg/shadowgamerind"""
 
                     async def format_page (self ,menu ,content ):
                         embed =discord .Embed (
-                        title ="💻 Generated Code",
+                        title =f"{CODEBASE} Generated Code",
                         description =f"**Language:** {self.language}\n**Task:** {self.description}\n\n{content}",
                         color =0xFF0000 ,
                         timestamp =datetime .now (timezone .utc )
@@ -838,7 +910,7 @@ Support server: https://discord.gg/shadowgamerind"""
             history =[{"role":"user","content":prompt }]
             explanation =await self ._get_groq_response (prompt ,history )
 
-            view = CV2View(f"📚 Explanation: {topic}", explanation[:4000], f"**Level:** {level.capitalize()}")
+            view = CV2View(f"{INFO} Explanation: {topic}", explanation[:4000], f"**Level:** {level.capitalize()}")
             await ctx .send (view=view)
         except Exception as e :
             pass 
@@ -859,8 +931,10 @@ Support server: https://discord.gg/shadowgamerind"""
         (user_id ,guild_id )
         )
         await self .bot .db .commit ()
+        await self .agent .initialize ()
+        await self .agent .memory .clear_user_memory (guild_id ,user_id )
 
-        view = CV2View("🧹 Conversation Cleared", "Your conversation history has been cleared. The AI will start fresh in future interactions.")
+        view = CV2View(f"{DELETE_ALT1} Conversation Cleared", "Your conversation history has been cleared. The AI will start fresh in future interactions.")
         await ctx .send (view=view, ephemeral =True )
 
     @ai .command (name ="mood-analyzer",description ="Analyze the mood/sentiment of text")
@@ -876,7 +950,7 @@ Support server: https://discord.gg/shadowgamerind"""
             analysis =await self ._get_gemini_response (prompt ,history )
 
             analyzed_text = text[:512] + "..." if len(text) > 512 else text
-            view = CV2View("😊 Mood Analysis", analysis, f"**Analyzed Text:**\n{analyzed_text}")
+            view = CV2View(f"{ZAI} Mood Analysis", analysis, f"**Analyzed Text:**\n{analyzed_text}")
             await ctx .send (view=view)
         except Exception as e :
             pass 
@@ -886,7 +960,7 @@ Support server: https://discord.gg/shadowgamerind"""
         """Set your personal AI personality"""
 
         if not hasattr (ctx ,'interaction')or not ctx .interaction :
-            view = CV2View("🎭 AI Personality", "This command is only available as a slash command! Use `/ai personality` instead.")
+            view = CV2View(f"{ZAI} AI Personality", "This command is only available as a slash command! Use `/ai personality` instead.")
             await ctx .send (view=view)
             return 
 
@@ -926,14 +1000,14 @@ Support server: https://discord.gg/shadowgamerind"""
         stats =await self ._get_conversation_stats (user_id ,guild_id )
 
         if not stats :
-            view = CV2View("📊 Conversation Statistics", "You don't have any conversation history with me yet! Start chatting to build our conversation~")
+            view = CV2View(f"{INDEX} Conversation Statistics", "You don't have any conversation history with me yet! Start chatting to build our conversation~")
         else :
             from datetime import datetime 
             first_msg =datetime .fromisoformat (stats ["first_message"].replace ('Z','+00:00'))
             last_msg =datetime .fromisoformat (stats ["last_message"].replace ('Z','+00:00'))
 
-            view = CV2View("📊 Your Conversation Statistics",
-                f"💬 **Total Messages:** {stats['message_count']} messages\n🕐 **First Chat:** <t:{int(first_msg.timestamp())}:R>\n🕒 **Last Chat:** <t:{int(last_msg.timestamp())}:R>",
+            view = CV2View(f"{INDEX} Your Conversation Statistics",
+                f"{MESSAGE} **Total Messages:** {stats['message_count']} messages\n{TIME} **First Chat:** <t:{int(first_msg.timestamp())}:R>\n{TIME} **Last Chat:** <t:{int(last_msg.timestamp())}:R>",
                 "🌸 I remember our last 30 messages and auto-clean after 2 hours of inactivity for better conversation continuity~")
 
         await ctx .send (view=view, ephemeral =True )
@@ -993,7 +1067,7 @@ Support server: https://discord.gg/shadowgamerind"""
         if guild_id in self .chatbot_channels :
             del self .chatbot_channels [guild_id ]
 
-        view = CV2View("🔇 AI Chatbot Deactivated", "AI chatbot has been disabled in this server.")
+        view = CV2View(f"{DISABLE} AI Chatbot Deactivated", "AI chatbot has been disabled in this server.")
         await ctx .send (view=view)
 
     @ai .command (name ="summarize",description ="Summarize a long text")
@@ -1012,7 +1086,7 @@ Support server: https://discord.gg/shadowgamerind"""
                 pass 
 
         if not text :
-            view = CV2View("📝 Text Summarizer", "Please provide text to summarize or reply to a message.")
+            view = CV2View(f"{MESSAGE} Text Summarizer", "Please provide text to summarize or reply to a message.")
             await ctx .send (view=view)
             return 
 
@@ -1023,7 +1097,7 @@ Support server: https://discord.gg/shadowgamerind"""
             summary =await self ._get_groq_response (prompt ,history )
 
             original_text = text[:512] + "..." if len(text) > 512 else text
-            view = CV2View("📝 Text Summary", summary, f"**Original Text:**\n{original_text}")
+            view = CV2View(f"{MESSAGE} Text Summary", summary, f"**Original Text:**\n{original_text}")
             await ctx .send (view=view)
         except Exception as e :
             pass 
@@ -1038,7 +1112,7 @@ Support server: https://discord.gg/shadowgamerind"""
             history =[{"role":"user","content":question }]
             answer =await self ._get_groq_response (question ,history )
 
-            view = CV2View("🤖 AI Response", answer, f"**Your Question:**\n{question}")
+            view = CV2View(f"{ZAI} AI Response", answer, f"**Your Question:**\n{question}")
             await ctx .send (view=view)
         except Exception as e :
             pass 
@@ -1082,13 +1156,15 @@ Support server: https://discord.gg/shadowgamerind"""
                 del self .conversation_history [user_id ]
 
             await self .bot .db .commit ()
+            await self .agent .initialize ()
+            await self .agent .memory .clear_user_memory (guild_id ,user_id )
 
-            view = CV2View("🗑️ Your Data Cleared", "Your AI conversation data and personality have been cleared successfully. The AI will start fresh with you!")
+            view = CV2View(f"{DELETE_ALT1} Your Data Cleared", "Your AI conversation data and personality have been cleared successfully. The AI will start fresh with you!")
             await ctx .send (view=view, ephemeral =True )
 
         except Exception as e :
             logger .error (f"Error clearing user AI data: {e}")
-            view = CV2View("❌ Error", f"Failed to clear your data: {e}")
+            view = CV2View(f"{CROSS} Error", f"Failed to clear your data: {e}")
             await ctx .send (view=view, ephemeral =True )
 
     async def _get_conversation_stats (self ,user_id :int ,guild_id :int )->dict :
@@ -1324,14 +1400,14 @@ Support server: https://discord.gg/shadowgamerind"""
 
             fact =random .choice (fallback_facts )
 
-        view = CV2View("🌟 Fun Fact!", fact)
+        view = CV2View(f"{STAR} Fun Fact!", fact)
         await ctx .send (view=view)
 
     async def analyze_image (self ,ctx ,image_url :str ):
         """Analyze an image using the Gemini Vision API and return CV2View"""
         try :
             if not self .gemini_api_key :
-                return CV2View("🖼️ Image Analysis", "Gemini API key not configured.")
+                return CV2View(f"{XYPHER_SEARCH} Image Analysis", "Gemini API key not configured.")
 
             genai .configure (api_key =self .gemini_api_key )
             model =genai .GenerativeModel ('gemini-1.5-pro')
@@ -1344,17 +1420,17 @@ Support server: https://discord.gg/shadowgamerind"""
             try :
                 image =Image .open (io .BytesIO (image_data ))
             except ImportError :
-                return CV2View("🖼️ Image Analysis", "PIL library not available for image processing.")
+                return CV2View(f"{XYPHER_SEARCH} Image Analysis", "PIL library not available for image processing.")
 
             prompt ="What is shown in this image? Provide a detailed description."
 
 
             response =model .generate_content ([prompt ,image ])
 
-            return CV2View("🖼️ Image Analysis", response.text, f"🔗 [View Image]({image_url})", f"Analyzed by **{ctx.author}**")
+            return CV2View(f"{XYPHER_SEARCH} Image Analysis", response.text, f"{XYPHERLINKS} [View Image]({image_url})", f"Analyzed by **{ctx.author}**")
         except Exception as e :
             logger .error (f"Error analyzing image: {e}")
-            return CV2View("🖼️ Image Analysis", "An error occurred during analysis.")
+            return CV2View(f"{XYPHER_SEARCH} Image Analysis", "An error occurred during analysis.")
 
     async def analyze_text (self ,ctx ,text_content :str ):
         """Analyze text content using AI and send response"""
@@ -1368,11 +1444,11 @@ Support server: https://discord.gg/shadowgamerind"""
             analysis =await self ._get_groq_response (prompt ,history )
 
             analyzed_text = text_content[:512] + "..." if len(text_content) > 512 else text_content
-            view = CV2View("📝 Text Analysis", analysis, f"**Analyzed Text:**\n{analyzed_text}")
+            view = CV2View(f"{XYPHER_SEARCH} Text Analysis", analysis, f"**Analyzed Text:**\n{analyzed_text}")
             await ctx .send (view=view)
         except Exception as e :
             logger .error (f"Error analyzing text: {e}")
-            view = CV2View("📝 Text Analysis", "An error occurred during analysis.")
+            view = CV2View(f"{XYPHER_SEARCH} Text Analysis", "An error occurred during analysis.")
             await ctx .send (view=view)
 
     async def generate_trivia_question (self ,category :str ,used_questions :list ):
@@ -1493,14 +1569,14 @@ Support server: https://discord.gg/shadowgamerind"""
         """Start a trivia game"""
         channel_id =ctx .channel .id 
         if channel_id in self .active_games :
-            view = CV2View("🧠 Trivia Game", "A trivia game is already active in this channel!")
+            view = CV2View(f"{GAMES} Trivia Game", "A trivia game is already active in this channel!")
             await ctx .send (view=view)
             return 
 
         effective_category =category .lower ()if category else "mixed"
         question_data =await self .generate_trivia_question (effective_category ,[])
         if not question_data :
-            view = CV2View("🧠 Trivia Game", "Failed to generate a trivia question. Try again later.")
+            view = CV2View(f"{GAMES} Trivia Game", "Failed to generate a trivia question. Try again later.")
             await ctx .send (view=view)
             return 
 
@@ -1519,7 +1595,7 @@ Support server: https://discord.gg/shadowgamerind"""
         }
 
         view =TriviaAnswerView (self ,channel_id ,question_data ["answer"],question_data ["incorrect_answers"])
-        trivia_view = CV2View("🧠 Trivia Game", f"**Round 1/{self.active_games[channel_id]['max_rounds']}**\nCategory: {category or 'Mixed'}\n{question_data['question']}\n\n*Click a button to answer! First correct answer wins the point.*")
+        trivia_view = CV2View(f"{GAMES} Trivia Game", f"**Round 1/{self.active_games[channel_id]['max_rounds']}**\nCategory: {category or 'Mixed'}\n{question_data['question']}\n\n*Click a button to answer! First correct answer wins the point.*")
         await ctx .send (view =view )
 
     async def handle_trivia_answer (self ,interaction :discord .Interaction ,channel_id :int ,selected_answer :str ):
@@ -1552,7 +1628,7 @@ Support server: https://discord.gg/shadowgamerind"""
         )
 
         response_message =(
-        f"🎉 First to answer! Correct! The answer was **{game['current_answer']}**. +1 point!"
+        f"{ZTADA} First to answer! Correct! The answer was **{game['current_answer']}**. +1 point!"
         if is_correct 
         else f"{CROSS} Incorrect. The answer was **{game['current_answer']}**. Your guess: **{selected_answer}**. -1 point."
         )
@@ -1562,7 +1638,7 @@ Support server: https://discord.gg/shadowgamerind"""
         question_data =await self .generate_trivia_question (game ["category"],recent_questions )
         if not question_data :
             del self .active_games [channel_id ]
-            view = CV2View("🧠 Trivia Game", "Failed to generate the next question. Game ended.")
+            view = CV2View(f"{GAMES} Trivia Game", "Failed to generate the next question. Game ended.")
             await interaction .followup .send (view=view)
             return 
 
@@ -1579,12 +1655,12 @@ Support server: https://discord.gg/shadowgamerind"""
                 user =await interaction .guild .fetch_member (uid )
                 response_message +=f"- {user.display_name if user else 'Unknown'}: {score}\n"
             del self .active_games [channel_id ]
-            view = CV2View("🧠 Trivia Game", response_message)
+            view = CV2View(f"{GAMES} Trivia Game", response_message)
             await interaction .followup .send (view=view)
         else :
             response_message +=f"\n\n**Round {game['round']}/{game['max_rounds']}**\n{game['current_question']}"
             view =TriviaAnswerView (self ,channel_id ,game ["current_answer"],game ["incorrect_answers"])
-            trivia_view = CV2View("🧠 Trivia Game", response_message + "\n\n*Click a button to answer! First correct answer wins the point.*")
+            trivia_view = CV2View(f"{GAMES} Trivia Game", response_message + "\n\n*Click a button to answer! First correct answer wins the point.*")
             await interaction .followup .send (view =view )
 
     async def show_stats (self ,ctx ):
@@ -1592,7 +1668,7 @@ Support server: https://discord.gg/shadowgamerind"""
         user_id =ctx .author .id 
         stats =await self .trivia_scores .find_one ({"userId":user_id })
         if not stats :
-            view = CV2View("🧠 Trivia Statistics", "You haven't played any trivia games yet! Start one with `/ai trivia`.")
+            view = CV2View(f"{INDEX} Trivia Statistics", "You haven't played any trivia games yet! Start one with `/ai trivia`.")
             await ctx .send (view=view)
             return 
 
@@ -1600,7 +1676,7 @@ Support server: https://discord.gg/shadowgamerind"""
         total_correct =sum (1 for h in stats ["history"]if h ["score"]>0 )
         win_rate =(total_correct /total_games *100 )if total_games >0 else 0 
 
-        view = CV2View("🧠 Your Trivia Statistics",
+        view = CV2View(f"{INDEX} Your Trivia Statistics",
             f"**Total Score:** {stats['score']}\n"
             f"**Games Played:** {total_games}\n"
             f"**Correct Answers:** {total_correct}\n"
@@ -1611,7 +1687,7 @@ Support server: https://discord.gg/shadowgamerind"""
         """Show trivia leaderboard"""
         top_scores =await self .trivia_scores .find ()
         if not top_scores :
-            view = CV2View("🏆 Trivia Leaderboard", "No scores yet! Play a trivia game to get started.")
+            view = CV2View(f"{KING} Trivia Leaderboard", "No scores yet! Play a trivia game to get started.")
             await ctx .send (view=view)
             return 
 
@@ -1627,7 +1703,7 @@ Support server: https://discord.gg/shadowgamerind"""
                 emoji =f"{index}."
             leaderboard +=f"{emoji} {entry['username']}: {entry['score']}\n"
 
-        view = CV2View("🏆 Trivia Leaderboard", leaderboard)
+        view = CV2View(f"{KING} Trivia Leaderboard", leaderboard)
         await ctx .send (view=view)
 
     async def enable_roleplay (self ,ctx ):
@@ -1636,7 +1712,7 @@ Support server: https://discord.gg/shadowgamerind"""
         user_id =ctx .author .id 
 
         if channel_id in self .roleplay_channels :
-            view = CV2View("🎭 Roleplay Mode", "Roleplay mode is already enabled in this channel! Use `/ai roleplay-disable` to turn it off.")
+            view = CV2View(f"{ZBOT} Roleplay Mode", "Roleplay mode is already enabled in this channel! Use `/ai roleplay-disable` to turn it off.")
             await ctx .send (view=view)
             return 
 
@@ -1646,19 +1722,19 @@ Support server: https://discord.gg/shadowgamerind"""
         "character_type":None ,
         "awaiting_character":True ,
         }
-        view = CV2View("🎭 Roleplay Mode", "Roleplay mode activated! To start, tell me what kind of character you want me to be.\nFor example: `female teacher` or `male astronaut`.")
+        view = CV2View(f"{ZBOT} Roleplay Mode", "Roleplay mode activated! To start, tell me what kind of character you want me to be.\nFor example: `female teacher` or `male astronaut`.")
         await ctx .send (view=view)
 
     async def disable_roleplay (self ,ctx ):
         """Disable roleplay mode in the current channel"""
         channel_id =ctx .channel .id 
         if channel_id not in self .roleplay_channels :
-            view = CV2View("🎭 Roleplay Mode", "Roleplay mode is not enabled in this channel! Use `/ai roleplay-enable` to turn it on.")
+            view = CV2View(f"{ZBOT} Roleplay Mode", "Roleplay mode is not enabled in this channel! Use `/ai roleplay-enable` to turn it on.")
             await ctx .send (view=view)
             return 
 
         del self .roleplay_channels [channel_id ]
-        view = CV2View("🎭 Roleplay Mode", "Roleplay mode disabled in this channel.")
+        view = CV2View(f"{ZBOT} Roleplay Mode", "Roleplay mode disabled in this channel.")
         await ctx .send (view=view)
 
     @ai .command (name ="roleplay-enable",description ="Enable roleplay mode in the current channel")
@@ -1670,6 +1746,238 @@ Support server: https://discord.gg/shadowgamerind"""
     async def ai_roleplay_disable (self ,ctx :commands .Context ):
         """Disable roleplay mode"""
         await self .disable_roleplay (ctx )
+
+    # ── Xypher AI Agent V2 Dispatch & Commands ─────────────────────
+
+    async def _dispatch_agent_response (self ,channel ,response ,reply_to =None ):
+        """Send natural reply, execution report embed, or Smart Confirmation buttons."""
+        mentions =discord .AllowedMentions (everyone =False ,roles =False ,users =True )
+
+        # If destructive/sensitive actions require explicit confirmation, present ApprovalView
+        if response .pending_approval is not None :
+            approval =response .pending_approval
+            embed =ApprovalManager .build_approval_embed (approval )
+
+            async def _handle_approve (interaction :discord .Interaction ,approval_id :str ):
+                await interaction .response .defer ()
+                ok ,report ,_ =await self .agent .execute_approved_plan (
+                    approval_id =approval_id ,
+                    guild =interaction .guild ,
+                    channel =interaction .channel ,
+                    approver =interaction .user ,
+                )
+                result_embed =discord .Embed (
+                    title =f"{TICK} Approved Plan Executed"if ok else f"{ZWARNING} Approved Plan Completed with Issues",
+                    description =report [:3900 ],
+                    color =0x10B981 if ok else 0xF59E0B ,
+                    timestamp =discord .utils .utcnow (),
+                )
+                result_embed .set_footer (text =f"Approved by {interaction.user} • {approval_id}")
+                try :
+                    await interaction .message .edit (view =view )
+                except Exception :
+                    pass
+                await interaction .followup .send (embed =result_embed )
+
+            async def _handle_cancel (interaction :discord .Interaction ,approval_id :str ):
+                ok ,msg =await self .agent .approvals .cancel_approval (
+                    approval_id =approval_id ,
+                    guild =interaction .guild ,
+                    actor =interaction .user ,
+                )
+                if not ok :
+                    await interaction .response .send_message (msg ,ephemeral =True )
+                    return
+                cancel_embed =discord .Embed (
+                    title =f"{CROSS} Action Plan Cancelled",
+                    description =msg ,
+                    color =0x64748B ,
+                    timestamp =discord .utils .utcnow (),
+                )
+                cancel_embed .set_footer (text =f"Cancelled by {interaction.user} • {approval_id}")
+                await interaction .response .edit_message (embed =cancel_embed ,view =view )
+
+            ttl =max (30.0 ,float ((approval .expires_at -approval .created_at ).total_seconds ()))
+            view =ApprovalView (
+                approval =approval ,
+                on_approve =_handle_approve ,
+                on_cancel =_handle_cancel ,
+                timeout =ttl ,
+            )
+            if reply_to :
+                sent =await reply_to .reply (embed =embed ,view =view ,mention_author =True ,allowed_mentions =mentions )
+            else :
+                sent =await channel .send (embed =embed ,view =view ,allowed_mentions =mentions )
+            view .message =sent
+            return
+
+        # If mutating tools were executed or errors occurred, show structured execution embed
+        report_embed =self .agent .build_result_embed (response )
+        if report_embed is not None :
+            if reply_to :
+                await reply_to .reply (embed =report_embed ,mention_author =True ,allowed_mentions =mentions )
+            else :
+                await channel .send (embed =report_embed ,allowed_mentions =mentions )
+            return
+
+        # Ordinary conversational response — preserve natural chat feel
+        await self .split_and_send (channel ,response .text or "Done!",reply_to =reply_to ,allowed_mentions =mentions )
+
+    @ai .command (name ="agent",aliases =["do","manage","run"],description ="Ask Xypher AI Agent V2 to manage your server in natural language")
+    @commands .guild_only ()
+    @app_commands .describe (instruction ="Natural language server management or assistant instruction")
+    async def ai_agent_command (self ,ctx :commands .Context ,*,instruction :str ):
+        """Run a natural-language instruction through Xypher AI Agent V2."""
+        await ctx .defer ()
+        user_personality =await self ._get_user_personality (ctx .author .id ,ctx .guild .id )
+        history =await self ._get_conversation_history (ctx .author .id ,ctx .guild .id ,limit =12 )
+        response =await self .agent .handle_instruction (
+            instruction =instruction ,
+            guild =ctx .guild ,
+            channel =ctx .channel ,
+            author =ctx .author ,
+            message =ctx .message ,
+            user_personality =user_personality ,
+            extra_history =history ,
+        )
+        await self ._dispatch_agent_response (
+            channel =ctx .channel ,
+            response =response ,
+            reply_to =ctx .message if not getattr (ctx ,"interaction",None )else None ,
+        )
+
+    @ai .command (name ="policy",description ="View or change AI Agent execution confirmation policy")
+    @commands .guild_only ()
+    @app_commands .describe (mode ="Policy mode: smart, always_confirm, or read_only")
+    async def ai_policy (self ,ctx :commands .Context ,mode :Optional [str ]=None ):
+        """View or configure the AI Agent execution policy for this server."""
+        await self .agent .initialize ()
+        cfg =await self .agent .db .get_guild_config (ctx .guild .id )
+        if mode is None :
+            embed =discord .Embed (
+                title =f"{ZSAFE} AI Agent Execution Policy",
+                description =(
+                    f"{ARROWRED} **Current Policy:** `{cfg.execution_policy.value}`\n"
+                    f"{ARROWRED} **Agent Enabled:** {ENABLE if cfg.enabled else DISABLE} `{cfg.enabled}`\n"
+                    f"{ARROWRED} **Model:** `{cfg.model}`\n\n"
+                    f"**{ZSETTINGS} Available Modes:**\n"
+                    f"{ARROWRED} `smart` — Auto-execute safe reversible actions; confirm destructive/sensitive actions\n"
+                    f"{ARROWRED} `always_confirm` — Require approval for every mutating action\n"
+                    f"{ARROWRED} `read_only` — Inspection & chat only; block all mutations"
+                ),
+                color =0x5865F2 ,
+            )
+            await ctx .send (embed =embed )
+            return
+
+        if not (ctx .author .guild_permissions .manage_guild or ctx .author .guild_permissions .administrator ):
+            await ctx .send (f"{CROSS} You need `Manage Server` permission to change the AI Agent execution policy.")
+            return
+
+        normalized =mode .strip ().lower ()
+        valid =[p .value for p in ExecutionPolicy ]
+        if normalized not in valid :
+            await ctx .send (f"{CROSS} Invalid policy `{mode}`. Choose one of: `{', '.join(valid)}`.")
+            return
+
+        updated =await self .agent .db .upsert_guild_config (ctx .guild .id ,{"execution_policy":normalized })
+        await ctx .send (f"{TICK} AI Agent execution policy updated to `{updated.execution_policy.value}`.")
+
+    @ai .command (name ="history",description ="View recent AI Agent server operations")
+    @commands .guild_only ()
+    async def ai_history (self ,ctx :commands .Context ,limit :int =10 ):
+        """Show recent AI Agent operations in this server."""
+        await self .agent .initialize ()
+        ops =await self .agent .history .list_operations (ctx .guild .id ,limit =max (1 ,min (limit ,20 )))
+        if not ops :
+            await ctx .send (f"{INFO} No AI Agent operations recorded for this server yet.")
+            return
+
+        lines =[]
+        for op in ops :
+            state =f"{REWIND_ALT1} Rolled back"if op .rolled_back else (TICK if op .status =="success"else CROSS)
+            rev ="reversible"if op .reversible else "irreversible"
+            lines .append (f"{state} `{op.operation_id}` • **{op.tool_name}** ({rev})\n> {op.result_summary[:120]}")
+
+        embed =discord .Embed (
+            title =f"{INDEX} AI Agent Operation History ({len(ops)})",
+            description ="\n".join (lines )[:4000 ],
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_footer (text ="Use `ai undo [operation_id]` to rollback a reversible operation.")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="undo",description ="Undo the last reversible AI Agent operation or a specific operation ID")
+    @commands .guild_only ()
+    @app_commands .describe (operation_id ="Optional operation ID from `ai history`")
+    async def ai_undo (self ,ctx :commands .Context ,operation_id :Optional [str ]=None ):
+        """Safely rollback the last reversible operation (or a specified operation ID)."""
+        await ctx .defer ()
+        await self .agent .initialize ()
+        ok ,msg ,record =await self .agent .history .rollback_operation (
+            guild =ctx .guild ,
+            actor =ctx .author ,
+            operation_id =operation_id ,
+        )
+        embed =discord .Embed (
+            title =f"{REWIND_ALT1} Operation Rolled Back"if ok else f"{ZWARNING} Rollback Unavailable",
+            description =msg ,
+            color =0x10B981 if ok else 0xEF4444 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        if record :
+            embed .set_footer (text =f"Operation: {record.operation_id} ({record.tool_name})")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="memory",description ="View or clear your scoped AI Agent session memory")
+    @commands .guild_only ()
+    async def ai_memory (self ,ctx :commands .Context ,action :str ="show"):
+        """Inspect or clear your guild-scoped AI Agent memory."""
+        await self .agent .initialize ()
+        act =action .strip ().lower ()
+        if act =="clear":
+            counts =await self .agent .memory .clear_user_memory (ctx .guild .id ,ctx .author .id )
+            await ctx .send (
+                f"{DELETE_ALT1} Cleared your AI Agent memory for this server "
+                f"({counts['messages_deleted']} messages, {counts['entities_deleted']} tracked resources)."
+            )
+            return
+
+        summary =await self .agent .memory .build_context_summary (ctx .guild .id ,ctx .author .id )
+        embed =discord .Embed (
+            title =f"{SYSTEM} Your Scoped AI Agent Memory",
+            description =summary [:3900 ]if summary else "No tracked server entities or preferences stored yet.",
+            color =0x5865F2 ,
+        )
+        embed .set_footer (text ="Memory is strictly isolated to this server and your user ID. Use `ai memory clear` to reset.")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="status",description ="View Xypher AI Agent V2 status and configuration")
+    @commands .guild_only ()
+    async def ai_status (self ,ctx :commands .Context ):
+        """Display AI Agent V2 runtime status and guild settings."""
+        await self .agent .initialize ()
+        cfg =await self .agent .db .get_guild_config (ctx .guild .id )
+        ops =await self .agent .history .list_operations (ctx .guild .id ,limit =5 )
+        embed =discord .Embed (
+            title =f"{THUNDER} Xypher AI Agent V2 Status",
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .add_field (name =f"{ZSETTINGS} Enabled",value =f"{ENABLE if cfg.enabled else DISABLE} `{cfg.enabled}`",inline =True )
+        embed .add_field (name =f"{ZSAFE} Policy",value =f"`{cfg.execution_policy.value}`",inline =True )
+        embed .add_field (name =f"{ZAI} Model",value =f"`{cfg.model}`",inline =True )
+        embed .add_field (name =f"{ZWRENCH} Registered Tools",value =f"`{len(self.agent.registry.list_names())}`",inline =True )
+        embed .add_field (name =f"{XYPHERLINKS} Internet Access",value =f"{ENABLE if cfg.internet_access else DISABLE} `{cfg.internet_access}`",inline =True )
+        embed .add_field (name =f"{SYSTEM} Memory Enabled",value =f"{ENABLE if cfg.memory_enabled else DISABLE} `{cfg.memory_enabled}`",inline =True )
+        embed .add_field (
+            name =f"{TIME} Limits",
+            value =f"Max tools/req: `{cfg.max_tool_calls}` • Max steps/plan: `{cfg.max_plan_steps}` • Timeout: `{cfg.max_execution_seconds}s`",
+            inline =False ,
+        )
+        embed .add_field (name =f"{INDEX} Recent Operations",value =f"`{len(ops)}`",inline =True )
+        await ctx .send (embed =embed )
 
 
 

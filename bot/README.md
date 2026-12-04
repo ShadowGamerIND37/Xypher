@@ -20,7 +20,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-red?style=for-the-badge"/></a>
 </p>
 <p>
-  <a href="https://discord.gg/shadowgamerind"><img src="https://img.shields.io/badge/Discord-Join_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
+  <a href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot"><img src="https://img.shields.io/badge/Invite-Xypher_Bot-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
+  <a href="https://discord.gg/hp3Z8GZeef"><img src="https://img.shields.io/badge/Discord-Support_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
   <a href="https://youtube.com/@ShadowGamerIND"><img src="https://img.shields.io/badge/YouTube-ShadowGamerIND-FF0000?style=for-the-badge&logo=youtube&logoColor=white"/></a>
   <a href="https://github.com/ShadowGamerIND"><img src="https://img.shields.io/badge/GitHub-ShadowGamerIND-181717?style=for-the-badge&logo=github&logoColor=white"/></a>
 </p>
@@ -35,20 +36,23 @@ This folder contains the Xypher™ Discord bot built on `discord.py v2` alongsid
 
 ```
 bot/
+├── ai_agent/              AI Agent V2 (autonomous planner, tools, memory, approvals, audit)
+│   └── tools/             inspection, channels, categories, roles, permissions, messages, moderation, server
 ├── api/                   FastAPI backend (routes, schemas, db manager)
-│   └── routes/            /bot  /guilds  /admin
+│   └── routes/            /bot  /guilds (incl. /ai-agent*)  /admin
 ├── cogs/
 │   ├── antinuke/          Antinuke protection event listeners
 │   ├── automod/           Automod enforcement event listeners
-│   ├── commands/          All slash & prefix command modules
+│   ├── commands/          All slash & prefix command modules (incl. upgraded ai.py)
 │   ├── events/            General Discord event listeners
 │   ├── moderation/        Moderation action modules
-│   └── xypher/             Core Xypher™ feature cogs
+│   └── xypher/            Core Xypher™ feature cogs
 ├── core/                  Bot client, context, cog base classes
 ├── games/                 Standalone game logic + button views
-├── utils/                 Emoji, tools, sync, Cloudflare tunnel
+├── utils/                 Emoji, AI utils, config loader, tools, sync, Cloudflare tunnel
 ├── assets/                Fonts, backgrounds, GIFs
-└── Xypher.py               Entry point
+├── config.yml             Bot + AI_AGENT default configuration
+└── Xypher.py              Entry point
 ```
 
 ---
@@ -181,7 +185,7 @@ TOKEN              = your_discord_bot_token
 brand_name         = 'Xypher™'
 
 # ── Owner IDs (comma-separated — no code changes needed) ──────────
-OWNER_IDS          = 870179991462236170,767979794411028491
+OWNER_IDS          = YOUR_DISCORD_USER_ID
 
 # ── Lavalink ──────────────────────────────────────────────────────
 LAVALINK_HOST      = "your-lavalink-host"
@@ -234,6 +238,33 @@ python Xypher.py
 | `TUNNEL_ENABLED` | `true` | Expose API over HTTPS via Cloudflare Tunnel |
 | `CF_TUNNEL_TOKEN` | — | Token from Cloudflare Zero Trust dashboard |
 | `CF_TUNNEL_URL` | — | Your permanent public URL |
+| `GROQ_API_KEY` | — | Groq API key for AI chat and AI Agent V2 |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Default Groq model for AI Agent V2 |
+| `AI_AGENT_ENABLED` | `true` | Enable/disable AI Agent V2 globally |
+| `AI_AGENT_POLICY` | `smart` | Default execution policy (`smart`, `always_confirm`, `auto_safe`, `read_only`) |
+| `AI_AGENT_MAX_TOOL_CALLS` | `15` | Max tool invocations per user request |
+| `AI_AGENT_MAX_PLAN_STEPS` | `20` | Max queued actions in a confirmation plan |
+| `AI_AGENT_MAX_EXECUTION_SECONDS` | `90` | Hard timeout per agent request |
+| `AI_AGENT_APPROVAL_TTL_SECONDS` | `300` | Pending confirmation expiration window |
+| `AI_AGENT_RATE_LIMIT_PER_MINUTE` | `15` | Per-user agent request rate limit per guild |
+| `AI_AGENT_MEMORY_ENABLED` | `true` | Enable guild+user isolated agent memory |
+| `INTERNET_ACCESS` | `true` | Allow AI web search tool |
+
+---
+
+## ✦ AI Agent V2 Architecture & Testing
+
+`bot/ai_agent/` provides autonomous Discord server management with:
+- **Groq native tool calling** (`provider.py`) with retries, capability fallback, and malformed JSON recovery
+- **40+ validated Discord tools** (`tools/`) covering inspection, channels, categories, roles, permissions, messages, moderation (integrated with `db/warn.db`), webhooks, emojis, invites, and server settings
+- **Smart Confirmation & Approval Security** (`approvals.py`, `permissions.py`, `security.py`) enforcing Discord user/bot permissions, role hierarchy, anti-privilege-escalation, prompt-injection isolation, plan hashing, expiry, and single-use execution
+- **SQLite Persistence & Rollback** (`database.py`, `memory.py`, `audit.py`) storing guild settings, isolated conversation/entity memory, approvals, audit logs, and undoable operation snapshots in `db/ai_agent.db` (separate from `db/ai_data.db`)
+
+Run the automated test suite from the repository root:
+
+```bash
+pytest -v
+```
 
 ---
 
@@ -327,10 +358,11 @@ python Xypher.py
 
 *Built for protection. Designed for style.*
 
-<a href="https://discord.gg/shadowgamerind"><img src="https://discord.com/api/guilds/1301573144817045524/widget.png?style=banner2" alt="Xypher Development Discord Server" width="480"/></a>
+<a href="https://discord.gg/hp3Z8GZeef"><img src="https://discord.com/api/guilds/1301573144817045524/widget.png?style=banner2" alt="Xypher Development Discord Server" width="480"/></a>
 
 <p>
-  <a href="https://discord.gg/shadowgamerind"><img src="https://img.shields.io/badge/Discord-Join_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
+  <a href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot"><img src="https://img.shields.io/badge/Invite-Xypher_Bot-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
+  <a href="https://discord.gg/hp3Z8GZeef"><img src="https://img.shields.io/badge/Discord-Support_Server-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
   <a href="https://youtube.com/@ShadowGamerIND"><img src="https://img.shields.io/badge/YouTube-ShadowGamerIND-FF0000?style=for-the-badge&logo=youtube&logoColor=white"/></a>
   <a href="https://github.com/ShadowGamerIND"><img src="https://img.shields.io/badge/GitHub-ShadowGamerIND-181717?style=for-the-badge&logo=github&logoColor=white"/></a>
   <a href="https://nexiohost.in"><img src="https://img.shields.io/badge/⭐%20PREMIUM%20HOSTING-NexioHost-FFD700?style=for-the-badge&labelColor=1a1a2e&color=FFD700&logoColor=FFD700"/></a>

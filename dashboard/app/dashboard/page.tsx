@@ -28,6 +28,8 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 
+export const dynamic = "force-dynamic";
+
 export default async function DashboardPage() {
   let botInfo;
   let error = null;
@@ -109,12 +111,12 @@ export default async function DashboardPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 relative z-10">
             {[
-              { title: "Manage Servers", desc: "View and configure your Discord guilds.", icon: ServerIcon, href: "/dashboard/guilds" },
-              { title: "Global Settings", desc: "Adjust your personal dashboard preferences.", icon: Settings, href: "/dashboard" },
-              { title: "Support Matrix", desc: "Get help from our neural support team.", icon: LifeBuoy, href: "#" },
-              { title: "Documentation", desc: "Learn how to master the Xypher™ engine.", icon: FileText, href: "#" },
+              { title: "Manage Servers", desc: "View and configure your Discord guilds.", icon: ServerIcon, href: "/dashboard/guilds", external: false },
+              { title: "Invite Xypher", desc: "Add Xypher to a new Discord server.", icon: Settings, href: "https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot", external: true },
+              { title: "Support Server", desc: "Join our Discord server for help & updates.", icon: LifeBuoy, href: "https://discord.gg/hp3Z8GZeef", external: true },
+              { title: "Documentation", desc: "Learn how to master the Xypher™ engine.", icon: FileText, href: "/docs", external: false },
             ].map((item) => (
-              <a key={item.title} href={item.href} className="flex items-center gap-5 p-4 rounded-2xl bg-white/[0.02] border border-white/[0.03] group/item hover:bg-white/[0.05] hover:border-red-500/20 transition-all">
+              <a key={item.title} href={item.href} {...(item.external ? { target: "_blank", rel: "noopener noreferrer" } : {})} className="flex items-center gap-5 p-4 rounded-2xl bg-white/[0.02] border border-white/[0.03] group/item hover:bg-white/[0.05] hover:border-red-500/20 transition-all">
                 <div className="h-12 w-12 rounded-2xl bg-red-500/5 border border-red-500/10 flex items-center justify-center group-hover/item:bg-red-500/10 transition-colors">
                    <item.icon className="h-5 w-5 text-red-500/60 group-hover/item:text-red-500 transition-colors" />
                 </div>

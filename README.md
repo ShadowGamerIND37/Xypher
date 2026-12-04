@@ -4,8 +4,11 @@
 
 A powerful Discord bot ecosystem featuring advanced server protection, moderation, music, automation, engagement systems and a modern web dashboard.
 
-<br/><a href="https://discord.gg/wuxVb2ajq">
-  <img src="https://img.shields.io/badge/DISCORD-JOIN%20COMMUNITY-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"/>
+<br/><a href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot">
+  <img src="https://img.shields.io/badge/INVITE-XYPHER%20BOT-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Invite Xypher"/>
+</a>
+<a href="https://discord.gg/hp3Z8GZeef">
+  <img src="https://img.shields.io/badge/DISCORD-SUPPORT%20SERVER-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Support Server"/>
 </a>
 <a href="https://nexiohost.in">
   <img src="https://img.shields.io/badge/PREMIUM%20HOSTING-NexioHost-FFD700?style=for-the-badge" alt="NexioHost"/>
@@ -121,10 +124,25 @@ Xypher provides both Discord-based controls and a dedicated web dashboard, allow
 - Join-to-create voice channels.
 
 </td>
+<td width="50%" valign="top">🤖 AI Agent V2 (Autonomous Server Management)
+
+- Natural-language Discord server administration via Groq native tool calling.
+- Live server inspection (categories, channels, roles, permissions, settings).
+- Multi-step planning & execution across 40+ validated Discord tools.
+- Smart Confirmation policy with interactive Approve/Cancel Discord buttons.
+- Guild- and user-isolated persistent conversation & entity memory.
+- Operation history, audit trail, and safe Undo/Rollback for reversible actions.
+- Strict Discord permission, role hierarchy, anti-privilege-escalation & prompt-injection guards.
+- Full Next.js dashboard configuration, policy controls, history & approvals viewer.
+
+</td>
+</tr>
+<tr>
 <td width="50%" valign="top">🌐 Web Dashboard
 
 - Discord OAuth2 login.
 - Per-server configuration.
+- AI Agent V2 policy, model, tool toggles, memory & audit management.
 - Live bot statistics.
 - Dashboard management interface.
 - Custom branding.
@@ -134,8 +152,6 @@ Xypher provides both Discord-based controls and a dedicated web dashboard, allow
 - Vercel deployment support.
 
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">🎮 Engagement & Fun
 
 - XP and leveling.
@@ -153,6 +169,8 @@ Xypher provides both Discord-based controls and a dedicated web dashboard, allow
 - Chess, Battleship, Wordle and 2048.
 
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">🔧 Developer Tools
 
 - Application emoji synchronization.
@@ -164,9 +182,10 @@ Xypher provides both Discord-based controls and a dedicated web dashboard, allow
 - Rate limiting.
 - Cloudflare Tunnel integration.
 - Modular cog architecture.
-- Shared utility modules.
+- Automated `pytest` test suite for AI Agent V2.
 
 </td>
+<td width="50%" valign="top"></td>
 </tr>
 </table>---
 
@@ -211,6 +230,7 @@ Connectivity| Cloudflare Tunnel| HTTPS connectivity
 Xypher/
 │
 ├── bot/
+│   ├── ai_agent/          # AI Agent V2 (agent, planner, context, memory, approvals, audit, tools/)
 │   ├── api/
 │   ├── cogs/
 │   │   ├── security/
@@ -224,6 +244,7 @@ Xypher/
 │   ├── utils/
 │   ├── games/
 │   ├── assets/
+│   ├── config.yml
 │   ├── requirements.txt
 │   └── .env.example
 │
@@ -237,6 +258,8 @@ Xypher/
 │   ├── package.json
 │   └── .env.example
 │
+├── tests/                 # Automated pytest suite for AI Agent V2
+├── pytest.ini
 ├── LICENSE
 └── README.md
 
@@ -352,6 +375,16 @@ CF_TUNNEL_TOKEN=YOUR_CLOUDFLARE_TUNNEL_TOKEN
 CF_TUNNEL_URL=https://api.yourdomain.com
 
 # ==========================================
+# AI AGENT V2 CONFIGURATION (GROQ)
+# ==========================================
+
+GROQ_API_KEY=YOUR_GROQ_API_KEY
+GROQ_MODEL=openai/gpt-oss-120b
+AI_AGENT_ENABLED=true
+AI_AGENT_POLICY=smart
+INTERNET_ACCESS=true
+
+# ==========================================
 # WEBHOOK CONFIGURATION
 # ==========================================
 
@@ -375,7 +408,44 @@ Variable| Description
 "TUNNEL_ENABLED"| Enables Cloudflare Tunnel
 "CF_TUNNEL_TOKEN"| Cloudflare tunnel token
 "CF_TUNNEL_URL"| Public API URL
+"GROQ_API_KEY"| Groq API key for AI chat and AI Agent V2
+"GROQ_MODEL"| Default Groq model (e.g. `openai/gpt-oss-120b`, `llama-3.3-70b-versatile`)
+"AI_AGENT_ENABLED"| Enable/disable AI Agent V2 globally
+"AI_AGENT_POLICY"| Execution policy: `smart` (default), `always_confirm`, `auto_safe`, `read_only`
+"INTERNET_ACCESS"| Allow AI web search tool (`true`/`false`)
 "WEBHOOK_URL"| Discord logging webhook
+
+---
+
+🤖 Xypher AI Agent V2
+
+Xypher includes **AI Agent V2** (`bot/ai_agent/`), an autonomous Discord server management engine built directly onto the existing bot, Groq integration, FastAPI backend, and Next.js dashboard.
+
+Key Capabilities
+
+- **Dynamic Multi-Step Tool Calling**: Uses Groq's OpenAI-compatible native function calling with automatic structured fallback, retries, and live Discord state inspection across 40+ validated tools (channels, categories, roles, permissions, messages, moderation, webhooks, invites, emojis, server settings).
+- **Smart Confirmation Policy (`smart`)**: Low-risk reversible operations (creating channels/categories, renaming, topics, slowmode, safe role creation) execute automatically, while destructive or sensitive actions (deletes, bulk purges, bans/kicks, elevated role/permission changes, server setting edits) pause with interactive **Approve / Cancel** buttons bound to the exact plan hash, guild, and requester with expiration, replay protection, and permission revalidation.
+- **Persistent Guild + User Memory**: Remembers conversation context and recently referenced channels/categories/roles strictly isolated per `(guild_id, user_id)`.
+- **Operation History & Undo**: Records before/after state for mutations in `bot/db/ai_agent.db` and supports safe rollback via `ai undo` for reversible operations.
+- **Discord Commands**:
+  - `@Xypher <instruction>` or natural language inside the configured AI channel
+  - `ai agent <instruction>` — run an autonomous server management request
+  - `ai policy [smart|always_confirm|auto_safe|read_only]` — configure server execution policy
+  - `ai history [limit]` — view recent agent operations & IDs
+  - `ai undo [operation_id]` — safely rollback a reversible operation
+  - `ai memory [show|clear]` — inspect or clear guild+user agent memory
+  - `ai status` — view agent model, policy, tool count, and memory status
+- **Dashboard & FastAPI Integration**: Manage provider/model, execution policy, limits, per-tool toggles, memory clearing, operation history, pending approvals, and audit logs under **Dashboard → Guild → AI Agent** (`/api/v1/guilds/{guild_id}/ai-agent*`).
+
+Running Tests
+
+Run the automated mocked unit & API test suite (safe, never touches production guilds):
+
+```bash
+pytest -v
+```
+
+Optional live test-guild integration tests remain skipped unless both `XYPHER_TEST_BOT_TOKEN` and `XYPHER_TEST_GUILD_ID` are set for a dedicated sandbox server.
 
 ---
 
@@ -685,8 +755,10 @@ See the "LICENSE" (LICENSE) file for details.
 
 Designed for protection. Built for performance.
 
-<br/><a href="https://discord.gg/wuxVb2ajq">
-  <img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord Community"/>
+<br/><a href="https://discord.com/oauth2/authorize?client_id=1569652832049832036&permissions=8&integration_type=0&scope=bot">
+  <img src="https://img.shields.io/badge/Invite-Xypher%20Bot-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Invite Xypher"/>
+</a><a href="https://discord.gg/hp3Z8GZeef">
+  <img src="https://img.shields.io/badge/Discord-Support%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Support Server"/>
 </a><a href="https://github.com/ShadowGamerIND37">
   <img src="https://img.shields.io/badge/GitHub-ShadowGamerIND-181717?style=for-the-badge&logo=github&logoColor=white" alt="GitHub Profile"/>
 </a><a href="https://nexiohost.in">

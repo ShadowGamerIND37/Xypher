@@ -44,7 +44,7 @@ class Nitro(commands.Cog):
         claim_button = Button(
             style=discord.ButtonStyle.primary,
             label="Click me!",
-            url="https://discord.gg/shadowgamerind",
+            url="https://discord.gg/hp3Z8GZeef",
             disabled=False,
         )
 

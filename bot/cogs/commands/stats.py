@@ -13,7 +13,7 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
-from utils.emoji import CODEBASE, LOADING, SYSTEM, THUNDER, XYPHER_CODE, XYPHER_COMMAND, XYPHER_GLOBAL, XYPHER_OWNER, XYPHER_SEARCH
+from utils.emoji import ARROWRED, CODEBASE, LOADING, SYSTEM, THUNDER, XYPHERLINKS, XYPHER_CODE, XYPHER_COMMAND, XYPHER_GLOBAL, XYPHER_OWNER, XYPHER_SEARCH
 import psutil
 import sys
 import os
@@ -73,11 +73,10 @@ def create_stats_content(stats_data, selected):
             f"Total Commands: **{stats_data['all_cmds']}**\n"
             f"Slash Commands: **{stats_data['slash_cmds']}**"
         ),
-        "Team Info": (
-            "There is only one person who made me. Thanks to him ❤️.\n\n"
-            f"**{XYPHER_OWNER} Main Owner**\n"
-            "[01]. [runxking](https://discord.com/users/767979794411028491)\n"
-            "[02]. [Ray](https://discord.com/users/870179991462236170)"
+        "Links": (
+            f"**{XYPHER_GLOBAL} Useful Links**\n\n"
+            f"> {XYPHERLINKS} **[Invite {BRAND_NAME}]({INVITE_URL})**\n"
+            f"> {ARROWRED} **[Support Server]({serverLink})**"
         ),
         "Code Info": (
             f"**{XYPHER_SEARCH} Codebase Overview**\n\n"
@@ -114,9 +113,9 @@ class StatsView(LayoutView):
                     description="General info",
                 ),
                 discord.SelectOption(
-                    label="Team Info",
+                    label="Links",
                     emoji=CODEBASE,
-                    description="Bot team",
+                    description="Invite & support links",
                 ),
                 discord.SelectOption(
                     label="Code Info",

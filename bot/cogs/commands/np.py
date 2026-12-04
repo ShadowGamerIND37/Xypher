@@ -280,7 +280,7 @@ class NoPrefix(commands.Cog):
                         support = Button(
                             label="Support",
                             style=discord.ButtonStyle.link,
-                            url=f"https://discord.gg/shadowgamerind",
+                            url=f"https://discord.gg/hp3Z8GZeef",
                         )
                         view = View()
                         view.add_item(support)
@@ -583,7 +583,7 @@ class NoPrefix(commands.Cog):
 
         embed = CV2Embed(
             title="Congratulations you got 2 months No Prefix!",
-            description=f"You've been credited 2 months of global No Prefix for boosting our Partnered Servers. You can now use my commands without prefix. If you wish to remove it, please reach out [Support Server](https://discord.gg/shadowgamerind).",
+            description=f"You've been credited 2 months of global No Prefix for boosting our Partnered Servers. You can now use my commands without prefix. If you wish to remove it, please reach out [Support Server](https://discord.gg/hp3Z8GZeef).",
             color=0xFF0000,
         )
         try:
@@ -615,7 +615,7 @@ class NoPrefix(commands.Cog):
 
         embed = CV2Embed(
             title=f"{ICONS_WARNING} Global No Prefix Expired",
-            description=f"Hey {user.mention}, your global no prefix has expired!\n\n__**Reason:**__ Unboosting our partnered Server.\nIf you think this is a mistake then please reach out [Support Server](https://discord.gg/shadowgamerind).",
+            description=f"Hey {user.mention}, your global no prefix has expired!\n\n__**Reason:**__ Unboosting our partnered Server.\nIf you think this is a mistake then please reach out [Support Server](https://discord.gg/hp3Z8GZeef).",
             color=0xFF0000,
         )
 

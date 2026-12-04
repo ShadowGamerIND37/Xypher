@@ -27,7 +27,9 @@ from api.schemas import (
     CustomRoleConfig, CustomRoleUpdate, AutoReactConfig, AutoReactUpdate, AutoReactTrigger,
     InvcConfig, InvcUpdate,
     RRConfig, RRUpdate, ReactionRoleEntry,
-    InviteStat, InvitesLeaderboard
+    InviteStat, InvitesLeaderboard,
+    AIAgentToolInfo, AIAgentConfig, AIAgentConfigUpdate,
+    AIAgentOperationEntry, AIAgentApprovalEntry, AIAgentAuditEntry,
 )
 from typing import TYPE_CHECKING, List, Optional
 import math
@@ -1381,5 +1383,161 @@ async def patch_guild_rr(guild_id: int, data: RRUpdate):
     
     await db.commit()
     return {"status": "success"}
+
+
+# ========== AI AGENT V2 ==========
+
+_standalone_agent_db = None
+_standalone_agent_registry = None
+
+
+async def _get_agent_services(bot: Optional["xypher"] = None):
+    """Retrieve live agent services from the bot cog or initialize lightweight fallback services."""
+    global _standalone_agent_db, _standalone_agent_registry
+    agent = getattr(bot, "ai_agent", None) if bot is not None else None
+    if agent is not None:
+        await agent.initialize()
+        return agent.db, agent.registry, agent.history, agent.approvals, agent.audit, agent.memory
+
+    from ai_agent.config import AgentGlobalConfig
+    from ai_agent.database import AgentDatabase
+    from ai_agent.tool_registry import ToolRegistry
+    from ai_agent.tools import register_all_tools
+    from ai_agent.audit import AuditLogger, OperationHistoryManager
+    from ai_agent.approvals import ApprovalManager
+    from ai_agent.memory import AgentMemory
+
+    if _standalone_agent_db is None:
+        gcfg = AgentGlobalConfig.load()
+        _standalone_agent_db = AgentDatabase(gcfg.db_path, gcfg)
+    await _standalone_agent_db.initialize()
+    if _standalone_agent_registry is None:
+        _standalone_agent_registry = register_all_tools(ToolRegistry())
+    audit = AuditLogger(_standalone_agent_db)
+    history = OperationHistoryManager(_standalone_agent_db, audit)
+    approvals = ApprovalManager(_standalone_agent_db, audit)
+    memory = AgentMemory(_standalone_agent_db)
+    return _standalone_agent_db, _standalone_agent_registry, history, approvals, audit, memory
+
+
+@router.get("/{guild_id}/ai-agent", response_model=AIAgentConfig, summary="Get AI Agent V2 config")
+async def get_guild_ai_agent(guild_id: int):
+    from api.dependencies import _bot_instance
+    agent_db, registry, _, _, _, _ = await _get_agent_services(_bot_instance)
+    cfg = await agent_db.get_guild_config(guild_id)
+    catalog = [AIAgentToolInfo(**item) for item in registry.catalog()]
+    return AIAgentConfig(
+        guild_id=str(guild_id),
+        enabled=cfg.enabled,
+        provider=cfg.provider,
+        model=cfg.model,
+        execution_policy=cfg.execution_policy.value,
+        max_tool_calls=cfg.max_tool_calls,
+        max_plan_steps=cfg.max_plan_steps,
+        max_execution_seconds=cfg.max_execution_seconds,
+        max_retries=cfg.max_retries,
+        approval_ttl_seconds=cfg.approval_ttl_seconds,
+        rate_limit_per_minute=cfg.rate_limit_per_minute,
+        memory_enabled=cfg.memory_enabled,
+        internet_access=cfg.internet_access,
+        allowed_tools=cfg.allowed_tools,
+        disabled_tools=cfg.disabled_tools,
+        allowed_roles=[str(r) for r in cfg.allowed_roles],
+        available_tools=catalog,
+    )
+
+
+@router.patch("/{guild_id}/ai-agent", summary="Update AI Agent V2 config")
+async def patch_guild_ai_agent(guild_id: int, data: AIAgentConfigUpdate):
+    from api.dependencies import _bot_instance
+    from ai_agent.models import ExecutionPolicy
+
+    if data.execution_policy is not None:
+        valid_policies = {p.value for p in ExecutionPolicy}
+        if data.execution_policy.strip().lower() not in valid_policies:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid execution_policy. Must be one of: {', '.join(sorted(valid_policies))}.",
+            )
+
+    agent_db, _, _, _, audit, _ = await _get_agent_services(_bot_instance)
+    payload = data.model_dump(exclude_none=True) if hasattr(data, "model_dump") else data.dict(exclude_none=True)
+    if "allowed_roles" in payload:
+        payload["allowed_roles"] = [int(r) for r in payload["allowed_roles"] if str(r).isdigit()]
+
+    updated = await agent_db.upsert_guild_config(guild_id, payload)
+    await audit.log(
+        guild_id=guild_id,
+        user_id=0,
+        action="dashboard_config_update",
+        risk_level="low",
+        status="success",
+        details={"updated_keys": sorted(payload.keys())},
+    )
+    return {
+        "status": "success",
+        "guild_id": str(guild_id),
+        "execution_policy": updated.execution_policy.value,
+        "model": updated.model,
+        "enabled": updated.enabled,
+    }
+
+
+@router.get("/{guild_id}/ai-agent/history", response_model=List[AIAgentOperationEntry], summary="Get AI Agent operation history")
+async def get_guild_ai_agent_history(guild_id: int, limit: int = 30):
+    from api.dependencies import _bot_instance
+    _, _, history, _, _, _ = await _get_agent_services(_bot_instance)
+    ops = await history.list_operations(guild_id, limit=max(1, min(limit, 100)))
+    return [
+        AIAgentOperationEntry(
+            operation_id=op.operation_id,
+            plan_id=op.plan_id,
+            guild_id=str(op.guild_id),
+            user_id=str(op.user_id),
+            tool_name=op.tool_name,
+            target_ids=[str(t) for t in op.target_ids],
+            reversible=op.reversible,
+            rolled_back=op.rolled_back,
+            approval_id=op.approval_id,
+            status=op.status,
+            result_summary=op.result_summary,
+            error=op.error,
+            created_at=op.created_at,
+        )
+        for op in ops
+    ]
+
+
+@router.get("/{guild_id}/ai-agent/approvals", response_model=List[AIAgentApprovalEntry], summary="Get AI Agent approval history")
+async def get_guild_ai_agent_approvals(guild_id: int, limit: int = 30):
+    from api.dependencies import _bot_instance
+    _, _, _, approvals, _, _ = await _get_agent_services(_bot_instance)
+    items = await approvals.list_approvals(guild_id, limit=max(1, min(limit, 100)))
+    return [AIAgentApprovalEntry(**item) for item in items]
+
+
+@router.get("/{guild_id}/ai-agent/audit", response_model=List[AIAgentAuditEntry], summary="Get AI Agent audit activity log")
+async def get_guild_ai_agent_audit(guild_id: int, limit: int = 50):
+    from api.dependencies import _bot_instance
+    _, _, _, _, audit, _ = await _get_agent_services(_bot_instance)
+    logs = await audit.list_logs(guild_id, limit=max(1, min(limit, 200)))
+    return [AIAgentAuditEntry(**entry) for entry in logs]
+
+
+@router.delete("/{guild_id}/ai-agent/memory", summary="Clear AI Agent scoped memory for guild")
+async def delete_guild_ai_agent_memory(guild_id: int):
+    from api.dependencies import _bot_instance
+    _, _, _, _, audit, memory = await _get_agent_services(_bot_instance)
+    deleted = await memory.clear_guild_memory(guild_id)
+    await audit.log(
+        guild_id=guild_id,
+        user_id=0,
+        action="dashboard_memory_clear",
+        risk_level="low",
+        status="success",
+        details=deleted,
+    )
+    return {"status": "success", "guild_id": str(guild_id), **deleted}
+
 
 

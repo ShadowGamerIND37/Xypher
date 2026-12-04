@@ -23,6 +23,8 @@ import { Shield, Users, Server, Activity, Database, Cpu, Globe, Lock, Settings }
 
 import { AdminContent } from "@/components/dashboard/admin-content";
 
+export const dynamic = "force-dynamic";
+
 export default async function AdminPage() {
   const session = await getServerSession(authOptions);
   
