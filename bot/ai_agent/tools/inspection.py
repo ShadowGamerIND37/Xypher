@@ -309,22 +309,44 @@ async def list_recent_operations(ctx: ToolContext, args: Dict[str, Any]) -> Tool
 
 
 async def web_search_tool(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
-    from utils.ai_utils import duckduckgotool
+    from .research import WebResearchEngine
 
-    allow = ctx.guild_config.internet_access if ctx.guild_config is not None else None
-    result_text = await duckduckgotool(
-        query=str(args.get("query", "")),
-        max_results=int(args.get("max_results") or 4),
-        internet_override=allow,
+    allow = ctx.guild_config.internet_access if ctx.guild_config is not None else True
+    if allow is False:
+        msg = "Internet access is disabled by configuration for this server."
+        return ToolResult(
+            tool_name="web_search",
+            success=False,
+            summary=msg,
+            error=msg,
+            status=StepStatus.DENIED,
+        )
+
+    query = str(args.get("query", "")).strip()
+    max_results = max(1, min(int(args.get("max_results") or 5), 10))
+    engine = WebResearchEngine()
+    hits, err = await engine.search_web(query, max_results=max_results)
+    if not hits:
+        return ToolResult(
+            tool_name="web_search",
+            success=False,
+            summary=err or "No search results found.",
+            error=err or "No search results found.",
+            status=StepStatus.FAILED,
+        )
+
+    formatted = "\n".join(
+        f"[{i}] {h.title}\nURL: {h.url}\n{h.snippet}"
+        for i, h in enumerate(hits, start=1)
     )
-    disabled = "disabled by configuration" in result_text.lower()
     return ToolResult(
         tool_name="web_search",
-        success=not disabled,
-        summary="Completed web search." if not disabled else result_text,
-        data={"results": result_text},
-        error=result_text if disabled else None,
-        status=StepStatus.SUCCESS if not disabled else StepStatus.DENIED,
+        success=True,
+        summary=f"Found {len(hits)} live result(s) for `{query[:60]}`.",
+        data={
+            "results": formatted,
+            "sources": [{"title": h.title, "url": h.url, "snippet": h.snippet, "source": h.source} for h in hits],
+        },
         verified=True,
     )
 

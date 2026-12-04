@@ -85,11 +85,17 @@ from ai_agent import (
     AgentReportView,
     ApprovalManager,
     ApprovalView,
+    DataAnalyzer,
     DiscordProgressTracker,
     ExecutionPolicy,
+    LiveDataEngine,
     V3CodeActionView,
     V3PaginatedEmbedView,
     attachments_to_discord_files,
+    convert_units,
+    render_bar_chart,
+    render_histogram_chart,
+    render_line_chart,
 )
 from ai_agent.v3.task_manager import TaskConcurrencyLimitError
 from ai_agent.security import sanitize_untrusted_text, redact_secrets
@@ -376,11 +382,15 @@ class AI (commands .Cog ):
         self .question_cache ={cat :[]for cat in categories }
         self ._ai_message_ids =deque (maxlen =500 )
 
-        # Initialize Xypher AI V3 (extends V2 XypherAgent) and expose on bot for API/cross-cog integration
+        # Initialize Xypher AI V4 (V2 Server Agent + V3 Coding/Research/Sandbox + V4 Live Data & Analytics)
         self .agent =XypherAgent (bot )
         self .v3 =XypherV3Orchestrator (self .agent )
+        self .v4_live =LiveDataEngine ()
+        self .v4_analyzer =DataAnalyzer (provider =self .agent .provider )
         self .bot .ai_agent =self .agent
         self .bot .ai_v3 =self .v3
+        self .bot .ai_v4_live =self .v4_live
+        self .bot .ai_v4_analyzer =self .v4_analyzer
 
         asyncio .create_task (self ._delayed_init ())
 
@@ -391,34 +401,34 @@ class AI (commands .Cog ):
         except Exception as e :
             logger .error (f"Error loading AI cog: {e}")
 
-    @commands .group (name ="ai",invoke_without_command =True ,description ="Xypher AI V3 coding, file generation, research, and server agent commands")
+    @commands .group (name ="ai",invoke_without_command =True ,description ="Xypher AI V4 live data, analytics, coding, research, and server agent commands")
     async def ai (self ,ctx ):
-        """Xypher AI V3 command hub"""
+        """Xypher AI V4 command hub"""
         if ctx .invoked_subcommand is None :
             embed =discord .Embed (
-                title =f"{THUNDER} Xypher AI V3 Command Hub",
+                title =f"{THUNDER} Xypher AI V4 Command Hub",
                 description =(
                     f"> {ZAI} Mention me with any request in **any channel**, or use the commands below:\n\n"
-                    f"**{CODEBASE} Coding, Files & Sandbox**\n"
-                    f"{ARROWRED} `ai code <lang> <description>` — Generate validated code + file & sandbox button\n"
-                    f"{ARROWRED} `ai create <project description>` — Plan, build, validate & ZIP a full multi-file project\n"
-                    f"{ARROWRED} `ai zip <description or upload ZIP>` — Generate a ZIP project or inspect an uploaded ZIP\n"
-                    f"{ARROWRED} `ai debug [error/code or upload]` — Diagnose tracebacks/bugs, generate fix & `.patch`\n"
-                    f"{ARROWRED} `ai run <python|node> <code>` — Run code safely in an isolated Docker sandbox\n\n"
-                    f"**{XYPHER_SEARCH} Research, GitHub & Documents**\n"
-                    f"{ARROWRED} `ai research <query or URL>` — Live internet & documentation research with citations\n"
-                    f"{ARROWRED} `ai github <owner/repo> [explain|bugs|docs|patch]` — Read-only GitHub repo analysis\n"
-                    f"{ARROWRED} `ai analyze [question]` *(attach image/PDF/ZIP/code/CSV/JSON)* — Multimodal analysis\n\n"
-                    f"**{ZSAFE} Autonomous Server Agent & Memory**\n"
-                    f"{ARROWRED} `ai agent <instruction>` — Manage channels, roles, permissions, moderation & more\n"
-                    f"{ARROWRED} `ai memory [show|projects|server|search|set|clear]` — Server, user & project memory\n"
-                    f"{ARROWRED} `ai policy [smart|always_confirm|read_only]` • `ai history` • `ai undo`\n"
-                    f"{ARROWRED} `ai status` — System health, tools & sandbox status • `ai cancel [task_id]`"
+                    f"**{ZROCKET} Live World Data & Real-Time Intelligence (V4)**\n"
+                    f"{ARROWRED} `ai weather <city>` — Live weather, feels-like, humidity, wind, US AQI & 3-day forecast\n"
+                    f"{ARROWRED} `ai time <city/tz>` — Exact live local time, date & UTC offset worldwide\n"
+                    f"{ARROWRED} `ai convert <amount> <from> <to>` — Live forex (150+ currencies) & unit converter\n"
+                    f"{ARROWRED} `ai crypto <coin> [usd|inr|eur]` — Live crypto price, 24h change & market cap\n"
+                    f"{ARROWRED} `ai news <topic>` • `ai wiki <topic>` — Breaking headlines & Wikipedia summaries\n\n"
+                    f"**{INDEX} Data Analysis & PNG Chart Studio (V4)**\n"
+                    f"{ARROWRED} `ai data [question]` *(attach CSV/TSV/JSON or paste data)* — Full stats, outliers, correlations, PNG chart & AI insights\n"
+                    f"{ARROWRED} `ai chart <bar|line|histogram> <title> | <Label:Value, ...>` — Dark-mode PNG charts\n\n"
+                    f"**{CODEBASE} Coding, Files, Research & Sandbox (V3)**\n"
+                    f"{ARROWRED} `ai code` • `ai create` • `ai zip` • `ai debug` • `ai run <python|node>`\n"
+                    f"{ARROWRED} `ai research <query/URL>` • `ai github <owner/repo>` • `ai analyze` *(attach file)*\n\n"
+                    f"**{ZSAFE} Autonomous Server Agent & Memory (V2+)**\n"
+                    f"{ARROWRED} `ai agent <instruction>` • `ai memory` • `ai policy` • `ai history` • `ai undo`\n"
+                    f"{ARROWRED} `ai status` — Health, 80 tools & sandbox status • `ai cancel [task_id]`"
                 ),
                 color =0x5865F2 ,
                 timestamp =discord .utils .utcnow (),
             )
-            embed .set_footer (text ="Xypher AI V3 • Safe Docker Sandbox • Smart Confirmation • Custom Emojis")
+            embed .set_footer (text ="Xypher AI V4 • Live World Data • Analytics & Charts • Coding Sandbox • Server Agent")
             await ctx .send (embed =embed )
 
     async def _create_tables (self ):
@@ -2386,27 +2396,27 @@ Support server: https://discord.gg/hp3Z8GZeef"""
         active_tasks =self .v3 .task_manager .active_tasks (guild_id =ctx .guild .id )
 
         embed =discord .Embed (
-            title =f"{THUNDER} Xypher AI V3 Status",
+            title =f"{THUNDER} Xypher AI V4 Status",
             color =0x5865F2 ,
             timestamp =discord .utils .utcnow (),
         )
         embed .add_field (name =f"{ZSETTINGS} Enabled",value =f"{ENABLE if cfg.enabled else DISABLE} `{cfg.enabled}`",inline =True )
         embed .add_field (name =f"{ZSAFE} Policy",value =f"`{cfg.execution_policy.value}`",inline =True )
         embed .add_field (name =f"{ZAI} Provider / Model",value =f"`{self.v3.config.provider}` / `{cfg.model}`",inline =True )
-        embed .add_field (name =f"{ZWRENCH} Registered Tools",value =f"`{len(self.agent.registry.list_names())}` (V2+V3)",inline =True )
-        embed .add_field (name =f"{XYPHERLINKS} Internet Research",value =f"{ENABLE if cfg.internet_access else DISABLE} `{cfg.internet_access}`",inline =True )
+        embed .add_field (name =f"{ZWRENCH} Registered Tools",value =f"`{len(self.agent.registry.list_names())}` (V2+V3+V4)",inline =True )
+        embed .add_field (name =f"{XYPHERLINKS} Live Data & Search",value =f"{ENABLE if cfg.internet_access else DISABLE} `V4 Multi-Engine`",inline =True )
         embed .add_field (name =f"{ZROCKET} Docker Sandbox",value =f"{TICK if sbx_ok else ZWARNING} `{sbx_info[:42]}`",inline =True )
         embed .add_field (
             name =f"{TIME} Runtime & Concurrency",
             value =(
-                f"Active V3 tasks: `{len(active_tasks)}` • Max global: `{self.v3.config.max_concurrent_tasks}` • "
+                f"Active tasks: `{len(active_tasks)}` • Max global: `{self.v3.config.max_concurrent_tasks}` • "
                 f"Max/user: `{self.v3.config.max_user_concurrent_tasks}`\n"
                 f"Max tools/req: `{cfg.max_tool_calls}` • Max steps/plan: `{cfg.max_plan_steps}` • Timeout: `{cfg.max_execution_seconds}s`"
             ),
             inline =False ,
         )
         embed .add_field (name =f"{INDEX} Recent Server Ops",value =f"`{len(ops)}`",inline =True )
-        embed .set_footer (text ="Xypher AI V3 • Autonomous Coding, Research, Sandbox & Discord Management")
+        embed .set_footer (text ="Xypher AI V4 • Live World Data, Analytics, Charts, Coding Sandbox & Server Management")
         await ctx .send (embed =embed )
 
     # ── Xypher AI V3 Autonomous Coding, ZIP, Debug, Research, GitHub, Sandbox & Cancel ─
@@ -2818,6 +2828,291 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             is_admin =is_admin ,
         )
         await ctx .send (f"{TICK if ok else INFO} {msg}")
+
+    # ── Xypher AI V4: Live World Data, Statistical Analytics & PNG Charts ─
+
+    @ai .command (name ="weather",aliases =["w","aqi","forecast"],description ="Live weather, temperature, humidity, wind, US AQI & 3-day forecast for any city")
+    @app_commands .describe (location ="City or region name (e.g. Kolkata, Tokyo, New York)")
+    async def ai_weather (self ,ctx :commands .Context ,*,location :str ):
+        """Fetch real-time weather + US Air Quality Index + 3-day forecast (zero API key)."""
+        await ctx .defer ()
+        report =await self .v4_live .get_live_weather (location ,days =3 )
+        if not report .success :
+            await ctx .send (f"{CROSS} {report.error or f'Could not fetch weather for `{location}`.'}")
+            return 
+
+        embed =discord .Embed (
+            title =f"{THUNDER} Live Weather — {report.location_name}",
+            description =(
+                f"> **{report.condition}** • Timezone `{report.timezone_name}`\n"
+                f"**Temperature:** `{report.temperature_c}°C` (`{report.temperature_f}°F`) • "
+                f"**Feels Like:** `{report.feels_like_c}°C`\n"
+                f"**Humidity:** `{report.humidity_pct}%` • **Wind:** `{report.wind_kmh} km/h` • "
+                f"**Precipitation:** `{report.precipitation_mm} mm`"
+            ),
+            color =0x38BDF8 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        if report .aqi_us is not None :
+            pm_part =f" • PM2.5 `{report.pm25} µg/m³`"if report .pm25 is not None else ""
+            embed .add_field (
+                name =f"{ZSAFE} Air Quality (US AQI)",
+                value =f"**{report.aqi_us}** — `{report.aqi_category}`{pm_part}",
+                inline =False ,
+            )
+        if report .forecast :
+            fc_lines =[
+                f"`{d['date']}` — {d['condition']} • **{d['min_c']}°C – {d['max_c']}°C** • Rain `{d['rain_chance_pct']}%`"
+                for d in report .forecast [:5 ]
+            ]
+            embed .add_field (name =f"{TIME} Forecast",value ="\n".join (fc_lines )[:1024 ],inline =False )
+        embed .set_footer (text ="Xypher AI V4 • Open-Meteo Real-Time Weather & Air Quality")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="time",aliases =["clock","tz"],description ="Get exact live local time, date & UTC offset for any city or timezone")
+    @app_commands .describe (location ="City name or IANA timezone (e.g. Kolkata, London, Asia/Tokyo)")
+    async def ai_time (self ,ctx :commands .Context ,*,location :str ):
+        """Get exact live world time for any city or timezone."""
+        await ctx .defer ()
+        res =await self .v4_live .get_world_time (location )
+        if not res .success :
+            await ctx .send (f"{CROSS} {res.error or f'Could not find time for `{location}`.'}")
+            return 
+        embed =discord .Embed (
+            title =f"{TIME} World Clock — {res.location}",
+            description =(
+                f"**Local Time:** `{res.local_time}`\n"
+                f"**Timezone:** `{res.timezone_name}` (`{res.utc_offset}`)"
+            ),
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_footer (text ="Xypher AI V4 • Live World Time")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="convert",aliases =["fx","currency","unit"],description ="Convert live currencies (USD->INR) or physical units (km->mi, C->F, GB->MB)")
+    @app_commands .describe (amount ="Numeric value",from_unit ="Source currency or unit (e.g. USD, km, C)",to_unit ="Target currency or unit (e.g. INR, mi, F)")
+    async def ai_convert (self ,ctx :commands .Context ,amount :float ,from_unit :str ,to_unit :str ):
+        """Convert live forex currencies or physical units."""
+        await ctx .defer ()
+        # Try physical unit conversion first if exact match (instant, zero network!)
+        ures =convert_units (amount ,from_unit ,to_unit )
+        if ures .success :
+            embed =discord .Embed (
+                title =f"{ZWRENCH} Unit Conversion ({ures.category.title()})",
+                description =f"**`{ures.amount:g} {ures.from_unit}` = `{ures.converted:g} {ures.to_unit}`**",
+                color =0x10B981 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            embed .set_footer (text ="Xypher AI V4 • Precision Unit Converter")
+            await ctx .send (embed =embed )
+            return 
+
+        fx =await self .v4_live .convert_currency (amount ,from_unit ,to_unit )
+        if not fx .success :
+            await ctx .send (f"{CROSS} {fx.error or 'Unsupported currency or unit pair.'}")
+            return 
+        embed =discord .Embed (
+            title =f"{ZROCKET} Live Currency Conversion",
+            description =(
+                f"**`{fx.amount:,.2f} {fx.from_currency}` = `{fx.converted_amount:,.2f} {fx.to_currency}`**\n"
+                f"Rate: `1 {fx.from_currency} = {fx.rate} {fx.to_currency}` • Date: `{fx.rate_date}`"
+            ),
+            color =0x10B981 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_footer (text =f"Xypher AI V4 • Source: {fx.source}")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="crypto",aliases =["coin","btc"],description ="Fetch live cryptocurrency price, 24h change & market cap")
+    @app_commands .describe (coin ="Coin symbol or name (e.g. btc, eth, sol, doge)",vs_currency ="Quote currency (default usd, e.g. inr, eur)")
+    async def ai_crypto (self ,ctx :commands .Context ,coin :str ="btc",vs_currency :str ="usd"):
+        """Fetch real-time cryptocurrency market prices."""
+        await ctx .defer ()
+        res =await self .v4_live .get_crypto_price (coin ,vs_currency =vs_currency )
+        if not res .success :
+            await ctx .send (f"{CROSS} {res.error or f'Could not fetch price for `{coin}`.'}")
+            return 
+        chg_str =f"{res.change_24h_pct:+.2f}%"if res .change_24h_pct is not None else "N/A"
+        color =0x10B981 if (res .change_24h_pct or 0 )>=0 else 0xEF4444 
+        embed =discord .Embed (
+            title =f"{ZROCKET} {res.coin_id.title()} Live Price",
+            url =res .source_url or None ,
+            description =f"**Price:** `{res.price:,.4f} {res.vs_currency.upper()}` • **24h Change:** `{chg_str}`",
+            color =color ,
+            timestamp =discord .utils .utcnow (),
+        )
+        if res .market_cap :
+            embed .add_field (name ="Market Cap",value =f"`{res.market_cap:,.0f} {res.vs_currency.upper()}`",inline =True )
+        embed .set_footer (text ="Xypher AI V4 • CoinGecko Live Market Data")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="news",aliases =["headlines"],description ="Fetch live breaking news headlines for any topic")
+    @app_commands .describe (topic ="Topic, country, or keyword (e.g. AI, India, gaming, technology)")
+    async def ai_news (self ,ctx :commands .Context ,*,topic :str ="world news"):
+        """Fetch real-time headlines via Google News RSS."""
+        await ctx .defer ()
+        headlines ,err =await self .v4_live .get_live_news (topic ,limit =7 )
+        if not headlines :
+            await ctx .send (f"{CROSS} {err or f'No live headlines found for `{topic}`.'}")
+            return 
+        lines =[]
+        for idx ,h in enumerate (headlines ,start =1 ):
+            src_tag =f" *({h.source})*"if h .source else ""
+            lines .append (f"`{idx}.` [{h.title[:110]}]({h.url}){src_tag}")
+        embed =discord .Embed (
+            title =f"{XYPHER_SEARCH} Live News — `{topic[:60]}`",
+            description ="\n".join (lines )[:3950 ],
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_footer (text ="Xypher AI V4 • Live News Feed")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="wiki",aliases =["wikipedia"],description ="Look up an authoritative Wikipedia encyclopedia summary")
+    @app_commands .describe (topic ="Person, place, science concept, or event")
+    async def ai_wiki (self ,ctx :commands .Context ,*,topic :str ):
+        """Fetch an instant Wikipedia summary."""
+        await ctx .defer ()
+        res =await self .v4_live .get_wikipedia_summary (topic )
+        if not res .success :
+            await ctx .send (f"{CROSS} {res.error or f'No Wikipedia article found for `{topic}`.'}")
+            return 
+        embed =discord .Embed (
+            title =f"{INFO} Wikipedia — {res.title}",
+            url =res .url or None ,
+            description =(f"*{res.description}*\n\n"if res .description else "")+res .summary [:3600 ],
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        if res .thumbnail_url :
+            embed .set_thumbnail (url =res .thumbnail_url )
+        embed .set_footer (text ="Xypher AI V4 • Wikipedia REST API")
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="data",aliases =["dataset","csv","stats"],description ="Analyze CSV/TSV/JSON data with exact statistics, outliers, correlations & PNG chart")
+    @app_commands .describe (query ="Optional question OR inline CSV / `Label: Value` dataset")
+    async def ai_data (self ,ctx :commands .Context ,*,query :str =""):
+        """Statistical data profiling + dark-mode PNG chart + optional AI executive insights."""
+        await ctx .defer ()
+        raw_text =""
+        source_name ="inline_dataset.csv"
+        question =query .strip ()
+
+        msg_attachments =list (getattr (ctx .message ,"attachments",[])or [])
+        if msg_attachments :
+            att =msg_attachments [0 ]
+            if att .size >4 *1024 *1024 :
+                await ctx .send (f"{ZWARNING} Dataset attachment exceeds 4 MB limit.")
+                return 
+            data_bytes =await att .read ()
+            raw_text =data_bytes .decode ("utf-8",errors ="replace")
+            source_name =att .filename or "dataset.csv"
+        elif query .strip ():
+            cleaned =re .sub (r"^```[a-zA-Z0-9_-]*\s*|\s*```$","",query .strip ())
+            raw_text =cleaned 
+            question =""
+        else :
+            await ctx .send (
+                f"{INFO} Attach a `.csv` / `.tsv` / `.json` file or paste data inline!\n"
+                f"Example: `ai data Q1: 120\\nQ2: 185\\nQ3: 240\\nQ4: 310`"
+            )
+            return 
+
+        res =await self .v4_analyzer .analyze_with_ai (
+            raw_text =raw_text ,
+            source_name =source_name ,
+            question =question ,
+            generate_chart =True ,
+        )
+        if not res .success :
+            await ctx .send (f"{CROSS} Data analysis failed: `{res.error}`")
+            return 
+
+        embed =discord .Embed (
+            title =f"{INDEX} Xypher AI V4 Data Analysis — `{res.source_name}`",
+            description =res .summary_markdown [:3900 ],
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        if res .ai_insights :
+            embed .add_field (name =f"{ZAI} AI Executive Insights",value =res .ai_insights [:1024 ],inline =False )
+
+        png_att =next ((a for a in res .attachments if a .filename .endswith (".png")),None )
+        if png_att is not None :
+            embed .set_image (url =f"attachment://{png_att.filename}")
+        embed .set_footer (text =f"Xypher AI V4 • {res.row_count:,} rows × {res.column_count} cols • Exact Statistical Engine")
+        files =attachments_to_discord_files (res .attachments )
+        await ctx .send (embed =embed ,files =files [:5 ])
+
+    @ai .command (name ="chart",aliases =["plot","graph"],description ="Generate a dark-mode PNG bar, line, or histogram chart")
+    @app_commands .describe (chart_type ="bar | line | histogram",spec ="Title | Label1:Value1, Label2:Value2, ...")
+    async def ai_chart (self ,ctx :commands .Context ,chart_type :str ,*,spec :str ):
+        """Render a crisp dark-mode PNG chart and attach it to Discord."""
+        await ctx .defer ()
+        ctype =chart_type .strip ().lower ()
+        if ctype not in ("bar","line","histogram","hist"):
+            await ctx .send (f"{INFO} Supported chart types: `bar`, `line`, `histogram`.")
+            return 
+
+        if "|"in spec :
+            title ,data_part =spec .split ("|",1 )
+            title =title .strip ()or "Xypher AI V4 Chart"
+        else :
+            title ="Xypher AI V4 Chart"
+            data_part =spec 
+
+        labels :List [str ]=[]
+        values :List [float ]=[]
+        for chunk in re .split (r"[,;\n]+",data_part .strip ()):
+            token =chunk .strip ()
+            if not token :
+                continue 
+            if ":"in token or "="in token :
+                sep =":"if ":"in token else "="
+                k ,v =token .split (sep ,1 )
+                try :
+                    values .append (float (v .strip ().replace (",","")))
+                    labels .append (k .strip ())
+                except ValueError :
+                    continue 
+            else :
+                try :
+                    values .append (float (token .replace (",","")))
+                    labels .append (f"#{len(values)}")
+                except ValueError :
+                    continue 
+
+        if not values :
+            await ctx .send (
+                f"{CROSS} Could not parse chart data. Example:\n"
+                f"`ai chart bar Monthly Revenue | Jan:120, Feb:185, Mar:240, Apr:310`"
+            )
+            return 
+
+        try :
+            if ctype =="line":
+                png =render_line_chart (title ,labels ,values )
+                fname ="line_chart.png"
+            elif ctype in ("histogram","hist"):
+                png =render_histogram_chart (title ,values )
+                fname ="histogram_chart.png"
+            else :
+                png =render_bar_chart (title ,labels ,values )
+                fname ="bar_chart.png"
+        except Exception as exc :
+            await ctx .send (f"{CROSS} Chart rendering failed: `{exc}`")
+            return 
+
+        file =discord .File (io .BytesIO (png ),filename =fname )
+        embed =discord .Embed (
+            title =f"{INDEX} {title}",
+            color =0x5865F2 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_image (url =f"attachment://{fname}")
+        embed .set_footer (text =f"Xypher AI V4 • {ctype.title()} Chart ({len(values)} points)")
+        await ctx .send (embed =embed ,file =file )
 
 
 

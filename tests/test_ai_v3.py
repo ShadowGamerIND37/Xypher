@@ -527,8 +527,8 @@ async def test_unified_v3_tool_registry_and_views():
     reg = ToolRegistry()
     register_all_tools(reg)
     names = set(reg.list_names())
-    # All 64 V2 tools + 6 V3 tools = 70 registered tools
-    assert len(names) == 70
+    # All 64 V2 tools + 6 V3 tools + 10 V4 tools = 80 registered tools
+    assert len(names) == 80
     for expected in (
         "generate_project_zip",
         "generate_code_file",

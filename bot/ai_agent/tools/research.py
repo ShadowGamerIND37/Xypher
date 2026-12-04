@@ -115,7 +115,7 @@ def extract_readable_text(html: str, max_chars: int = 8000) -> tuple[str, str]:
 class WebResearchEngine:
     """Live web search, GitHub search, webpage reader, and research synthesizer."""
 
-    USER_AGENT = "XypherAI-V3-ResearchBot/3.0 (+https://github.com/ShadowGamerIND37/Xypher)"
+    USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
     def __init__(
         self,
@@ -127,13 +127,8 @@ class WebResearchEngine:
         self.github_token = (github_token or "").strip()
         self.timeout_seconds = timeout_seconds
 
-    async def search_web(self, query: str, max_results: int = 5) -> tuple[List[SearchHit], Optional[str]]:
-        """Perform live web search via DuckDuckGo (supports both v6 AsyncDDGS and v7+ DDGS)."""
-        clean_q = (query or "").strip()
-        if not clean_q:
-            return [], "Search query cannot be empty."
-
-        limit = max(1, min(max_results, 10))
+    async def _search_ddg_library(self, clean_q: str, limit: int) -> tuple[List[SearchHit], Optional[str]]:
+        """Primary web search via duckduckgo_search (v6 AsyncDDGS or v7+ DDGS)."""
         try:
             import duckduckgo_search as ddg_mod
 
@@ -141,7 +136,7 @@ class WebResearchEngine:
                 async with ddg_mod.AsyncDDGS() as ddgs:
                     raw_results = await asyncio.wait_for(
                         ddgs.atext(clean_q, max_results=limit),
-                        timeout=self.timeout_seconds,
+                        timeout=min(self.timeout_seconds, 8.0),
                     )
             else:
                 def _sync_search() -> List[Dict[str, Any]]:
@@ -150,7 +145,7 @@ class WebResearchEngine:
 
                 raw_results = await asyncio.wait_for(
                     asyncio.to_thread(_sync_search),
-                    timeout=self.timeout_seconds,
+                    timeout=min(self.timeout_seconds, 8.0),
                 )
 
             hits: List[SearchHit] = []
@@ -160,14 +155,132 @@ class WebResearchEngine:
                 snippet = str(item.get("body") or item.get("snippet") or "").strip()
                 if url:
                     hits.append(SearchHit(title=title[:140], url=url, snippet=snippet[:320], source="web"))
-            if not hits:
-                return [], "Web search returned no results for this query."
-            return hits, None
-        except asyncio.TimeoutError:
-            return [], "Web search timed out."
+            return hits, None if hits else "DuckDuckGo API returned no results."
         except Exception as exc:
-            logger.debug("Web search failed for %r: %s", clean_q, exc)
-            return [], f"Web search unavailable: {redact_secrets(str(exc))[:180]}"
+            return [], f"DuckDuckGo API error: {redact_secrets(str(exc))[:140]}"
+
+    async def _search_ddg_html(self, clean_q: str, limit: int) -> tuple[List[SearchHit], Optional[str]]:
+        """Fallback #1: DuckDuckGo HTML endpoint parsed cleanly with BeautifulSoup."""
+        timeout = aiohttp.ClientTimeout(total=min(self.timeout_seconds, 9.0))
+        headers = {"User-Agent": self.USER_AGENT, "Accept-Language": "en-US,en;q=0.9"}
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(
+                    "https://html.duckduckgo.com/html/",
+                    data={"q": clean_q, "kl": "us-en"},
+                    headers=headers,
+                ) as resp:
+                    if resp.status != 200:
+                        return [], f"DDG HTML returned HTTP {resp.status}"
+                    html = await resp.text()
+            soup = BeautifulSoup(html, "html.parser")
+            hits: List[SearchHit] = []
+            for res in soup.select(".result"):
+                a = res.select_one("a.result__a")
+                if not a or not a.get("href"):
+                    continue
+                href = str(a.get("href")).strip()
+                if href.startswith("//"):
+                    href = "https:" + href
+                # Unwrap DuckDuckGo redirect links if present
+                if "uddg=" in href:
+                    from urllib.parse import parse_qs, unquote
+                    qs = parse_qs(urlparse(href).query)
+                    if qs.get("uddg"):
+                        href = unquote(qs["uddg"][0])
+                if not href.startswith(("http://", "https://")):
+                    continue
+                title = a.get_text(" ", strip=True)[:140]
+                snip_el = res.select_one(".result__snippet")
+                snippet = snip_el.get_text(" ", strip=True)[:320] if snip_el else ""
+                hits.append(SearchHit(title=title or href, url=href, snippet=snippet, source="web"))
+                if len(hits) >= limit:
+                    break
+            return hits, None if hits else "DDG HTML returned no results."
+        except Exception as exc:
+            return [], f"DDG HTML error: {redact_secrets(str(exc))[:140]}"
+
+    async def _search_google_news_rss(self, clean_q: str, limit: int) -> tuple[List[SearchHit], Optional[str]]:
+        """Fallback #2: Google News RSS search (highly reliable for live events, weather news & current info)."""
+        import xml.etree.ElementTree as ET
+
+        timeout = aiohttp.ClientTimeout(total=min(self.timeout_seconds, 9.0))
+        headers = {"User-Agent": self.USER_AGENT}
+        params = {"q": clean_q, "hl": "en-US", "gl": "US", "ceid": "US:en"}
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get("https://news.google.com/rss/search", params=params, headers=headers) as resp:
+                    if resp.status != 200:
+                        return [], f"Google News RSS returned HTTP {resp.status}"
+                    xml_text = await resp.text()
+            root = ET.fromstring(xml_text)
+            hits: List[SearchHit] = []
+            for item in root.findall(".//item")[:limit]:
+                title = (item.findtext("title") or "").strip()[:140]
+                link = (item.findtext("link") or "").strip()
+                pub = (item.findtext("pubDate") or "").strip()
+                src_el = item.find("source")
+                src_name = src_el.text.strip() if src_el is not None and src_el.text else "News"
+                if link:
+                    snippet = f"{src_name}" + (f" • {pub}" if pub else "")
+                    hits.append(SearchHit(title=title or link, url=link, snippet=snippet[:300], source="news"))
+            return hits, None if hits else "Google News RSS returned no results."
+        except Exception as exc:
+            return [], f"Google News RSS error: {redact_secrets(str(exc))[:140]}"
+
+    async def _search_wikipedia(self, clean_q: str, limit: int) -> tuple[List[SearchHit], Optional[str]]:
+        """Fallback #3: Official Wikipedia search API (highly reliable encyclopedic fallback)."""
+        timeout = aiohttp.ClientTimeout(total=min(self.timeout_seconds, 9.0))
+        headers = {"User-Agent": "XypherAI-V4/4.0 (+https://github.com/ShadowGamerIND37/Xypher)"}
+        params = {
+            "action": "query",
+            "list": "search",
+            "srsearch": clean_q,
+            "srlimit": str(limit),
+            "format": "json",
+            "utf8": "1",
+        }
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get("https://en.wikipedia.org/w/api.php", params=params, headers=headers) as resp:
+                    if resp.status != 200:
+                        return [], f"Wikipedia search returned HTTP {resp.status}"
+                    data = await resp.json()
+            hits: List[SearchHit] = []
+            for item in (data.get("query") or {}).get("search") or []:
+                title = str(item.get("title") or "").strip()
+                if not title:
+                    continue
+                snippet = re.sub(r"<[^>]+>", "", str(item.get("snippet") or "")).strip()
+                page_url = f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}"
+                hits.append(SearchHit(title=f"{title} — Wikipedia", url=page_url, snippet=snippet[:300], source="wikipedia"))
+            return hits, None if hits else "Wikipedia returned no matches."
+        except Exception as exc:
+            return [], f"Wikipedia search error: {redact_secrets(str(exc))[:140]}"
+
+    async def search_web(self, query: str, max_results: int = 5) -> tuple[List[SearchHit], Optional[str]]:
+        """Resilient multi-engine live web search: DDG API -> DDG HTML -> Google News RSS -> Wikipedia."""
+        clean_q = (query or "").strip()
+        if not clean_q:
+            return [], "Search query cannot be empty."
+
+        limit = max(1, min(max_results, 10))
+        errors: List[str] = []
+
+        for backend in (
+            self._search_ddg_library,
+            self._search_ddg_html,
+            self._search_google_news_rss,
+            self._search_wikipedia,
+        ):
+            hits, err = await backend(clean_q, limit)
+            if hits:
+                return hits, None
+            if err:
+                errors.append(err)
+
+        logger.debug("All web search backends failed for %r: %s", clean_q, "; ".join(errors))
+        return [], f"Web search unavailable across all backends ({'; '.join(errors[:2])})."
 
     async def search_github_repos(self, query: str, max_results: int = 5) -> tuple[List[SearchHit], Optional[str]]:
         """Search public GitHub repositories via the official GitHub Search API."""
