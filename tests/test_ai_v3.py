@@ -608,3 +608,88 @@ def test_ai_cog_registers_all_v2_and_v3_commands_without_conflicts():
         "cancel",
     ):
         assert required in sub_set, f"Missing AI command: {required}"
+
+
+@pytest.mark.asyncio
+async def test_zip_delimiters_truncation_salvage_auto_zip_and_download_ui():
+    """Verify delimiter parsing, truncated JSON salvage, auto-ZIP fallback, Download ZIP button & ProjectDeliveryView."""
+    from ai_agent.agent import XypherAgent
+    from ai_agent.generators.file_generator import parse_files_from_ai_response
+    from ai_agent.models import AgentResponse
+    from ai_agent.report_ui import AgentReportView, build_result_embed
+    from ai_agent.v3.progress import ProjectDeliveryView
+
+    # 1) Delimiter block parser handles quotes/HTML/JSON without escaping breakage
+    delim_raw = (
+        "===FILE: index.html===\n"
+        '<!doctype html><h1 class="hero">Hello "World"</h1>\n'
+        "===END_FILE===\n"
+        "===FILE: src/app.py===\n"
+        'print("quotes \\n and backslashes")\n'
+        "===END_FILE===\n"
+    )
+    parsed_delim = parse_files_from_ai_response(delim_raw)
+    assert [f.path for f in parsed_delim] == ["index.html", "src/app.py"]
+    assert 'class="hero"' in parsed_delim[0].content
+
+    # 2) Truncated JSON salvage rescues completed files instead of failing with []
+    truncated_json = '{"files": [{"path": "main.py", "content": "print(42)"}, {"path": "cut.py", "content": "broken mid'
+    salvaged = parse_files_from_ai_response(truncated_json)
+    assert len(salvaged) == 1
+    assert salvaged[0].path == "main.py"
+    assert salvaged[0].content == "print(42)"
+
+    # 3) Auto-ZIP fallback strips hallucinated fake download links & attaches real downloadable .zip
+    llm_reply = (
+        "Here is your calculator app! [Download calc.zip](https://fake.invalid/calc.zip)\n\n"
+        "**1. `index.html`:**\n\n```html\n<h1>Calc</h1>\n```\n\n"
+        "**2. `app.js`:**\n\n```js\nconsole.log(1+1);\n```"
+    )
+    cleaned_text, atts = XypherAgent._ensure_zip_download_if_requested(
+        instruction="build a calculator website and send me a zip",
+        final_text=llm_reply,
+        attachments=[],
+    )
+    assert "fake.invalid" not in cleaned_text
+    assert len(atts) == 1
+    assert atts[0].filename.endswith(".zip")
+    assert atts[0].size_bytes > 50
+
+    # 4) AgentReportView + build_result_embed render Download ZIP button & field for ZIP attachments
+    resp = AgentResponse(
+        text="Built your project archive!",
+        request_id="req_zip_1",
+        attachments=atts,
+        instruction="build a calculator website and send me a zip",
+    )
+    emb = build_result_embed(resp)
+    assert emb is not None
+    assert any("Downloadable ZIP Ready" in f.name for f in emb.fields)
+    rview = AgentReportView(response=resp, requester_id=123)
+    assert any(getattr(c, "label", "") == "Download ZIP" for c in rview.children)
+
+    # 5) ProjectDeliveryView includes both Inspect File dropdown and Download ZIP button
+    dview = ProjectDeliveryView(requester_id=123, attachments=atts, generated_files=parsed_delim)
+    has_select = any(hasattr(c, "options") for c in dview.children)
+    has_download = any("Download ZIP" in (getattr(c, "label", "") or "") for c in dview.children)
+    assert has_select is True
+    assert has_download is True
+
+    # 6) Smart markdown splitter preserves open ```python fences across chunks
+    import ast
+    from pathlib import Path
+
+    ai_src = (Path(__file__).resolve().parent.parent / "bot" / "cogs" / "commands" / "ai.py").read_text(encoding="utf-8")
+    tree = ast.parse(ai_src)
+    fn_node = next(
+        n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "_smart_split_markdown"
+    )
+    ns: dict = {}
+    exec(compile(ast.Module(body=[fn_node], type_ignores=[]), "<smart_split>", "exec"), ns)
+    long_code = "Here is a huge script:\n```python\n" + "\n".join(f"x_{i} = {i} * 2" for i in range(250)) + "\n```"
+    chunks = ns["_smart_split_markdown"](long_code, limit=800)
+    assert len(chunks) >= 3
+    for chunk in chunks:
+        assert len(chunk) <= 810
+        assert chunk.count("```") % 2 == 0, f"Unbalanced code fence in chunk:\n{chunk}"
+

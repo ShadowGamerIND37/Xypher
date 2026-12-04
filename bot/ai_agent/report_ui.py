@@ -202,16 +202,16 @@ def build_result_embed(
     Build a rich, sleek Xypher AI Agent Execution Report embed.
     Returns None for pure conversational chat (no mutating actions / no errors) so casual chat stays natural.
     """
-    if not response.results and not response.failed_steps and not response.skipped_steps:
+    if not response.results and not response.failed_steps and not response.skipped_steps and not response.attachments:
         return None
 
     mutating_ops = [r for r in response.results if r.operation_id or r.verified]
     read_ops = [r for r in response.results if r not in mutating_ops]
 
-    if not mutating_ops and not response.failed_steps and not response.skipped_steps:
+    if not mutating_ops and not response.failed_steps and not response.skipped_steps and not response.attachments:
         return None
 
-    ok_count = len(mutating_ops) if mutating_ops else len(response.results)
+    ok_count = len(mutating_ops) if mutating_ops else (len(response.results) or len(response.attachments))
     fail_count = len(response.failed_steps)
     skip_count = len(response.skipped_steps)
     total_tracked = ok_count + fail_count + skip_count
@@ -359,12 +359,17 @@ def build_result_embed(
     embed.add_field(name=f"{SYSTEM} Engine", value=engine_stats, inline=True)
 
     if response.attachments:
+        has_zip = any(a.filename.lower().endswith(".zip") for a in response.attachments)
         att_lines = [
-            f"{CODEBASE} `{a.filename}` ({a.size_bytes / 1024:.1f} KB)" + (f" — {a.description}" if a.description else "")
+            f"{ZROCKET if a.filename.lower().endswith('.zip') else CODEBASE} **`{a.filename}`** (`{a.size_bytes / 1024:.1f} KB`)"
+            + (f" — {a.description}" if a.description else "")
             for a in response.attachments[:6]
         ]
+        att_lines.append(
+            f"{ZARROW} *Attached directly to this message — click the file or press **`{'Download ZIP' if has_zip else 'Download Files'}`** below!*"
+        )
         embed.add_field(
-            name=f"{CODEBASE} Generated Files ({len(response.attachments)})",
+            name=f"{ZROCKET if has_zip else CODEBASE} {'Downloadable ZIP Ready' if has_zip else 'Generated Files'} ({len(response.attachments)})",
             value="\n".join(att_lines)[:1024],
             inline=False,
         )
@@ -372,7 +377,9 @@ def build_result_embed(
     footer_parts = [f"Req: {response.request_id}"]
     if reversible_ops:
         footer_parts.append("Undo available below")
-    footer_parts.append("Xypher AI V3")
+    if response.attachments:
+        footer_parts.append("Download button below")
+    footer_parts.append("Xypher AI V4")
     embed.set_footer(text=" • ".join(footer_parts))
     return embed
 
@@ -491,6 +498,13 @@ class AgentReportView(discord.ui.View):
         self.undone = False
         self.message: Optional[discord.Message] = None
 
+        # Configure Download ZIP / Files button dynamically
+        if not response.attachments:
+            self.remove_item(self.download_button)
+        else:
+            has_zip = any(a.filename.lower().endswith(".zip") for a in response.attachments)
+            self.download_button.label = "Download ZIP" if has_zip else f"Download ({len(response.attachments)})"
+
         # Configure Undo button visibility/label dynamically
         if not self.reversible_op_ids or self.on_undo is None:
             self.remove_item(self.undo_button)
@@ -511,6 +525,29 @@ class AgentReportView(discord.ui.View):
             return True
         perms = getattr(user, "guild_permissions", None)
         return bool(perms and (perms.administrator or perms.manage_guild))
+
+    @discord.ui.button(
+        label="Download ZIP",
+        style=discord.ButtonStyle.success,
+        emoji=_partial_emoji(ZROCKET),
+    )
+    async def download_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not self.response.attachments:
+            await interaction.response.send_message(
+                f"{INFO} No downloadable files are attached to this response.",
+                ephemeral=True,
+            )
+            return
+        files = [
+            discord.File(io.BytesIO(a.content), filename=a.filename)
+            for a in self.response.attachments[:10]
+        ]
+        names = ", ".join(f"`{a.filename}`" for a in self.response.attachments[:5])
+        await interaction.response.send_message(
+            content=f"{TICK} Here is your download: {names}",
+            files=files,
+            ephemeral=True,
+        )
 
     @discord.ui.button(
         label="Inspect Steps",

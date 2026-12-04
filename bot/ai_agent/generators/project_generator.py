@@ -264,26 +264,33 @@ class ProjectGenerator:
         summary: str,
         planned_files: List[Dict[str, str]],
         model: Optional[str],
-        batch_size: int = 5,
+        batch_size: int = 3,
     ) -> tuple[List[GeneratedFile], str]:
         all_generated: List[GeneratedFile] = []
+        seen_paths: set = set()
+        effective_batch = 4 if len(planned_files) <= 4 else batch_size
         manifest_text = "\n".join(f"- {f['path']}: {f.get('purpose', '')}" for f in planned_files)
         model_used = model or ""
 
-        for start in range(0, len(planned_files), batch_size):
-            batch = planned_files[start : start + batch_size]
+        for start in range(0, len(planned_files), effective_batch):
+            raw_batch = planned_files[start : start + effective_batch]
+            batch = [f for f in raw_batch if f["path"] not in seen_paths]
+            if not batch:
+                continue
             batch_paths = ", ".join(f["path"] for f in batch)
             already_generated = [f.path for f in all_generated]
 
             sys_prompt = (
-                "You are Xypher AI V3, an expert full-stack software engineer.\n"
+                "You are Xypher AI V4, an expert full-stack software engineer.\n"
                 "Generate COMPLETE, WORKING, production-quality code for ONLY the requested batch of files.\n"
                 "STRICT RULES:\n"
                 "- Write full implementations — NEVER write TODO stubs, placeholders, or '# implement here'.\n"
                 "- Ensure imports, routes, templates, and symbols match the full project manifest cleanly.\n"
                 "- Never hardcode real API keys, tokens, or credentials.\n"
-                "- Respond ONLY with valid JSON: "
-                '{"files": [{"path": "exact/path.ext", "content": "full file content", "description": "short note"}]}'
+                "- Output EVERY file using this EXACT delimiter format (no JSON escaping needed!):\n"
+                "===FILE: exact/path.ext===\n"
+                "<complete raw file content>\n"
+                "===END_FILE==="
             )
             user_prompt = (
                 f"Project: {project_name} ({language})\n"
@@ -302,11 +309,49 @@ class ProjectGenerator:
                 tools=None,
                 model=model,
                 temperature=0.2,
-                max_tokens=3000,
+                max_tokens=4096,
             )
             model_used = resp.model or model_used
             parsed_batch = parse_files_from_ai_response(resp.content)
+
+            # Fallback salvage: if batch returned 0 parseable files, generate each planned file cleanly!
+            if not parsed_batch:
+                for item in batch:
+                    target_path = item["path"]
+                    purpose = item.get("purpose") or "Project source file"
+                    try:
+                        retry_resp = await self.provider.chat_completion(
+                            messages=[
+                                {
+                                    "role": "system",
+                                    "content": (
+                                        f"Write the complete, working content of `{target_path}` ({purpose}). "
+                                        f"Output ONLY:\n===FILE: {target_path}===\n<file content>\n===END_FILE==="
+                                    ),
+                                },
+                                {
+                                    "role": "user",
+                                    "content": f"Project: {project_name} ({language})\nGoal: {request}\nManifest:\n{manifest_text}",
+                                },
+                            ],
+                            tools=None,
+                            model=model,
+                            temperature=0.2,
+                            max_tokens=2400,
+                        )
+                        model_used = retry_resp.model or model_used
+                        retry_files = parse_files_from_ai_response(retry_resp.content)
+                        if retry_files:
+                            retry_files[0].path = target_path
+                            parsed_batch.append(retry_files[0])
+                        elif retry_resp.content and retry_resp.content.strip():
+                            raw_body = re.sub(r"^```[a-zA-Z0-9_.:/-]*\r?\n|\r?\n```$", "", retry_resp.content.strip())
+                            parsed_batch.append(GeneratedFile(path=target_path, content=raw_body, description=purpose))
+                    except Exception as exc:
+                        logger.warning("Fallback single-file generation failed for %s: %s", target_path, exc)
+
             all_generated.extend(parsed_batch)
+            seen_paths.update(gf.path for gf in parsed_batch)
 
         # Deduplicate preserving last version
         by_path: Dict[str, GeneratedFile] = {}
@@ -380,8 +425,8 @@ class ProjectGenerator:
                 {
                     "role": "system",
                     "content": (
-                        "Fix the syntax error in the provided file. Return ONLY valid JSON: "
-                        '{"files": [{"path": "...", "content": "..."}]}'
+                        "Fix the syntax error in the provided file. Output ONLY:\n"
+                        f"===FILE: {file.path}===\n<complete fixed file content>\n===END_FILE==="
                     ),
                 },
                 {

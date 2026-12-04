@@ -48,18 +48,24 @@ async def generate_project_zip_tool(ctx: ToolContext, args: Dict[str, Any]) -> T
         package_zip=package_zip,
     )
     _attach_to_context(ctx, result.attachments)
+    zip_note = (
+        f" packaged as downloadable Discord attachment `{result.zip_package.archive_name}` "
+        f"({result.zip_package.compressed_bytes / 1024:.1f} KB)."
+        if result.zip_package
+        else "."
+    )
     return ToolResult(
         tool_name="generate_project_zip",
         success=True,
-        summary=(
-            f"Generated `{result.project_name}` ({result.language}, {len(result.files)} files)"
-            + (f" packaged as `{result.zip_package.archive_name}`." if result.zip_package else ".")
-        ),
+        summary=f"Generated `{result.project_name}` ({result.language}, {len(result.files)} files){zip_note}",
         data={
             "project_name": result.project_name,
             "language": result.language,
             "files": [f.path for f in result.files],
+            "file_tree": result.file_tree,
             "archive_name": result.zip_package.archive_name if result.zip_package else None,
+            "archive_size_kb": round(result.zip_package.compressed_bytes / 1024, 1) if result.zip_package else None,
+            "attached_to_discord": bool(result.attachments),
             "run_instructions": result.run_instructions,
             "validation_issues": len(result.validation_issues),
         },

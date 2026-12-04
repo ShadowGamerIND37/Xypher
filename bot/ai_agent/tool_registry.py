@@ -26,6 +26,10 @@ _WEATHER_RE = re.compile(
     r"\b(?:weather|temperature|temp|forecast|aqi|air\s*quality|humidity|rain(?:ing)?|monsoon|mausam|mosam|baar?ish|garmi|sardi|uv\s*index)\b",
     re.IGNORECASE,
 )
+_ZIP_PROJECT_RE = re.compile(
+    r"\b(?:zip|\.zip|zip\s*file|archive|download(?:able)?\s+(?:zip|project|code|file)|package\s+(?:as|into)\s+zip|send\s+(?:me\s+)?(?:a\s+)?zip|give\s+(?:me\s+)?(?:a\s+)?zip)\b",
+    re.IGNORECASE,
+)
 
 # Lightweight intent-to-category router that slashes LLM token consumption by 65-90%
 # while still giving the model every tool it could possibly need for the user's request.
@@ -174,6 +178,9 @@ class ToolRegistry:
         if _WEATHER_RE.search(low):
             selected.add("v4_live_data")
             pinned.add("get_live_weather")
+        if _ZIP_PROJECT_RE.search(low):
+            selected.add("coding")
+            pinned.update({"generate_project_zip", "generate_code_file"})
         if "this channel" in low or "in here" in low:
             selected.update({"messages", "permissions"})
 

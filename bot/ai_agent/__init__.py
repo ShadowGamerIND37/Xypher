@@ -58,6 +58,7 @@ from .tools.github_tools import GitHubAnalysisResult, GitHubAnalyzer
 from .tools.research import ResearchReport, WebResearchEngine
 from .v3 import (
     DiscordProgressTracker,
+    ProjectDeliveryView,
     TaskManager,
     TaskState,
     V3CodeActionView,
@@ -143,6 +144,7 @@ __all__ = [
     "TaskState",
     "V3TaskRecord",
     "DiscordProgressTracker",
+    "ProjectDeliveryView",
     "V3CodeActionView",
     "V3PaginatedEmbedView",
     "attachments_to_discord_files",
