@@ -420,42 +420,48 @@ def _extract_page_label(page_text: str, page_num: int) -> str:
 
 def _find_clean_cut_index(text: str, max_body: int) -> int:
     """
-    Choose the cleanest split point <= max_body without ever losing content:
-    headings > double newlines > closing code fences > newlines > sentence ends > spaces > hard cut.
-    Also avoids slicing inside small ASCII/code blocks when a clean boundary precedes the block.
+    Choose the cleanest split point <= max_body without ever losing content
+    and WITHOUT shrinking embeds prematurely:
+    headings (>=72% full) > closed fences/paragraphs (>=75% full) > newlines (>=80%)
+    > sentence ends (>=82%) > spaces (>=85%) > hard cut.
     """
     if len(text) <= max_body:
         return len(text)
 
-    # 1. Prefer splitting cleanly before a Markdown heading
+    # 1. Prefer splitting cleanly before a Markdown heading only once the embed is mostly full (>= 72%)
+    min_heading = int(max_body * 0.72)
     for sep in ("\n### ", "\n## ", "\n# "):
         pos = text.rfind(sep, 0, max_body)
-        if pos >= max_body // 3:
+        if pos >= min_heading:
             return pos
 
-    # 2. Prefer splitting after a closed code fence or at a paragraph break
+    # 2. Prefer splitting after a closed code fence or at a paragraph break (>= 75% full)
+    min_para = int(max_body * 0.75)
     for sep in ("\n```\n", "\n\n"):
         pos = text.rfind(sep, 0, max_body)
-        if pos >= max_body // 3:
+        if pos >= min_para:
             return pos + (len("\n```") if sep == "\n```\n" else 0)
 
-    # 3. Line break
+    # 3. Line break (>= 80% full)
+    min_line = int(max_body * 0.80)
     pos = text.rfind("\n", 0, max_body)
-    if pos >= max_body // 3:
+    if pos >= min_line:
         return pos
 
-    # 4. Sentence boundary so prose never stops mid-sentence
+    # 4. Sentence boundary so prose never stops mid-sentence (>= 82% full)
+    min_sent = int(max_body * 0.82)
     best_sent = -1
     for sep in (". ", "! ", "? ", ".\n", "!\n", "?\n"):
         p = text.rfind(sep, 0, max_body)
         if p > best_sent:
             best_sent = p + 1
-    if best_sent >= max_body // 3:
+    if best_sent >= min_sent:
         return best_sent
 
-    # 5. Word boundary
+    # 5. Word boundary (>= 85% full)
+    min_word = int(max_body * 0.85)
     pos = text.rfind(" ", 0, max_body)
-    if pos >= max_body // 3:
+    if pos >= min_word:
         return pos
 
     # 6. Last resort for giant unbroken strings
@@ -470,7 +476,7 @@ def split_plain_markdown(text: str, limit: int = 1900) -> List[str]:
     return paginate_markdown(text, page_limit=min(max(limit, 400), 1980))
 
 
-def paginate_markdown(text: str, page_limit: int = 3400) -> List[str]:
+def paginate_markdown(text: str, page_limit: int = 3900) -> List[str]:
     """
     Split formatted Markdown cleanly into Discord-embed-safe pages (<= page_limit)
     while preserving 100% of characters, avoiding mid-sentence cuts, and balancing
@@ -560,18 +566,19 @@ def build_output_embeds(
     response: Optional[AgentResponse] = None,
     title_override: Optional[str] = None,
     prompt_preview: Optional[str] = None,
-    page_limit: int = 3400,
+    page_limit: int = 3900,
 ) -> Tuple[List[discord.Embed], OutputTheme, List[ExtractedCodeBlock]]:
     """
-    Build themed, zero-truncation paginated Discord embeds from formatted AI output.
+    Build full-sized, themed, zero-truncation paginated Discord embeds from formatted AI output.
+    - Uses Discord's full ~3900-char embed description height so embeds are spacious and never prematurely cut small.
     - Guarantees every embed strictly obeys Discord's 4096 description & 6000 total char limits.
     - Adds a clear visual continuation banner on multi-page outputs so users never think text was cut off.
     """
     formatted = format_ai_output(text)
     theme = classify_response(formatted, response=response, title_override=title_override)
     code_blocks = extract_code_blocks(formatted)
-    # Reserve space for continuation banner & attachment field so total embed stays comfortably < 5600 chars
-    safe_page_limit = min(max(page_limit, 1200), 3500)
+    # Use Discord's full spacious embed description capacity (leaving room for the ~115-char continuation banner)
+    safe_page_limit = min(max(page_limit, 1200), 3920)
     pages = paginate_markdown(formatted, page_limit=safe_page_limit)
     word_count = len(formatted.split())
 

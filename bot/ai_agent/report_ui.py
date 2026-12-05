@@ -252,7 +252,7 @@ def build_result_embed(
         banner_lines.append(f"> {ZSAFE} Approved & executed by {getattr(approved_by, 'mention', str(approved_by))}")
 
     summary_body = format_ai_output((response.text or "").strip())
-    summary_pages = paginate_markdown(summary_body, page_limit=2300) if summary_body else []
+    summary_pages = paginate_markdown(summary_body, page_limit=3100) if summary_body else []
     first_summary = summary_pages[0] if summary_pages else ""
 
     description = "\n".join(banner_lines)
@@ -435,16 +435,25 @@ def build_result_embeds(
     if not summary_body:
         return [first_embed]
 
-    # Page 1 already contains summary_pages[0] (page_limit=2300)
-    summary_pages = paginate_markdown(summary_body, page_limit=2300)
+    # Page 1 already contains summary_pages[0] (page_limit=3100)
+    summary_pages = paginate_markdown(summary_body, page_limit=3100)
     if len(summary_pages) <= 1:
         return [first_embed]
 
-    # Re-paginate remaining text at generous 3300 chars/page for clean follow-up pages
-    remainder = "\n\n".join(summary_pages[1:])
-    # Re-use summary_pages[1:] directly to guarantee 100% exact continuity with zero overlap/loss
-    extra_pages = summary_pages[1:]
+    # Repack remaining text at full Discord embed capacity (~3850 chars/page) so follow-up pages stay spacious!
+    remainder_text = "\n\n".join(summary_pages[1:])
+    extra_pages = paginate_markdown(remainder_text, page_limit=3850)
     total = 1 + len(extra_pages)
+    # Sync Page 1's footer & continuation banner to the final full-size page count
+    if first_embed.footer and first_embed.footer.text:
+        first_embed.set_footer(
+            text=first_embed.footer.text.replace(f"Page 1/{len(summary_pages)}", f"Page 1/{total}")
+        )
+    if first_embed.description:
+        first_embed.description = first_embed.description.replace(
+            f"**Page 1 of {len(summary_pages)}**",
+            f"**Page 1 of {total}**",
+        )
     embeds: List[discord.Embed] = [first_embed]
     base_title = first_embed.title or f"{THUNDER} Xypher AI Agent • Execution Report"
 

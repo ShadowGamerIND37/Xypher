@@ -181,9 +181,19 @@ async def test_zero_truncation_long_output_pagination_page_jump_and_report_embed
     huge_text = "\n\n".join(sections) + f"\n\n### Closing\n{sentinel_end}"
     assert len(huge_text) > 10_000
 
-    # 1. Embed pagination preserves 100% of text, obeys Discord limits, and adds continuation banners
+    # 0. A 3,700-char structured response with headings MUST stay in ONE full-size embed (never shrunk to tiny pages)
+    medium_text = "\n\n".join(
+        f"## Part {i}\n" + ("Detailed full-width explanation text here for Xypher AI. " * 14)
+        for i in range(1, 5)
+    )
+    assert 3100 < len(medium_text) < 3850
+    med_embeds, _, _ = build_output_embeds(medium_text)
+    assert len(med_embeds) == 1
+
+    # 1. Embed pagination preserves 100% of text, fills embeds densely (>=70%), obeys Discord limits, and adds continuation banners
     embeds, _theme, blocks = build_output_embeds(huge_text, prompt_preview="Write a complete deep guide")
-    assert len(embeds) >= 4
+    assert len(embeds) >= 3
+    assert len(embeds[0].description or "") >= 2700
     assert len(blocks) == 8
     for idx, emb in enumerate(embeds):
         assert len(emb.description or "") <= 4096
