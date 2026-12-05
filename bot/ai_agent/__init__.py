@@ -15,11 +15,28 @@ from .generators import (
     CodeDebugResult,
     FileGenerator,
     GeneratedFile,
+    MediaGenerationResult,
     ProjectGenerationResult,
     ProjectGenerator,
     create_zip_bytes,
+    generate_banner,
+    generate_gif,
+    generate_image,
+    generate_logo,
     inspect_zip_bytes,
     safe_extract_zip,
+)
+from .release_info import (
+    AI_ENGINE_VERSION,
+    BOT_FULL_VERSION,
+    BOT_VERSION,
+    RELEASES,
+    ChangelogBrowserView,
+    ReleaseNote,
+    build_changelog_embed,
+    build_version_embed,
+    format_changelog_markdown,
+    get_release,
 )
 from .memory import AgentMemory
 from .models import (

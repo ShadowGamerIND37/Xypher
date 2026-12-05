@@ -361,16 +361,32 @@ def build_result_embed(
 
     if response.attachments:
         has_zip = any(a.filename.lower().endswith(".zip") for a in response.attachments)
+        img_att = next(
+            (a for a in response.attachments if a.filename.lower().endswith((".png", ".gif", ".jpg", ".jpeg", ".webp"))),
+            None,
+        )
+        if img_att is not None:
+            embed.set_image(url=f"attachment://{img_att.filename}")
+        dl_label = (
+            "Download ZIP"
+            if has_zip
+            else ("Download GIF" if (img_att and img_att.filename.lower().endswith(".gif")) else ("Download Image" if img_att else "Download Files"))
+        )
         att_lines = [
-            f"{ZROCKET if a.filename.lower().endswith('.zip') else CODEBASE} **`{a.filename}`** (`{a.size_bytes / 1024:.1f} KB`)"
+            f"{ZROCKET if a.filename.lower().endswith(('.zip', '.png', '.gif')) else CODEBASE} **`{a.filename}`** (`{a.size_bytes / 1024:.1f} KB`)"
             + (f" — {a.description}" if a.description else "")
             for a in response.attachments[:6]
         ]
         att_lines.append(
-            f"{ZARROW} *Attached directly to this message — click the file or press **`{'Download ZIP' if has_zip else 'Download Files'}`** below!*"
+            f"{ZARROW} *Attached directly to this message — click the file or press **`{dl_label}`** below!*"
+        )
+        field_title = (
+            "Downloadable ZIP Ready"
+            if has_zip
+            else ("Generated Media Ready" if img_att else "Generated Files")
         )
         embed.add_field(
-            name=f"{ZROCKET if has_zip else CODEBASE} {'Downloadable ZIP Ready' if has_zip else 'Generated Files'} ({len(response.attachments)})",
+            name=f"{ZROCKET if (has_zip or img_att) else CODEBASE} {field_title} ({len(response.attachments)})",
             value="\n".join(att_lines)[:1024],
             inline=False,
         )
@@ -499,12 +515,21 @@ class AgentReportView(discord.ui.View):
         self.undone = False
         self.message: Optional[discord.Message] = None
 
-        # Configure Download ZIP / Files button dynamically
+        # Configure Download ZIP / Media / Files button dynamically
         if not response.attachments:
             self.remove_item(self.download_button)
         else:
             has_zip = any(a.filename.lower().endswith(".zip") for a in response.attachments)
-            self.download_button.label = "Download ZIP" if has_zip else f"Download ({len(response.attachments)})"
+            has_gif = any(a.filename.lower().endswith(".gif") for a in response.attachments)
+            has_img = any(a.filename.lower().endswith((".png", ".jpg", ".jpeg", ".webp")) for a in response.attachments)
+            if has_zip:
+                self.download_button.label = "Download ZIP"
+            elif has_gif:
+                self.download_button.label = "Download GIF"
+            elif has_img:
+                self.download_button.label = "Download PNG"
+            else:
+                self.download_button.label = f"Download ({len(response.attachments)})"
 
         # Configure Undo button visibility/label dynamically
         if not self.reversible_op_ids or self.on_undo is None:

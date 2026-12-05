@@ -30,6 +30,18 @@ _ZIP_PROJECT_RE = re.compile(
     r"\b(?:zip|\.zip|zip\s*file|archive|download(?:able)?\s+(?:zip|project|code|file)|package\s+(?:as|into)\s+zip|send\s+(?:me\s+)?(?:a\s+)?zip|give\s+(?:me\s+)?(?:a\s+)?zip)\b",
     re.IGNORECASE,
 )
+_MEDIA_GEN_RE = re.compile(
+    r"\b(?:banner|logo|gif|animated\s+(?:gif|banner|image|text)|poster|thumbnail|emblem|wallpaper|png\s+(?:banner|logo|image|card)|"
+    r"(?:generate|create|make|draw|design|render)\s+(?:an?\s+)?(?:\w+\s+){0,3}(?:image|png|banner|logo|gif|poster|thumbnail|avatar|icon|graphic|card|badge))\b",
+    re.IGNORECASE,
+)
+_CHANGELOG_VER_RE = re.compile(
+    r"\b(?:changelog|change\s*logs?|what'?s\s+new|whats\s+new|release\s*notes?|"
+    r"(?:latest|recent|new|bot|your|xypher|what)\s+(?:\w+\s+){0,2}(?:updates?|upgrades?|changes?|version|release)|"
+    r"(?:updates?|upgrades?)\s+(?:are\s+)?new\b|"
+    r"(?:what|which)\s+version\b|bot\s+version\b|your\s+version\b|version\s+of\s+(?:this\s+|the\s+)?bot)\b",
+    re.IGNORECASE,
+)
 
 # Lightweight intent-to-category router that slashes LLM token consumption by 65-90%
 # while still giving the model every tool it could possibly need for the user's request.
@@ -122,6 +134,10 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "base64", "encode", "decode", "hash", "sha256", "sha512", "md5", "uuid", "password",
         "keygen", "hex", "url encode", "prettify", "beautify", "minify",
     ),
+    "media": (
+        "banner", "logo", "gif", "animated", "image", "png", "poster", "thumbnail",
+        "avatar", "icon", "emblem", "wallpaper", "graphic", "badge", "draw", "artwork",
+    ),
 }
 
 _FOLLOWUP_HINTS: Tuple[str, ...] = (
@@ -181,6 +197,12 @@ class ToolRegistry:
         if _ZIP_PROJECT_RE.search(low):
             selected.add("coding")
             pinned.update({"generate_project_zip", "generate_code_file"})
+        if _MEDIA_GEN_RE.search(low):
+            selected.add("media")
+            pinned.update({"generate_banner", "generate_logo", "generate_gif", "generate_image"})
+        if _CHANGELOG_VER_RE.search(low):
+            selected.add("utility")
+            pinned.add("get_bot_version_and_changelog")
         if "this channel" in low or "in here" in low:
             selected.update({"messages", "permissions"})
 
