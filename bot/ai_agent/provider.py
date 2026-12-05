@@ -161,9 +161,11 @@ class GroqProvider(LLMProvider):
         self,
         config: AgentGlobalConfig,
         session: Optional[aiohttp.ClientSession] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
     ):
         self.config = config
         self._external_session = session
+        self._extra_headers: Dict[str, str] = dict(extra_headers or {})
         self._model_tool_support_cache: Dict[str, bool] = {}
         self._detected_model: Optional[str] = None
 
@@ -176,21 +178,45 @@ class GroqProvider(LLMProvider):
         self._discovered_models: Optional[List[str]] = None
         self._discovered_at: float = 0.0
 
+    @property
+    def active_provider_names(self) -> List[str]:
+        return [self.config.provider or "groq"]
+
+    def get_provider_status(self) -> List[Dict[str, Any]]:
+        return [
+            {
+                "name": self.config.provider or "groq",
+                "model": self.config.model,
+                "primary": True,
+                "cooldown_remaining": 0.0,
+                "successes": 0,
+                "failures": 0,
+            }
+        ]
+
     def _get_api_key(self) -> str:
         import os
 
+        if self.config.api_key and self.config.api_key.strip():
+            return self.config.api_key.strip()
+
         provider = (self.config.provider or "groq").lower()
-        provider_key_env = {
-            "groq": "GROQ_API_KEY",
-            "openai": "OPENAI_API_KEY",
-            "openrouter": "OPENROUTER_API_KEY",
-            "ollama": "OLLAMA_API_KEY",
-        }.get(provider, "GROQ_API_KEY")
+        provider_key_envs = {
+            "groq": ("GROQ_API_KEY",),
+            "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "google": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+            "openai": ("OPENAI_API_KEY",),
+            "openrouter": ("OPENROUTER_API_KEY",),
+            "deepseek": ("DEEPSEEK_API_KEY",),
+            "mistral": ("MISTRAL_API_KEY",),
+            "ollama": ("OLLAMA_API_KEY",),
+        }.get(provider, ("GROQ_API_KEY",))
+        for env_name in provider_key_envs:
+            val = (os.getenv(env_name) or "").strip()
+            if val:
+                return val
         return (
             os.getenv("AI_API_KEY")
-            or os.getenv(provider_key_env)
-            or self.config.api_key
-            or os.getenv("GROQ_API_KEY")
             or ("ollama" if provider == "ollama" else "")
         ).strip()
 
@@ -388,7 +414,11 @@ class GroqProvider(LLMProvider):
     ) -> ProviderMessage:
         api_key = self._get_api_key()
         if not api_key:
-            raise ProviderError("GROQ_API_KEY is not configured.", status_code=401, retryable=False)
+            raise ProviderError(
+                f"API key for provider '{self.config.provider}' is not configured.",
+                status_code=401,
+                retryable=False,
+            )
 
         primary_model = await self.resolve_model(model)
         base = self.config.api_base_url.rstrip("/")
@@ -397,6 +427,8 @@ class GroqProvider(LLMProvider):
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
+        if self._extra_headers:
+            headers.update(self._extra_headers)
 
         candidates = self._build_candidate_models(primary_model)
         if not candidates:
@@ -895,14 +927,206 @@ class GroqProvider(LLMProvider):
         return []
 
 
-# Multi-provider alias & factory for Xypher AI V3
+# Multi-provider alias & automatic failover router for Xypher AI V5
 OpenAICompatibleProvider = GroqProvider
+
+
+class MultiProviderRouter(LLMProvider):
+    """
+    Automatic Multi-Provider Failover Router for Xypher AI V5.
+    Uses ALL configured AI API keys in `.env` in priority order (e.g., Groq -> Gemini -> OpenRouter -> OpenAI -> DeepSeek -> Mistral):
+    - Primary provider handles requests normally using its configured model.
+    - On 429 rate limit, 413 TPM limit, 401/402/403 auth/billing error, 5xx, or network outage,
+      seamlessly fails over to the next configured provider using THAT provider's native model!
+    - Tracks per-provider cooldowns and live failover telemetry for `/ai status`.
+    """
+
+    def __init__(self, providers: List[Tuple[str, OpenAICompatibleProvider]]):
+        if not providers:
+            raise ValueError("MultiProviderRouter requires at least one provider.")
+        self._providers: List[Tuple[str, OpenAICompatibleProvider]] = list(providers)
+        self._cooldowns: Dict[str, float] = {}
+        self._stats: Dict[str, Dict[str, Any]] = {
+            name: {"successes": 0, "failures": 0, "last_error": None}
+            for name, _ in self._providers
+        }
+        self._failover_count: int = 0
+
+    @property
+    def config(self) -> AgentGlobalConfig:
+        return self._providers[0][1].config
+
+    @property
+    def active_provider_names(self) -> List[str]:
+        return [name for name, _ in self._providers]
+
+    @property
+    def failover_count(self) -> int:
+        return self._failover_count
+
+    def _cooldown_remaining(self, name: str) -> float:
+        until = self._cooldowns.get(name, 0.0)
+        return max(0.0, until - time.monotonic())
+
+    def _set_cooldown(self, name: str, seconds: float) -> None:
+        self._cooldowns[name] = time.monotonic() + max(5.0, min(seconds, 600.0))
+
+    def get_provider_status(self) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        for idx, (name, prov) in enumerate(self._providers):
+            st = self._stats.get(name) or {}
+            out.append(
+                {
+                    "name": name,
+                    "model": prov.config.model,
+                    "primary": idx == 0,
+                    "cooldown_remaining": round(self._cooldown_remaining(name), 1),
+                    "successes": int(st.get("successes", 0)),
+                    "failures": int(st.get("failures", 0)),
+                    "last_error": st.get("last_error"),
+                }
+            )
+        return out
+
+    async def resolve_model(self, requested_model: Optional[str] = None) -> str:
+        return await self._providers[0][1].resolve_model(requested_model)
+
+    async def supports_tool_calling(self, model: str) -> bool:
+        return await self._providers[0][1].supports_tool_calling(model)
+
+    async def chat_completion_with_image(
+        self,
+        prompt: str,
+        image_bytes: bytes,
+        mime_type: str = "image/png",
+        model: Optional[str] = None,
+        timeout: float = 45.0,
+    ) -> ProviderMessage:
+        last_err: Optional[Exception] = None
+        for idx, (name, prov) in enumerate(self._providers):
+            try:
+                return await prov.chat_completion_with_image(
+                    prompt=prompt,
+                    image_bytes=image_bytes,
+                    mime_type=mime_type,
+                    model=model if idx == 0 else None,
+                    timeout=timeout,
+                )
+            except ProviderError as exc:
+                last_err = exc
+                logger.warning("Vision call failed on provider '%s' (%s); trying next provider.", name, exc.status_code or exc)
+                continue
+        raise last_err or ProviderError("All configured AI vision providers failed.")
+
+    async def chat_completion(
+        self,
+        messages: List[Dict[str, Any]],
+        tools: Optional[List[Dict[str, Any]]] = None,
+        model: Optional[str] = None,
+        temperature: float = 0.3,
+        max_tokens: int = 2048,
+        timeout: float = 45.0,
+    ) -> ProviderMessage:
+        # Try ready providers first; if all are cooling down, still try them ordered by shortest remaining cooldown
+        ready: List[Tuple[int, str, OpenAICompatibleProvider]] = []
+        cooling: List[Tuple[float, int, str, OpenAICompatibleProvider]] = []
+        for idx, (name, prov) in enumerate(self._providers):
+            rem = self._cooldown_remaining(name)
+            if rem <= 0.0:
+                ready.append((idx, name, prov))
+            else:
+                cooling.append((rem, idx, name, prov))
+
+        cooling.sort(key=lambda item: item[0])
+        ordered = ready + [(idx, name, prov) for _, idx, name, prov in cooling]
+
+        last_error: Optional[ProviderError] = None
+        for attempt_idx, (orig_idx, name, prov) in enumerate(ordered):
+            # Only pass caller's explicit model override to the primary provider so Groq model IDs
+            # are never forwarded blindly to Gemini/OpenAI/OpenRouter!
+            effective_model = model if orig_idx == 0 else None
+            try:
+                res = await prov.chat_completion(
+                    messages=messages,
+                    tools=tools,
+                    model=effective_model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    timeout=timeout,
+                )
+                self._stats[name]["successes"] += 1
+                self._stats[name]["last_error"] = None
+                if orig_idx > 0:
+                    res.used_fallback = True
+                if attempt_idx > 0:
+                    self._failover_count += 1
+                return res
+            except ProviderError as exc:
+                last_error = exc
+                self._stats[name]["failures"] += 1
+                self._stats[name]["last_error"] = f"HTTP {exc.status_code}" if exc.status_code else str(exc)[:60]
+
+                # Assign smart cooldown before failing over to next configured provider
+                if exc.status_code == 429:
+                    self._set_cooldown(name, min(exc.retry_after or 30.0, 180.0))
+                elif exc.status_code in (401, 402, 403):
+                    self._set_cooldown(name, 180.0)
+                elif exc.status_code in (413, 500, 502, 503, 504):
+                    self._set_cooldown(name, 20.0)
+
+                if attempt_idx < len(ordered) - 1:
+                    next_name = ordered[attempt_idx + 1][1]
+                    logger.info(
+                        "AI provider '%s' unavailable (%s); failing over to '%s'.",
+                        name,
+                        f"HTTP {exc.status_code}" if exc.status_code else "error",
+                        next_name,
+                    )
+                    continue
+
+        raise last_error or ProviderError("All configured AI providers failed.")
 
 
 def create_provider(
     config: AgentGlobalConfig,
     session: Optional[aiohttp.ClientSession] = None,
 ) -> LLMProvider:
-    """Create the configured OpenAI-compatible AI provider (groq, openai, openrouter, ollama, custom)."""
-    return OpenAICompatibleProvider(config=config, session=session)
+    """
+    Create the configured AI provider:
+    - When multiple AI API keys are configured in `.env`, returns `MultiProviderRouter`
+      for automatic zero-downtime failover across all configured providers.
+    - When a single provider is configured, returns `OpenAICompatibleProvider` directly.
+    """
+    primary_headers: Dict[str, str] = {}
+    if (config.provider or "").lower() == "openrouter":
+        primary_headers = {
+            "HTTP-Referer": "https://github.com/ShadowGamerIND37/Xypher",
+            "X-Title": "Xypher AI",
+        }
+    primary = OpenAICompatibleProvider(config=config, session=session, extra_headers=primary_headers)
+
+    secondaries = list(getattr(config, "secondary_providers", None) or [])
+    if not secondaries:
+        return primary
+
+    chain: List[Tuple[str, OpenAICompatibleProvider]] = [(config.provider or "groq", primary)]
+    for ep in secondaries:
+        sub_cfg = AgentGlobalConfig(
+            enabled=config.enabled,
+            provider=ep.name,
+            api_base_url=ep.api_base_url,
+            api_key=ep.api_key,
+            model=ep.model,
+            vision_model=ep.model,
+            fallback_models=list(ep.fallback_models),
+            max_retries=min(1, config.max_retries),
+        )
+        chain.append((ep.name, OpenAICompatibleProvider(config=sub_cfg, session=session, extra_headers=ep.extra_headers)))
+
+    logger.info(
+        "Initialized Xypher Multi-Provider AI Failover chain (%d providers): %s",
+        len(chain),
+        " -> ".join(name for name, _ in chain),
+    )
+    return MultiProviderRouter(chain)
 

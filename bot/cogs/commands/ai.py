@@ -2716,15 +2716,34 @@ Support server: https://discord.gg/hp3Z8GZeef"""
         active_tasks =self .v3 .task_manager .active_tasks (guild_id =ctx .guild .id )
 
         embed =discord .Embed (
-            title =f"{THUNDER} Xypher AI V4 Status",
+            title =f"{THUNDER} {BOT_FULL_VERSION} • AI V5 Status",
             color =0x5865F2 ,
             timestamp =discord .utils .utcnow (),
         )
         embed .add_field (name =f"{ZSETTINGS} Enabled",value =f"{ENABLE if cfg.enabled else DISABLE} `{cfg.enabled}`",inline =True )
         embed .add_field (name =f"{ZSAFE} Policy",value =f"`{cfg.execution_policy.value}`",inline =True )
-        embed .add_field (name =f"{ZAI} Provider / Model",value =f"`{self.v3.config.provider}` / `{cfg.model}`",inline =True )
-        embed .add_field (name =f"{ZWRENCH} Registered Tools",value =f"`{len(self.agent.registry.list_names())}` (V2+V3+V4)",inline =True )
-        embed .add_field (name =f"{XYPHERLINKS} Live Data & Search",value =f"{ENABLE if cfg.internet_access else DISABLE} `V4 Multi-Engine`",inline =True )
+        embed .add_field (name =f"{ZAI} Primary Provider / Model",value =f"`{self.v3.config.provider}` / `{cfg.model}`",inline =True )
+
+        # Multi-Provider Failover Chain status
+        prov_status =self .agent .provider .get_provider_status ()if hasattr (self .agent .provider ,"get_provider_status")else []
+        if prov_status :
+            chain_lines =[]
+            for idx ,ps in enumerate (prov_status ):
+                badge ="PRIMARY"if ps .get ("primary")else f"BACKUP #{idx}"
+                cd =ps .get ("cooldown_remaining",0 )
+                state =f"{ZWARNING} cooldown {int(cd)}s"if cd >0 else f"{TICK} ready"
+                chain_lines .append (f"{ARROWRED} **`{ps['name']}`** (`{badge}`) • `{ps['model']}` • {state}")
+            failovers =getattr (self .agent .provider ,"failover_count",0 )
+            if failovers :
+                chain_lines .append (f"{ZARROW} Auto-failovers handled: `{failovers}`")
+            embed .add_field (
+                name =f"{ZROCKET} Active AI Providers ({len(prov_status)} configured in .env)",
+                value ="\n".join (chain_lines )[:1024 ],
+                inline =False ,
+            )
+
+        embed .add_field (name =f"{ZWRENCH} Registered Tools",value =f"`{len(self.agent.registry.list_names())}` (V2–V5 + Media)",inline =True )
+        embed .add_field (name =f"{XYPHERLINKS} Live Data & Search",value =f"{ENABLE if cfg.internet_access else DISABLE} `V5 Multi-Engine`",inline =True )
         embed .add_field (name =f"{ZROCKET} Docker Sandbox",value =f"{TICK if sbx_ok else ZWARNING} `{sbx_info[:42]}`",inline =True )
         embed .add_field (
             name =f"{TIME} Runtime & Concurrency",
@@ -2736,7 +2755,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             inline =False ,
         )
         embed .add_field (name =f"{INDEX} Recent Server Ops",value =f"`{len(ops)}`",inline =True )
-        embed .set_footer (text ="Xypher AI V4 • Live World Data, Analytics, Charts, Coding Sandbox & Server Management")
+        embed .set_footer (text =f"{BOT_FULL_VERSION} • Multi-Provider Failover • Media Studio • Output V5 • Server Agent")
         await ctx .send (embed =embed )
 
     # ── Xypher AI V3 Autonomous Coding, ZIP, Debug, Research, GitHub, Sandbox & Cancel ─
