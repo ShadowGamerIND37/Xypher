@@ -148,6 +148,16 @@ class GroqProvider(LLMProvider):
         "orpheus",
         "distil-whisper",
         "safeguard",
+        "imagen",
+        "veo",
+        "aqa",
+        "bison",
+        "learnlm",
+        "robotics",
+        "computer-use",
+        "deep-research",
+        "audio",
+        "image-generation",
     )
     _NO_NATIVE_TOOLS_KEYWORDS = ("gemma-7b", "mixtral-8x7b-instruct-legacy")
 
@@ -348,12 +358,13 @@ class GroqProvider(LLMProvider):
                 return resp.status, await resp.text()
 
     async def _discover_org_models(self, base: str, headers: Dict[str, str]) -> List[str]:
-        """Lazily fetch live chat models enabled on this Groq organization (cached 1h)."""
+        """Lazily fetch live chat models enabled on this AI provider (cached 1h)."""
         now = time.monotonic()
         if self._discovered_models is not None and (now - self._discovered_at) < self._DISCOVERY_TTL_SECONDS:
             return self._discovered_models
 
         self._discovered_at = now
+        provider_name = (self.config.provider or "groq").lower()
         try:
             status, body = await self._get_json(f"{base}/models", headers=headers, timeout=5.0)
             if status != 200:
@@ -361,30 +372,63 @@ class GroqProvider(LLMProvider):
                 return []
             payload = json.loads(body)
             raw_items = payload.get("data") or []
-            live_ids = [
-                str(item.get("id")).strip()
-                for item in raw_items
-                if isinstance(item, dict) and self._is_chat_model_id(str(item.get("id") or ""))
-            ]
-            # Prioritize high-capability tool-calling models
-            preferred_order = (
-                "openai/gpt-oss-120b",
-                "openai/gpt-oss-20b",
-                "qwen/qwen3.8-27b",
-                "qwen/qwen3-32b",
-                "meta-llama/llama-4-maverick-17b-128e-instruct",
-                "meta-llama/llama-4-scout-17b-16e-instruct",
-                "llama-3.3-70b-versatile",
-                "llama-3.1-8b-instant",
-                "allam-2-7b",
-            )
+            live_ids: List[str] = []
+            for item in raw_items:
+                if not isinstance(item, dict):
+                    continue
+                mid = str(item.get("id") or "").strip()
+                if provider_name == "gemini" and mid.startswith("models/"):
+                    mid = mid[len("models/"):]
+                if self._is_chat_model_id(mid) and mid not in live_ids:
+                    live_ids.append(mid)
+
+            # Provider-aware ranking so each provider picks its strongest chat/tool model first
+            preferred_by_provider: Dict[str, Tuple[str, ...]] = {
+                "groq": (
+                    "openai/gpt-oss-120b",
+                    "openai/gpt-oss-20b",
+                    "qwen/qwen3.8-27b",
+                    "qwen/qwen3-32b",
+                    "meta-llama/llama-4-maverick-17b-128e-instruct",
+                    "meta-llama/llama-4-scout-17b-16e-instruct",
+                    "llama-3.3-70b-versatile",
+                    "llama-3.1-8b-instant",
+                    "allam-2-7b",
+                ),
+                "gemini": (
+                    "gemini-flash-latest",
+                    "gemini-2.5-flash",
+                    "gemini-2.5-pro",
+                    "gemini-pro-latest",
+                    "gemini-2.0-flash",
+                    "gemini-flash-lite-latest",
+                ),
+                "openai": (
+                    "gpt-4o-mini",
+                    "gpt-4.1-mini",
+                    "gpt-4o",
+                    "gpt-4.1",
+                ),
+                "openrouter": (
+                    "openai/gpt-4o-mini",
+                    "google/gemini-2.5-flash",
+                    "meta-llama/llama-3.3-70b-instruct:free",
+                    "qwen/qwen-2.5-72b-instruct:free",
+                ),
+            }
+            preferred_order = preferred_by_provider.get(provider_name, ())
             ranked: List[str] = [m for m in preferred_order if m in live_ids]
             for m in live_ids:
                 if m not in ranked:
                     ranked.append(m)
             self._discovered_models = ranked
             if ranked:
-                logger.info("Discovered %d live Groq chat model(s): %s", len(ranked), ", ".join(ranked[:6]))
+                logger.info(
+                    "Discovered %d live %s chat model(s): %s",
+                    len(ranked),
+                    provider_name,
+                    ", ".join(ranked[:6]),
+                )
             return ranked
         except Exception:
             self._discovered_models = []

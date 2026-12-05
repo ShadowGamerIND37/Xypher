@@ -183,13 +183,18 @@ class AgentGlobalConfig:
 
         gemini_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or "").strip()
         if _is_real_api_key(gemini_key):
-            gemini_model = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+            gemini_model = (os.getenv("GEMINI_MODEL") or "gemini-flash-latest").strip()
             candidate_specs["gemini"] = ProviderEndpointConfig(
                 name="gemini",
                 api_base_url=provider_base_defaults["gemini"],
                 api_key=gemini_key,
                 model=gemini_model,
-                fallback_models=["gemini-2.0-flash", "gemini-1.5-flash"],
+                fallback_models=[
+                    "gemini-2.5-flash",
+                    "gemini-2.5-pro",
+                    "gemini-flash-lite-latest",
+                    "gemini-2.0-flash",
+                ],
             )
 
         openrouter_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
