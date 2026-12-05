@@ -217,7 +217,7 @@ async def fetch_recent_messages(ctx: ToolContext, args: Dict[str, Any]) -> ToolR
                 "id": str(getattr(msg, "id", "")),
                 "author": str(author_name)[:60],
                 "is_bot": bool(getattr(author, "bot", False)),
-                "content": sanitize_untrusted_text(body, max_len=360),
+                "content": sanitize_untrusted_text(body, max_length=360),
             }
         )
     rows.reverse()  # chronological order

@@ -1548,8 +1548,8 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                     guild =ctx .guild ,
                     channel =ctx .channel ,
                     author =ctx .author ,
-                    conversation_history =history ,
-                    personality_prompt =user_personality ,
+                    user_personality =user_personality ,
+                    extra_history =history ,
                 )
                 await self ._dispatch_agent_response (ctx .channel ,response ,reply_to =ctx .message if ctx .interaction is None else None )
                 if ctx .interaction is not None :
@@ -2346,12 +2346,14 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 return 
             await interaction .response .defer ()
             user_personality =await self ._get_user_personality (interaction .user .id ,interaction .guild .id )
+            history =await self ._get_conversation_history (interaction .user .id ,interaction .guild .id ,limit =8 )
             new_resp =await self .agent .handle_instruction (
                 instruction =original_instruction ,
                 guild =interaction .guild ,
                 channel =interaction .channel ,
                 author =interaction .user ,
-                personality_prompt =user_personality ,
+                user_personality =user_personality ,
+                extra_history =history ,
             )
             await self ._dispatch_agent_response (interaction .channel ,new_resp )
 
@@ -2419,10 +2421,41 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 except Exception :
                     pass
                 report_view =self ._build_report_view (approved_response ,requester_id =interaction .user .id ,embeds =result_embeds )
-                sent_report =await interaction .followup .send (embed =result_embeds [0 ],view =report_view )
-                report_view .message =sent_report 
-                if getattr (sent_report ,"id",None ):
-                    self ._ai_message_ids .append (sent_report .id )
+                sent_report =None 
+                try :
+                    sent_report =await interaction .followup .send (embed =result_embeds [0 ],view =report_view )
+                except (discord .NotFound ,discord .HTTPException )as send_exc :
+                    # Originating channel may have been deleted by the approved plan (HTTP 400 / 10003 Unknown Channel)
+                    fallback_ch =None 
+                    if interaction .guild is not None :
+                        me =interaction .guild .me 
+                        sys_ch =getattr (interaction .guild ,"system_channel",None )
+                        if sys_ch is not None and (me is None or sys_ch .permissions_for (me ).send_messages ):
+                            fallback_ch =sys_ch 
+                        else :
+                            for tc in getattr (interaction .guild ,"text_channels",[])or []:
+                                if me is None or tc .permissions_for (me ).send_messages :
+                                    fallback_ch =tc 
+                                    break 
+                    if fallback_ch is not None :
+                        try :
+                            sent_report =await fallback_ch .send (
+                                content =f"{interaction.user.mention}",
+                                embed =result_embeds [0 ],
+                                view =report_view ,
+                                allowed_mentions =discord .AllowedMentions (users =True ,roles =False ,everyone =False ),
+                            )
+                        except Exception :
+                            sent_report =None 
+                    if sent_report is None :
+                        try :
+                            sent_report =await interaction .user .send (embed =result_embeds [0 ],view =report_view )
+                        except Exception :
+                            logger .warning ("Approved plan report could not be delivered (channel removed & DM closed): %s",send_exc )
+                if sent_report is not None :
+                    report_view .message =sent_report 
+                    if getattr (sent_report ,"id",None ):
+                        self ._ai_message_ids .append (sent_report .id )
 
             async def _handle_cancel (interaction :discord .Interaction ,approval_id :str ):
                 ok ,msg =await self .agent .approvals .cancel_approval (

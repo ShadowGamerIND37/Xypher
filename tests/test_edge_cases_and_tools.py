@@ -208,3 +208,49 @@ async def test_server_tools_invite_and_settings_confirmation(agent_env):
     ok, _, _ = await agent2.execute_approved_plan(resp2.pending_approval.approval_id, guild, channel, guild.owner)
     assert ok is True
     assert guild.name == "Renamed Community"
+
+
+@pytest.mark.asyncio
+async def test_fetch_recent_messages_and_handle_instruction_kwargs():
+    """Regression test for fetch_recent_messages(max_length=...) and valid handle_instruction kwargs in ai.py."""
+    import ast
+    import inspect
+    from pathlib import Path
+    from types import SimpleNamespace
+    from ai_agent.agent import XypherAgent
+    from ai_agent.models import ToolContext
+    from ai_agent.tools.messages import fetch_recent_messages
+
+    # 1. fetch_recent_messages must sanitize message content cleanly without TypeError
+    fake_msgs = [
+        SimpleNamespace(id=101, author=SimpleNamespace(display_name="Alice", name="alice", bot=False), content="Hello world!", embeds=[]),
+        SimpleNamespace(id=102, author=SimpleNamespace(display_name="Bob", name="bob", bot=False), content="A" * 500, embeds=[]),
+    ]
+
+    async def fake_history(limit=10):
+        for m in fake_msgs[:limit]:
+            yield m
+
+    ch = SimpleNamespace(id=555, name="general", history=fake_history, send=lambda *a, **k: None)
+    guild = SimpleNamespace(id=999, get_channel=lambda cid: ch if cid == 555 else None, text_channels=[ch])
+    ctx = ToolContext(
+        bot=SimpleNamespace(),
+        guild=guild,
+        channel=ch,
+        author=SimpleNamespace(id=1),
+    )
+    res = await fetch_recent_messages(ctx, {"limit": 5})
+    assert res.success is True
+    assert len(res.data["messages"]) == 2
+    assert res.data["messages"][-1]["content"] == "Hello world!"
+    assert len(res.data["messages"][0]["content"]) <= 363
+
+    # 2. Every call to .handle_instruction(...) in bot/cogs/commands/ai.py must use only valid parameter names
+    valid_params = set(inspect.signature(XypherAgent.handle_instruction).parameters.keys()) - {"self"}
+    ai_src = Path("bot/cogs/commands/ai.py").read_text(encoding="utf-8")
+    tree = ast.parse(ai_src)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "handle_instruction":
+            for kw in node.keywords:
+                assert kw.arg in valid_params, f"Invalid handle_instruction kwarg '{kw.arg}' at line {node.lineno}"
+
