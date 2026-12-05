@@ -433,7 +433,7 @@ def test_no_top_level_command_collisions_for_new_cogs():
 
 
 @pytest.mark.asyncio
-async def test_global_slash_command_count_under_discord_100_limit():
+async def test_global_slash_command_count_under_discord_100_limit(tmp_path):
     """
     Regression test for Discord's hard 100 global top-level slash command limit
     (`CommandLimitReached: maximum number of slash commands exceeded 100 globally`).
@@ -482,8 +482,12 @@ async def test_global_slash_command_count_under_discord_100_limit():
 
     # Also validate real discord.py CommandTree registration & <= 25 subcommands/group
     bot = dpy_commands.Bot(command_prefix="!", intents=discord.Intents.default())
-    await bot.add_cog(FeedbackCog(bot))
-    await bot.add_cog(_groove_mod.GrooveMusic(bot))
+    fb_cog = FeedbackCog(bot)
+    fb_cog.db = FeedbackDatabase(db_path=str(tmp_path / "feedback_tree.db"))
+    gm_cog = _groove_mod.GrooveMusic(bot)
+    gm_cog.db = GrooveMusicDB(db_path=str(tmp_path / "groove_tree.db"))
+    await bot.add_cog(fb_cog)
+    await bot.add_cog(gm_cog)
     await bot.add_cog(_filters_mod.FilterCog(bot))
 
     top_cmds = {c.name: c for c in bot.tree.get_commands()}
