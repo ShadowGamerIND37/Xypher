@@ -295,7 +295,11 @@ async def move_channel(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
 
 
 async def clone_channel(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
-    ch = ctx.guild.get_channel(int(args["channel_id"]))
+    raw_cid = args.get("channel_id")
+    if raw_cid is None or str(raw_cid).strip() == "":
+        ch = ctx.channel
+    else:
+        ch = ctx.guild.get_channel(int(raw_cid))
     iso = PermissionChecker.check_resource_belongs_to_guild(ctx.guild, ch, "channel")
     if not iso.allowed:
         return ToolResult(tool_name="clone_channel", success=False, summary=iso.reason or "Not found", error=iso.reason, status=StepStatus.FAILED)
@@ -552,7 +556,7 @@ def register_channel_tools(registry: ToolRegistry) -> None:
     registry.register(
         ToolDefinition(
             name="clone_channel",
-            description="Clone an existing channel, optionally giving it a new name or moving it to another category.",
+            description="Clone, duplicate, or copy an existing channel (defaults to the current channel if channel_id is omitted), preserving its permissions and optionally giving it a new name or moving it to another category.",
             category="channels",
             parameters={
                 "type": "object",
@@ -561,7 +565,7 @@ def register_channel_tools(registry: ToolRegistry) -> None:
                     "new_name": {"type": "string", "minLength": 1, "maxLength": 100},
                     "category_id": {"type": "string", "x-snowflake": True},
                 },
-                "required": ["channel_id"],
+                "required": [],
             },
             handler=clone_channel,
             risk=RiskLevel.LOW,
