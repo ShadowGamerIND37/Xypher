@@ -430,3 +430,67 @@ def test_no_top_level_command_collisions_for_new_cogs():
         if len(files) > 1 and any(f in new_files for f in files)
     }
     assert collisions == {}, f"Top-level command collisions detected: {collisions}"
+
+
+@pytest.mark.asyncio
+async def test_global_slash_command_count_under_discord_100_limit():
+    """
+    Regression test for Discord's hard 100 global top-level slash command limit
+    (`CommandLimitReached: maximum number of slash commands exceeded 100 globally`).
+    """
+    import re
+    from discord.ext import commands as dpy_commands
+
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    init_path = os.path.join(repo_root, "bot", "cogs", "__init__.py")
+    init_src = open(init_path, encoding="utf-8").read()
+
+    loaded_rel: set[str] = set()
+    for line in init_src.splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            continue
+        m = re.match(r"from\s+\.([a-zA-Z0-9_.]+)\s+import", s)
+        if m:
+            loaded_rel.add(m.group(1).replace(".", "/") + ".py")
+
+    global_slash = []
+    for rel in sorted(loaded_rel):
+        full = os.path.join(repo_root, "bot", "cogs", rel)
+        if not os.path.exists(full):
+            continue
+        tree = ast.parse(open(full, encoding="utf-8").read(), filename=full)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for dec in node.decorator_list:
+                    if isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute):
+                        obj = dec.func.value
+                        attr = dec.func.attr
+                        if isinstance(obj, ast.Name) and (
+                            (obj.id == "commands" and attr in ("hybrid_command", "hybrid_group"))
+                            or (obj.id == "app_commands" and attr == "command")
+                        ):
+                            global_slash.append((rel, node.name))
+            elif isinstance(node, ast.ClassDef):
+                for base in node.bases:
+                    if isinstance(base, ast.Attribute) and base.attr == "Group":
+                        global_slash.append((rel, node.name))
+
+    assert len(global_slash) <= 100, (
+        f"Global top-level slash commands ({len(global_slash)}) exceed Discord's hard limit of 100!"
+    )
+
+    # Also validate real discord.py CommandTree registration & <= 25 subcommands/group
+    bot = dpy_commands.Bot(command_prefix="!", intents=discord.Intents.default())
+    await bot.add_cog(FeedbackCog(bot))
+    await bot.add_cog(_groove_mod.GrooveMusic(bot))
+    await bot.add_cog(_filters_mod.FilterCog(bot))
+
+    top_cmds = {c.name: c for c in bot.tree.get_commands()}
+    assert set(top_cmds.keys()) == {"feedback", "groove", "filter"}
+    for name, cmd in top_cmds.items():
+        payload = cmd.to_dict(bot.tree)
+        assert len(payload.get("options", [])) <= 25, f"/{name} exceeds 25 subcommand options"
+    assert len(top_cmds["groove"].to_dict(bot.tree)["options"]) == 24
+    assert len(top_cmds["feedback"].to_dict(bot.tree)["options"]) == 5  # submit + setup + panel + stats + disable
+
