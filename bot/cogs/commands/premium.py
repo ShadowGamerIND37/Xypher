@@ -167,17 +167,23 @@ PREMIUM_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     },
     "activate": {
         "title": "premium activate",
-        "short": "Apply one of your unused slots to this server.",
-        "description": "Apply one of your unused Server Premium slots to this server. Stacks automatically if this server already has Premium.",
+        "short": "Activate a redeemed slot on this server (no code needed).",
+        "description": (
+            "Activate one of your **already redeemed** Server Premium slots on this server (no code required!).\n"
+            "You must redeem your 16-digit code first with `/premium redeem <code>`. Stacks automatically if this server already has Premium."
+        ),
         "usage": "`>premium activate` or `/premium activate`",
-        "aliases": "`apply`, `use`",
-        "permission": "None (requires an unused slot)",
-        "examples": ["`>premium activate`", "`/premium activate`"],
+        "aliases": "`active`, `apply`, `use`",
+        "permission": "None (requires a redeemed unused slot)",
+        "examples": ["`>premium activate`", "`>premium active`", "`/premium activate`"],
     },
     "redeem": {
         "title": "premium redeem",
-        "short": "Redeem a 16-digit server Premium code.",
-        "description": "Redeem a 16-digit Server Premium code into an unused slot on your account. Your prefix message is deleted immediately for privacy.",
+        "short": "Step 1: Redeem a 16-digit code into an unused slot.",
+        "description": (
+            "Redeem a 16-digit Server Premium code into an unused slot on your account.\n"
+            "Required before running `/premium activate` in a server. Your prefix message is deleted immediately for privacy."
+        ),
         "usage": "`>premium redeem <code>` or `/premium redeem <code>`",
         "aliases": "`claim`",
         "permission": "None",
@@ -185,16 +191,15 @@ PREMIUM_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     },
     "add": {
         "title": "premium add",
-        "short": "Add a code to this server, or grant User Premium (Owner).",
+        "short": "Grant personal User Premium to a user (Bot Owner).",
         "description": (
-            "**Manage Server:** Apply a 16-digit Server Premium code straight onto this server.\n"
-            "**Bot Owner:** Grant personal User Premium to a user across all servers (never creates a server slot)."
+            "**Bot Owner:** Grant personal User Premium to a user across all servers (never creates a server slot).\n"
+            "To upgrade a server with a code, users must redeem it via `/premium redeem <code>` and then run `/premium activate`."
         ),
-        "usage": "`>premium add <code>` or `>premium add <user> <duration>`",
+        "usage": "`>premium add <user> <duration>` or `/premium add`",
         "aliases": "None",
-        "permission": "`Manage Server` (for code) / `Bot Owner` (for user)",
+        "permission": "`Bot Owner`",
         "examples": [
-            "`>premium add 1234-5678-9012-3456`",
             "`>premium add @User 30d`",
             "`/premium add user:@User duration:permanent`",
         ],
@@ -442,8 +447,74 @@ class PerksPaginationView(AuthorLockedView):
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
-class ActivateConfirmView(AuthorLockedView):
-    """Confirm / Cancel prompt (30s timeout) for activating a Server Premium slot."""
+class RedeemCodeModal(discord.ui.Modal, title="Redeem Premium Code"):
+    """Private modal for redeeming a 16-digit Server Premium code without exposing it in chat."""
+
+    code_input = discord.ui.TextInput(
+        label="16-Digit Server Premium Code",
+        placeholder="XXXX-XXXX-XXXX-XXXX",
+        style=discord.TextStyle.short,
+        min_length=16,
+        max_length=25,
+        required=True,
+    )
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        db: PremiumDatabase,
+        guild: Optional[discord.Guild],
+    ) -> None:
+        super().__init__()
+        self.bot = bot
+        self.db = db
+        self.guild = guild
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        res = await self.db.redeem_code(interaction.user.id, self.code_input.value.strip())
+        if not res["ok"]:
+            await interaction.response.send_message(
+                embed=_error_embed("Could Not Redeem Code", res["message"]),
+                ephemeral=True,
+            )
+            return
+
+        embed = _success_embed(
+            "Code Redeemed!",
+            f"{CHECKMARK} Your Server [Premium]({SUPPORT_URL}) code is now saved as an **unused slot** on your account!\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Slot ID:** `#{res['slot_id']}`\n"
+            f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` (starts only when activated)\n"
+            f"{EMOJI_ARROW} **Next Step:** Click **Activate Here** below or run `/premium activate` in any server (no code needed!).",
+        )
+        view: Optional[discord.ui.View] = None
+        if self.guild is not None:
+            view = PostRedeemActivateView(
+                self.bot,
+                self.db,
+                interaction.user,
+                self.guild,
+                slot_id=int(res["slot_id"]),
+                duration_label=res["duration_label"],
+            )
+        if view is not None:
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+
+        await send_premium_log(
+            self.bot,
+            "Code Redeemed (Modal)",
+            [
+                f"{EMOJI_ARROW} **User:** `{interaction.user}` (`{interaction.user.id}`)",
+                f"{EMOJI_ARROW} **Slot ID:** `#{res['slot_id']}` | **Duration:** `{res['duration_label']}`",
+            ],
+            color=SUCCESS_COLOR,
+        )
+
+
+class PostRedeemActivateView(AuthorLockedView):
+    """One-click 'Activate Here' button shown right after redeeming a code inside a server."""
 
     def __init__(
         self,
@@ -451,20 +522,281 @@ class ActivateConfirmView(AuthorLockedView):
         db: PremiumDatabase,
         author: discord.abc.User,
         guild: discord.Guild,
-        slot: Dict[str, Any],
+        slot_id: int,
+        duration_label: str,
     ) -> None:
-        super().__init__(author_id=author.id, timeout=30.0)
+        super().__init__(author_id=author.id, timeout=60.0)
         self.bot = bot
         self.db = db
         self.author = author
         self.guild = guild
-        self.slot = slot
+        self.slot_id = slot_id
+        self.duration_label = duration_label
 
-    @discord.ui.button(label="Confirm Activation", style=discord.ButtonStyle.success, emoji=CHECKMARK)
+    @discord.ui.button(label="Activate on This Server", style=discord.ButtonStyle.success, emoji=ZROCKET)
+    async def activate_now_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        for child in self.children:
+            child.disabled = True
+        res = await self.db.activate_slot(self.author.id, self.guild.id, slot_id=self.slot_id)
+        if not res["ok"]:
+            await interaction.response.edit_message(
+                embed=_error_embed("Activation Failed", res["message"]),
+                view=self,
+            )
+            self.stop()
+            return
+
+        exp_str = _format_expiry(res["expires_at"], "F")
+        note = "Stacked cleanly after the current plan!" if res["stacked"] else "Activated immediately on this server!"
+        embed = _success_embed(
+            "Server Premium Activated!",
+            f"{CHECKMARK} {note}\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Server:** `{self.guild.name}` (`{self.guild.id}`)\n"
+            f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}`\n"
+            f"{EMOJI_ARROW} **Active Until:** {exp_str}",
+        )
+        await interaction.response.edit_message(embed=embed, view=self)
+        self.stop()
+
+        if self.guild.owner and self.guild.owner.id != self.author.id:
+            try:
+                owner_dm = build_premium_embed(
+                    "Server Upgraded to Premium",
+                    f"**{self.author}** activated [Premium]({SUPPORT_URL}) on **{self.guild.name}**!\n"
+                    "────────────────────────\n"
+                    f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}`\n"
+                    f"{EMOJI_ARROW} **Active Until:** {exp_str}",
+                    color=SUCCESS_COLOR,
+                )
+                await self.guild.owner.send(embed=owner_dm)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+        await send_premium_log(
+            self.bot,
+            "Slot Activated",
+            [
+                f"{EMOJI_ARROW} **User:** `{self.author}` (`{self.author.id}`)",
+                f"{EMOJI_ARROW} **Server:** `{self.guild.name}` (`{self.guild.id}`)",
+                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` ({'Stacked' if res['stacked'] else 'Active'})",
+                f"{EMOJI_ARROW} **Until:** {exp_str}",
+            ],
+            color=SUCCESS_COLOR,
+        )
+
+
+class NoSlotActionView(AuthorLockedView):
+    """Shown when a user runs `/premium activate` before redeeming a Server Premium code."""
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        db: PremiumDatabase,
+        author_id: int,
+        guild: Optional[discord.Guild],
+    ) -> None:
+        super().__init__(author_id=author_id, timeout=90.0)
+        self.bot = bot
+        self.db = db
+        self.guild = guild
+        self.add_item(
+            discord.ui.Button(
+                label="Support Server",
+                style=discord.ButtonStyle.link,
+                url=SUPPORT_URL,
+                emoji=EMOJI_PREMIUM,
+            )
+        )
+
+    @discord.ui.button(label="Redeem a Code", style=discord.ButtonStyle.primary, emoji=XYPHER_CODE)
+    async def redeem_modal_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(RedeemCodeModal(self.bot, self.db, self.guild))
+
+    @discord.ui.button(label="View Perks", style=discord.ButtonStyle.secondary, emoji=STAR)
+    async def view_perks_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        view = PerksPaginationView(self.author_id)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+
+
+class StatusActionView(AuthorLockedView):
+    """Interactive quick-action bar attached to `/premium` status card."""
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        db: PremiumDatabase,
+        author: discord.abc.User,
+        guild: Optional[discord.Guild],
+        ustatus: Dict[str, Any],
+    ) -> None:
+        super().__init__(author_id=author.id, timeout=120.0)
+        self.bot = bot
+        self.db = db
+        self.author = author
+        self.guild = guild
+        self.ustatus = ustatus
+
+        if not (guild is not None and len(ustatus["unused_slots"]) > 0):
+            self.activate_here_btn.disabled = True
+
+        if not ustatus["user_premium"]:
+            self.remove_item(self.toggle_np_btn)
+
+        self.add_item(
+            discord.ui.Button(
+                label="Support Server",
+                style=discord.ButtonStyle.link,
+                url=SUPPORT_URL,
+                emoji=EMOJI_PREMIUM,
+                row=1,
+            )
+        )
+
+    @discord.ui.button(label="Activate Here", style=discord.ButtonStyle.success, emoji=ZROCKET, row=0)
+    async def activate_here_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if self.guild is None:
+            await interaction.response.send_message(
+                embed=_error_embed("Server Only", "Run `/premium activate` inside a server."),
+                ephemeral=True,
+            )
+            return
+        fresh_u = await self.db.get_user_status(self.author.id)
+        if not fresh_u["unused_slots"]:
+            await interaction.response.send_message(
+                embed=_error_embed(
+                    "Redeem a Code First",
+                    f"You have `0` unused slots. Redeem a code first with `/premium redeem <code>`!",
+                ),
+                ephemeral=True,
+            )
+            return
+        gstatus = await self.db.get_guild_status(self.guild.id)
+        view = ActivateConfirmView(self.bot, self.db, self.author, self.guild, fresh_u["unused_slots"], gstatus, fresh_u)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+        view.message = self.message
+
+    @discord.ui.button(label="Redeem Code", style=discord.ButtonStyle.primary, emoji=XYPHER_CODE, row=0)
+    async def redeem_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.send_modal(RedeemCodeModal(self.bot, self.db, self.guild))
+
+    @discord.ui.button(label="Toggle No-Prefix", style=discord.ButtonStyle.secondary, emoji=THUNDER, row=0)
+    async def toggle_np_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        fresh_u = await self.db.get_user_status(self.author.id)
+        up = fresh_u["user_premium"]
+        if not up:
+            await interaction.response.send_message(
+                embed=_error_embed("User Premium Required", "Your personal User Premium is no longer active."),
+                ephemeral=True,
+            )
+            return
+        new_state = not bool(up["noprefix_enabled"])
+        await self.db.set_user_noprefix(self.author.id, new_state)
+        state_txt = f"{ENABLE} **ENABLED**" if new_state else f"{DISABLE} **DISABLED**"
+        await interaction.response.send_message(
+            embed=_success_embed(
+                "No-Prefix Updated",
+                f"{CHECKMARK} Your personal No-Prefix mode is now {state_txt}.",
+            ),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="View Perks", style=discord.ButtonStyle.secondary, emoji=STAR, row=1)
+    async def perks_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        view = PerksPaginationView(self.author.id)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+        view.message = self.message
+
+
+class SlotPickerSelect(discord.ui.Select):
+    """Select which unused Server Premium slot to activate when a user owns multiple slots."""
+
+    def __init__(self, slots: List[Dict[str, Any]]) -> None:
+        options = [
+            discord.SelectOption(
+                label=f"Slot #{s['id']} — {format_duration_label(s['duration_seconds'])}",
+                value=str(s["id"]),
+                description=f"Source: {s.get('source', 'code')} • Ready to activate",
+                emoji=NITRO_BOOST,
+                default=(idx == 0),
+            )
+            for idx, s in enumerate(slots[:25])
+        ]
+        super().__init__(
+            placeholder="Choose which unused slot to activate...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        view: ActivateConfirmView = self.view  # type: ignore[assignment]
+        chosen_id = int(self.values[0])
+        for s in view.unused_slots:
+            if int(s["id"]) == chosen_id:
+                view.selected_slot = s
+                break
+        for opt in self.options:
+            opt.default = opt.value == str(chosen_id)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+
+
+class ActivateConfirmView(AuthorLockedView):
+    """Confirm / Cancel prompt (45s timeout) with optional multi-slot picker for activating Server Premium."""
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        db: PremiumDatabase,
+        author: discord.abc.User,
+        guild: discord.Guild,
+        unused_slots: List[Dict[str, Any]],
+        gstatus: Dict[str, Any],
+        ustatus: Dict[str, Any],
+    ) -> None:
+        super().__init__(author_id=author.id, timeout=45.0)
+        self.bot = bot
+        self.db = db
+        self.author = author
+        self.guild = guild
+        self.unused_slots = unused_slots
+        self.selected_slot = unused_slots[0]
+        self.gstatus = gstatus
+        self.ustatus = ustatus
+        if len(unused_slots) > 1:
+            self.add_item(SlotPickerSelect(unused_slots))
+
+    def build_embed(self) -> discord.Embed:
+        dur_label = format_duration_label(self.selected_slot["duration_seconds"])
+        stack_note = (
+            f"This server already has Premium until {_format_expiry(self.gstatus['current_end'], 'F')} — your new `{dur_label}` plan will **stack** automatically."
+            if self.gstatus["active"]
+            else f"Your `{dur_label}` Server [Premium]({SUPPORT_URL}) timer will start immediately."
+        )
+        up = self.ustatus.get("user_premium")
+        up_line = (
+            f"{ENABLE} Active until {_format_expiry(up['expires_at'], 'R')}"
+            if up
+            else f"{DISABLE} Not active"
+        )
+        return build_premium_embed(
+            "Confirm Server Activation",
+            f"Activate your redeemed slot **`#{self.selected_slot['id']}` (`{dur_label}`)** on **{self.guild.name}**?\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Server:** `{self.guild.name}` (`{self.guild.id}`)\n"
+            f"{EMOJI_ARROW} **Server Status:** {ENABLE + ' Premium' if self.gstatus['active'] else DISABLE + ' Free'}\n"
+            f"{EMOJI_ARROW} **Your User Premium:** {up_line}\n"
+            f"{EMOJI_ARROW} **Unused Server Slots:** `{len(self.unused_slots)}` redeemed\n"
+            f"{EMOJI_ARROW} **Selected Slot:** `#{self.selected_slot['id']}` (`{dur_label}`)\n"
+            f"{EMOJI_ARROW} **Note:** {stack_note}",
+        )
+
+    @discord.ui.button(label="Confirm Activation", style=discord.ButtonStyle.success, emoji=CHECKMARK, row=1)
     async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         for child in self.children:
             child.disabled = True
-        res = await self.db.activate_slot(self.author.id, self.guild.id, slot_id=int(self.slot["id"]))
+        res = await self.db.activate_slot(self.author.id, self.guild.id, slot_id=int(self.selected_slot["id"]))
         if not res["ok"]:
             await interaction.response.edit_message(
                 embed=_error_embed("Activation Failed", res["message"]),
@@ -482,7 +814,7 @@ class ActivateConfirmView(AuthorLockedView):
             f"{CHECKMARK} {action_note}\n"
             "────────────────────────\n"
             f"{EMOJI_ARROW} **Server:** `{self.guild.name}` (`{self.guild.id}`)\n"
-            f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}`\n"
+            f"{EMOJI_ARROW} **Slot Used:** `#{res['slot_id']}` (`{res['duration_label']}`)\n"
             f"{EMOJI_ARROW} **Active Until:** {exp_str}",
         )
         await interaction.response.edit_message(embed=embed, view=self)
@@ -515,14 +847,14 @@ class ActivateConfirmView(AuthorLockedView):
             color=SUCCESS_COLOR,
         )
 
-    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, emoji=CROSS)
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, emoji=CROSS, row=1)
     async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         for child in self.children:
             child.disabled = True
         await interaction.response.edit_message(
             embed=build_premium_embed(
                 "Activation Cancelled",
-                "No slot was used. Your unused [Premium]({0}) slot is still waiting.".format(SUPPORT_URL),
+                f"No slot was used. Your unused [Premium]({SUPPORT_URL}) slot is still saved on your account.",
                 color=WARN_COLOR,
             ),
             view=self,
@@ -1083,18 +1415,20 @@ class Premium(commands.Cog, name="Premium"):
         up = ustatus["user_premium"]
         lines.append("")
         if up:
-            np_label = "ON" if up["noprefix_enabled"] else "OFF"
+            np_label = f"{ENABLE} ON" if up["noprefix_enabled"] else f"{DISABLE} OFF"
             lines.append(
-                f"{STAR} **Personal User Premium:** Active until {_format_expiry(up['expires_at'], 'F')} • No-Prefix: `{np_label}`"
+                f"{BLACKCROWN} **Personal User Premium:** Active until {_format_expiry(up['expires_at'], 'F')} • No-Prefix: {np_label}"
             )
         else:
-            lines.append(f"{EMOJI_ARROW} **Personal User Premium:** Not active")
+            lines.append(f"{EMOJI_ARROW} **Personal User Premium:** {DISABLE} Not active")
 
         embed = build_premium_embed(
             "Premium Status",
             "────────────────────────\n" + "\n".join(lines),
         )
-        await _send_reply(ctx, embed=embed)
+        view = StatusActionView(self.bot, self.db, ctx.author, ctx.guild, ustatus)
+        msg = await _send_reply(ctx, embed=embed, view=view)
+        view.message = msg
 
     # -----------------------------------------------------------------------
     # 2) premium perks
@@ -1117,7 +1451,7 @@ class Premium(commands.Cog, name="Premium"):
     @premium.command(
         name="redeem",
         aliases=["claim"],
-        description="Redeem a 16-digit Server Premium code into an unused slot.",
+        description="Step 1: Redeem a 16-digit Server Premium code into an unused slot.",
     )
     @app_commands.describe(code="Your 16-digit Premium code (XXXX-XXXX-XXXX-XXXX)")
     async def premium_redeem(self, ctx: commands.Context, code: str) -> None:
@@ -1132,12 +1466,27 @@ class Premium(commands.Cog, name="Premium"):
 
         embed = _success_embed(
             "Code Redeemed!",
-            f"{CHECKMARK} Your Server [Premium]({SUPPORT_URL}) code has been added as an unused slot.\n"
+            f"{CHECKMARK} Your Server [Premium]({SUPPORT_URL}) code is now saved as an **unused slot** on your account!\n"
             "────────────────────────\n"
+            f"{EMOJI_ARROW} **Slot ID:** `#{res['slot_id']}`\n"
             f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` (starts when you activate it)\n"
-            f"{EMOJI_ARROW} **Next Step:** Run `/premium activate` in the server you want to upgrade!",
+            f"{EMOJI_ARROW} **Step 2:** Click **Activate on This Server** below or run `/premium activate` in any server (**no code needed!**).",
         )
-        await _send_reply(ctx, embed=embed, ephemeral=True)
+        view = (
+            PostRedeemActivateView(
+                self.bot,
+                self.db,
+                ctx.author,
+                ctx.guild,
+                slot_id=int(res["slot_id"]),
+                duration_label=res["duration_label"],
+            )
+            if ctx.guild is not None
+            else None
+        )
+        msg = await _send_reply(ctx, embed=embed, view=view, ephemeral=True)
+        if view is not None:
+            view.message = msg
         await send_premium_log(
             self.bot,
             "Code Redeemed",
@@ -1149,53 +1498,65 @@ class Premium(commands.Cog, name="Premium"):
         )
 
     # -----------------------------------------------------------------------
-    # 4) premium activate
+    # 4) premium activate  (NO CODE REQUIRED — uses already redeemed slots!)
     # -----------------------------------------------------------------------
 
     @premium.command(
         name="activate",
-        aliases=["apply", "use"],
-        description="Apply one of your unused Server Premium slots to this server.",
+        aliases=["active", "apply", "use"],
+        description="Step 2: Activate one of your redeemed Server Premium slots on this server (no code needed).",
     )
     async def premium_activate(self, ctx: commands.Context) -> None:
         if ctx.guild is None:
             await _send_reply(
                 ctx,
-                embed=_error_embed("Server Only", "Run `premium activate` inside the server you want to upgrade."),
+                embed=_error_embed("Server Only", "Run `/premium activate` inside the server you want to upgrade."),
                 ephemeral=True,
             )
             return
 
         ustatus = await self.db.get_user_status(ctx.author.id)
+        gstatus = await self.db.get_guild_status(ctx.guild.id)
+
         if not ustatus["unused_slots"]:
-            await _send_reply(
-                ctx,
-                embed=_error_embed(
-                    "No Unused Slots",
-                    f"You don't have any unused [Premium]({SUPPORT_URL}) slots. Redeem a code with `/premium redeem <code>` first.",
-                ),
-                ephemeral=True,
+            up = ustatus["user_premium"]
+            up_line = (
+                f"{ENABLE} **Active** until {_format_expiry(up['expires_at'], 'F')}"
+                if up
+                else f"{DISABLE} **Not active**"
             )
+            srv_line = (
+                f"{ENABLE} **Active** until {_format_expiry(gstatus['current_end'], 'F')}"
+                if gstatus["active"]
+                else f"{DISABLE} **No Server Premium**"
+            )
+            embed = build_premium_embed(
+                "Redeem a Code First",
+                f"{WARNING} You need to **redeem a Server Premium code first** before activating Server Premium!\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} **Your User Premium:** {up_line}\n"
+                f"{EMOJI_ARROW} **This Server ({ctx.guild.name}):** {srv_line}\n"
+                f"{EMOJI_ARROW} **Your Unused Server Slots:** `0` (`{len(ustatus['active_slots'])}` active • `{len(ustatus['stacked_slots'])}` stacked)\n\n"
+                f"{XYPHER_CODE} **How to activate Server Premium:**\n"
+                f"{EMOJI_ARROW} **Step 1:** Run `/premium redeem <code>` (or click **Redeem a Code** below).\n"
+                f"{EMOJI_ARROW} **Step 2:** Run `/premium activate` here — **no code needed!**",
+                color=WARN_COLOR,
+            )
+            view = NoSlotActionView(self.bot, self.db, ctx.author.id, ctx.guild)
+            msg = await _send_reply(ctx, embed=embed, view=view)
+            view.message = msg
             return
 
-        slot = ustatus["unused_slots"][0]
-        gstatus = await self.db.get_guild_status(ctx.guild.id)
-        dur_label = format_duration_label(slot["duration_seconds"])
-        stack_note = (
-            f"This server already has Premium until {_format_expiry(gstatus['current_end'], 'F')} — your new `{dur_label}` plan will **stack** automatically."
-            if gstatus["active"]
-            else f"Your `{dur_label}` Server [Premium]({SUPPORT_URL}) timer will start immediately."
+        view = ActivateConfirmView(
+            self.bot,
+            self.db,
+            ctx.author,
+            ctx.guild,
+            ustatus["unused_slots"],
+            gstatus,
+            ustatus,
         )
-        embed = build_premium_embed(
-            "Confirm Activation",
-            f"Activate your `{dur_label}` slot on **{ctx.guild.name}**?\n"
-            "────────────────────────\n"
-            f"{EMOJI_ARROW} **Server:** `{ctx.guild.name}` (`{ctx.guild.id}`)\n"
-            f"{EMOJI_ARROW} **Slot Duration:** `{dur_label}`\n"
-            f"{EMOJI_ARROW} **Note:** {stack_note}",
-        )
-        view = ActivateConfirmView(self.bot, self.db, ctx.author, ctx.guild, slot)
-        msg = await _send_reply(ctx, embed=embed, view=view)
+        msg = await _send_reply(ctx, embed=view.build_embed(), view=view)
         view.message = msg
 
     # -----------------------------------------------------------------------
@@ -1226,107 +1587,30 @@ class Premium(commands.Cog, name="Premium"):
         view.message = msg
 
     # -----------------------------------------------------------------------
-    # 6 & 7) premium add  (Manage Server `<code>` OR Bot Owner `<user> <duration>`)
+    # 6) premium add <user> <duration>  [Bot Owner — Personal User Premium]
     # -----------------------------------------------------------------------
 
     @premium.command(
         name="add",
-        description="Apply a server code (Manage Server) or grant User Premium (Bot Owner).",
+        description="Grant personal User Premium to a user across all servers (Bot Owner).",
     )
     @app_commands.describe(
         user="Target user for personal User Premium (Bot Owner only)",
-        duration="Duration for User Premium, e.g. 30d, 3mo, 1y, permanent (Bot Owner only)",
-        code="16-digit Server Premium code to apply straight to this server (Manage Server)",
+        duration="Duration for User Premium, e.g. 12h, 30d, 3mo, 1y, permanent",
     )
     async def premium_add(
         self,
         ctx: commands.Context,
-        user: Optional[discord.User] = None,
-        duration: Optional[str] = None,
-        code: Optional[str] = None,
+        user: discord.User,
+        duration: str,
     ) -> None:
-        # Prefix mode flexibility:
-        # `>premium add 1234-5678-9012-3456` -> discord.py fails converting `code` to discord.User if typed first,
-        # so we inspect raw prefix args cleanly when user is None or code is passed via positional!
-        raw_args: List[str] = []
-        if ctx.interaction is None and ctx.message and ctx.message.content:
-            parts = ctx.message.content.split()
-            # strip `<prefix>premium add` (first 2 tokens)
-            if len(parts) >= 3:
-                raw_args = parts[2:]
-
-        # Detect 16-digit code in prefix or slash mode
-        candidate_code = code
-        if candidate_code is None and len(raw_args) == 1 and normalize_code(raw_args[0]) is not None:
-            candidate_code = raw_args[0]
-
-        if candidate_code is not None:
-            # --- Mode A: Manage Server applies a 16-digit Server Premium code to THIS guild ---
-            if ctx.interaction is None:
-                await _try_delete_message(ctx.message)
-            if ctx.guild is None:
-                await _send_reply(
-                    ctx,
-                    embed=_error_embed("Server Only", "Run `premium add <code>` inside the server you want to upgrade."),
-                    ephemeral=True,
-                )
-                return
-            if not (ctx.author.guild_permissions.manage_guild or _is_bot_owner(ctx.author.id)):
-                await _send_reply(
-                    ctx,
-                    embed=_error_embed(
-                        "Missing Permission",
-                        "You need **Manage Server** to apply a code directly. Otherwise use `/premium redeem <code>`.",
-                    ),
-                    ephemeral=True,
-                )
-                return
-
-            res = await self.db.add_code_to_guild(ctx.author.id, ctx.guild.id, candidate_code)
-            if not res["ok"]:
-                await _send_reply(ctx, embed=_error_embed("Could Not Apply Code", res["message"]), ephemeral=True)
-                return
-
-            exp_str = _format_expiry(res["expires_at"], "F")
-            embed = _success_embed(
-                "Server Upgraded to Premium!",
-                f"{CHECKMARK} Code applied straight to **{ctx.guild.name}**!\n"
-                "────────────────────────\n"
-                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` ({'Stacked' if res['stacked'] else 'Active now'})\n"
-                f"{EMOJI_ARROW} **Active Until:** {exp_str}",
-            )
-            await _send_reply(ctx, embed=embed, ephemeral=True)
-            await send_premium_log(
-                self.bot,
-                "Server Code Added Directly",
-                [
-                    f"{EMOJI_ARROW} **By:** `{ctx.author}` (`{ctx.author.id}`)",
-                    f"{EMOJI_ARROW} **Server:** `{ctx.guild.name}` (`{ctx.guild.id}`)",
-                    f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` | **Until:** {exp_str}",
-                ],
-                color=SUCCESS_COLOR,
-            )
-            return
-
-        # --- Mode B: Bot Owner grants personal USER Premium (`premium add <user> <duration>`) ---
         if not _is_bot_owner(ctx.author.id):
             await _send_reply(
                 ctx,
                 embed=_error_embed(
-                    "Invalid Usage or Missing Permission",
-                    "To upgrade this server with a code, run `>premium add 1234-5678-9012-3456` (requires **Manage Server**).\n"
-                    "Granting personal User Premium is restricted to **Bot Owners**.",
-                ),
-                ephemeral=True,
-            )
-            return
-
-        if user is None or not duration:
-            await _send_reply(
-                ctx,
-                embed=_error_embed(
-                    "Missing Arguments",
-                    "Usage: `>premium add @User <duration>` (e.g. `30d`, `3mo`, `1y`, `permanent`) or `>premium add <code>`.",
+                    "Owner Only",
+                    "Granting personal User Premium is restricted to **Bot Owners**.\n"
+                    f"{EMOJI_ARROW} To upgrade a server with a code, redeem it first with `/premium redeem <code>`, then run `/premium activate`!",
                 ),
                 ephemeral=True,
             )
@@ -1341,7 +1625,7 @@ class Premium(commands.Cog, name="Premium"):
         exp_str = _format_expiry(res["expires_at"], "F")
         embed = _success_embed(
             "User Premium Granted",
-            f"{STAR} Granted personal **User [Premium]({SUPPORT_URL})** to **{user}** (`{user.id}`).\n"
+            f"{BLACKCROWN} Granted personal **User [Premium]({SUPPORT_URL})** to **{user}** (`{user.id}`).\n"
             "────────────────────────\n"
             f"{EMOJI_ARROW} **Scope:** Personal (follows user across every server; does NOT create a server slot)\n"
             f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}`\n"
@@ -1354,10 +1638,10 @@ class Premium(commands.Cog, name="Premium"):
         try:
             dm_embed = build_premium_embed(
                 "You Received User Premium!",
-                f"You now have personal **User [Premium]({SUPPORT_URL})** on Xypher!\n"
+                f"{TADAA} You now have personal **User [Premium]({SUPPORT_URL})** on Xypher!\n"
                 "────────────────────────\n"
                 f"{EMOJI_ARROW} **Active Until:** {exp_str}\n"
-                f"{EMOJI_ARROW} **No-Prefix Mode:** Enabled — toggle anytime with `/premium noprefix on/off`.",
+                f"{EMOJI_ARROW} **No-Prefix Mode:** {ENABLE} Enabled — toggle anytime with `/premium noprefix on/off`.",
                 color=SUCCESS_COLOR,
             )
             await user.send(embed=dm_embed)
@@ -1377,14 +1661,115 @@ class Premium(commands.Cog, name="Premium"):
 
     @premium_add.error
     async def premium_add_error(self, ctx: commands.Context, error: commands.CommandError) -> None:
-        # Handle prefix `>premium add 1234-5678-9012-3456` where discord.py tried converting 1st arg to discord.User!
+        # If someone accidentally pastes a 16-digit code into `>premium add <code>`, delete their message for safety & guide them!
         orig = getattr(error, "original", error)
-        if isinstance(error, (commands.UserNotFound, commands.BadArgument)) and ctx.interaction is None:
-            parts = (ctx.message.content or "").split()
+        if ctx.interaction is None and ctx.message and ctx.message.content:
+            parts = ctx.message.content.split()
             if len(parts) >= 3 and normalize_code(parts[2]) is not None:
-                await self.premium_add.callback(self, ctx, user=None, duration=None, code=parts[2])
+                await _try_delete_message(ctx.message)
+                await _send_reply(
+                    ctx,
+                    embed=build_premium_embed(
+                        "Redeem Your Code First!",
+                        f"{WARNING} I deleted your message to keep your code private.\n"
+                        "────────────────────────\n"
+                        f"{EMOJI_ARROW} **Step 1:** Run `/premium redeem <code>` to claim your code into a slot.\n"
+                        f"{EMOJI_ARROW} **Step 2:** Run `/premium activate` in your server — **no code needed!**",
+                        color=WARN_COLOR,
+                    ),
+                )
                 return
         await _send_reply(ctx, embed=_error_embed("Command Error", str(orig)), ephemeral=True)
+
+    # -----------------------------------------------------------------------
+    # 7) premium check [target]  (Check User Premium & Server Premium status)
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="check",
+        aliases=["info", "whois"],
+        description="Check whether a user or server has active Server or User Premium.",
+    )
+    @app_commands.describe(target="Optional user mention/ID or server ID (Bot Owners can inspect anyone)")
+    async def premium_check(self, ctx: commands.Context, target: Optional[str] = None) -> None:
+        if target is None:
+            # Inspect self + current server
+            ustatus = await self.db.get_user_status(ctx.author.id)
+            gstatus = await self.db.get_guild_status(ctx.guild.id) if ctx.guild else None
+            up = ustatus["user_premium"]
+            lines = [
+                f"{EMOJI_ARROW} **User:** `{ctx.author}` (`{ctx.author.id}`)",
+                f"{EMOJI_ARROW} **User Premium:** {ENABLE + ' Active until ' + _format_expiry(up['expires_at'], 'F') if up else DISABLE + ' Not active'}",
+                f"{EMOJI_ARROW} **No-Prefix Mode:** {ENABLE + ' ON' if (up and up['noprefix_enabled']) else DISABLE + ' OFF'}",
+                f"{EMOJI_ARROW} **Server Slots:** `{len(ustatus['unused_slots'])}` unused • `{len(ustatus['active_slots'])}` active • `{len(ustatus['stacked_slots'])}` stacked",
+            ]
+            if ctx.guild and gstatus:
+                srv_val = (
+                    f"{ENABLE} Active until {_format_expiry(gstatus['current_end'], 'F')}"
+                    if gstatus["active"]
+                    else f"{DISABLE} Not active"
+                )
+                lines.append(f"{EMOJI_ARROW} **This Server ({ctx.guild.name}):** {srv_val}")
+            await _send_reply(
+                ctx,
+                embed=build_premium_embed("Premium Check", "────────────────────────\n" + "\n".join(lines)),
+            )
+            return
+
+        if not _is_bot_owner(ctx.author.id):
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Owner Only", "Only **Bot Owners** can check another user or server ID. Run `/premium check` with no target to check yourself."),
+                ephemeral=True,
+            )
+            return
+
+        cleaned = re.sub(r"[<@!&>]", "", target.strip())
+        if not cleaned.isdigit():
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Invalid Target", "Provide a valid **@User mention**, **User ID**, or **Server ID**."),
+                ephemeral=True,
+            )
+            return
+
+        tid = int(cleaned)
+        is_mention = target.strip().startswith("<@")
+        gstatus = await self.db.get_guild_status(tid) if not is_mention else {"active": False}
+        guild_obj = self.bot.get_guild(tid) if not is_mention else None
+
+        if gstatus["active"] or (guild_obj is not None and not is_mention):
+            gname = guild_obj.name if guild_obj else f"Server {tid}"
+            srv_val = (
+                f"{ENABLE} Active until {_format_expiry(gstatus['current_end'], 'F')}"
+                if gstatus["active"]
+                else f"{DISABLE} Not active"
+            )
+            lines = [
+                f"{EMOJI_ARROW} **Server:** `{gname}` (`{tid}`)",
+                f"{EMOJI_ARROW} **Server Premium:** {srv_val}",
+                f"{EMOJI_ARROW} **Total Plans:** `{len(gstatus.get('plans', []))}` (`{len(gstatus.get('stacked_plans', []))}` stacked)",
+            ]
+            await _send_reply(
+                ctx,
+                embed=build_premium_embed("Server Premium Check", "────────────────────────\n" + "\n".join(lines)),
+            )
+            return
+
+        ustatus = await self.db.get_user_status(tid)
+        u = self.bot.get_user(tid)
+        uname = str(u) if u else f"User {tid}"
+        up = ustatus["user_premium"]
+        lines = [
+            f"{EMOJI_ARROW} **User:** `{uname}` (`{tid}`)",
+            f"{EMOJI_ARROW} **User Premium:** {ENABLE + ' Active until ' + _format_expiry(up['expires_at'], 'F') if up else DISABLE + ' Not active'}",
+            f"{EMOJI_ARROW} **No-Prefix Mode:** {ENABLE + ' ON' if (up and up['noprefix_enabled']) else DISABLE + ' OFF'}",
+            f"{EMOJI_ARROW} **Server Slots:** `{len(ustatus['unused_slots'])}` unused • `{len(ustatus['active_slots'])}` active • `{len(ustatus['stacked_slots'])}` stacked",
+        ]
+        await _send_reply(
+            ctx,
+            embed=build_premium_embed("User Premium Check", "────────────────────────\n" + "\n".join(lines)),
+        )
 
     # -----------------------------------------------------------------------
     # 8) premium create <user> <duration>  [Bot Owner]
@@ -1414,15 +1799,16 @@ class Premium(commands.Cog, name="Premium"):
         plain_code = created["code"]
         dur_label = created["duration_label"]
 
-        # Exact Fynox "Premium Code" DM card
+        # Exact Fynox "Premium Code" DM card with strict 2-step Redeem -> Activate guide
         dm_embed = build_premium_embed(
             "Premium Code",
-            f"You received a Xypher Server [Premium]({SUPPORT_URL}) code!\n"
+            f"{TADAA} You received a Xypher Server [Premium]({SUPPORT_URL}) code!\n"
             "────────────────────────\n"
             f"```\n{plain_code}\n```\n"
             f"{EMOJI_ARROW} **Duration:** `{dur_label}`\n"
             f"{EMOJI_ARROW} **Scope:** Server Premium (1 server slot)\n"
-            f"{EMOJI_ARROW} **How to use:** Run `/premium redeem {plain_code}` to save a slot, or `/premium add code:{plain_code}` inside your server.\n"
+            f"{EMOJI_ARROW} **Step 1 (Redeem):** Run `/premium redeem code:{plain_code}` to claim your slot.\n"
+            f"{EMOJI_ARROW} **Step 2 (Activate):** Run `/premium activate` inside your server (**no code needed!**).\n"
             f"{WARNING} **Keep this code private!** Anyone with this code can redeem it.",
             color=SUCCESS_COLOR,
         )

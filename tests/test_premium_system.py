@@ -101,7 +101,8 @@ def test_code_lifecycle_atomic_redeem_and_rate_limit(tmp_path):
         # Redeem succeeds once
         r1 = await db.redeem_code(100, plain_code)
         assert r1["ok"] is True
-        assert r1["duration_label"] == "1mo" or r1["duration_label"] == "30d"
+        assert r1["duration_label"] == "30d"
+        assert pdb.format_duration_label(90 * 86400) == "3mo"
 
         # Double-redeem rejected atomically
         r2 = await db.redeem_code(101, plain_code)
@@ -278,6 +279,7 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
             "perks",
             "redeem",
             "activate",
+            "check",
             "profile",
             "add",
             "create",
@@ -290,8 +292,20 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         }
         assert expected_subs.issubset(sub_names)
 
+        # `premium activate` MUST have alias "active" and ZERO code parameters!
+        act_cmd = prem_grp.get_command("activate")
+        assert act_cmd is not None
+        assert "active" in act_cmd.aliases
+        slash_by_name = {c.name: c for c in top_slash[0].commands}
+        assert "activate" in slash_by_name
+        assert [p.name for p in slash_by_name["activate"].parameters] == []
+
+        # `premium add` MUST NOT ask for a `code` parameter (users redeem first with /premium redeem!)
+        assert [p.name for p in slash_by_name["add"].parameters] == ["user", "duration"]
+        assert "check" in slash_by_name
+
         # `premium profile` MUST be PREFIX ONLY (not in slash subcommands!)
-        slash_sub_names = {c.name for c in top_slash[0].commands}
+        slash_sub_names = set(slash_by_name.keys())
         assert "profile" not in slash_sub_names
         assert "status" in slash_sub_names  # fallback="status"
         assert "perks" in slash_sub_names
@@ -303,6 +317,14 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         assert "guilds" in slash_sub_names
         assert "users" in slash_sub_names
         assert "remove" in slash_sub_names
+
+        # Verify broken :zArrow: ID is completely gone and replaced by working ARROWRED custom emoji
+        cfg, _, _, _ = _ensure_bot_imports()
+        import utils.emoji as uemoji
+        assert cfg.EMOJI_ARROW == "<a:ArrowRed:1448951520077811806>"
+        assert uemoji.ZARROW == "<a:ArrowRed:1448951520077811806>"
+        assert "1448951532837015643" not in cfg.EMOJI_ARROW
+        assert "1448951532837015643" not in uemoji.ZARROW
 
         # Help select menu has exact Fynox command order
         assert pmod.PREMIUM_HELP_ORDER == [
@@ -325,6 +347,31 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         assert "Required Permission:" in embed.description
         assert "Examples" in embed.description
         assert "Premium category" in embed.footer.text
+
+        # Interactive Activate / NoSlot / Status views instantiate cleanly with custom emojis
+        fake_user = MagicMock(id=42)
+        fake_guild = MagicMock(id=999, name="Test Server")
+        no_slot_v = pmod.NoSlotActionView(bot, db, 42, fake_guild)
+        assert all(
+            (getattr(c, "emoji", None) is not None and c.emoji.is_custom_emoji())
+            for c in no_slot_v.children
+        )
+        act_v = pmod.ActivateConfirmView(
+            bot,
+            db,
+            fake_user,
+            fake_guild,
+            unused_slots=[
+                {"id": 1, "duration_seconds": 30 * 86400, "source": "code"},
+                {"id": 2, "duration_seconds": None, "source": "grant"},
+            ],
+            gstatus={"active": False, "current_end": None},
+            ustatus={"user_premium": None},
+        )
+        act_embed = act_v.build_embed()
+        assert "Your User Premium" in act_embed.description
+        assert "Unused Server Slots" in act_embed.description
+        assert "Selected Slot" in act_embed.description
 
         # Verify ALL Premium files use custom Discord emojis (zero plain Unicode emojis)
         import re

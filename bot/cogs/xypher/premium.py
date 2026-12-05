@@ -30,4 +30,4 @@ class _premium(commands.Cog):
 
     @commands.group()
     async def __Premium__(self, ctx: commands.Context):
-        """`premium` , `premium perks` , `premium profile` , `premium activate` , `premium redeem` , `premium add` , `premium create` , `premium grant` , `premium guilds` , `premium users` , `premium remove` , `premium noprefix` , `premium help`"""
+        """`premium` , `premium perks` , `premium profile` , `premium redeem` , `premium activate` , `premium check` , `premium add` , `premium create` , `premium grant` , `premium guilds` , `premium users` , `premium remove` , `premium noprefix` , `premium help`"""
