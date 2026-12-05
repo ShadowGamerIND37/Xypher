@@ -79,6 +79,7 @@ except Exception :
     getConfig =None 
     get_ignore_data =None 
 from ai_agent import (
+    AIChatOutputView,
     XypherAgent,
     XypherV3Orchestrator,
     AgentResponse,
@@ -94,10 +95,13 @@ from ai_agent import (
     V3CodeActionView,
     V3PaginatedEmbedView,
     attachments_to_discord_files,
+    build_output_embeds,
     convert_units,
+    format_ai_output,
     render_bar_chart,
     render_histogram_chart,
     render_line_chart,
+    should_use_rich_embed,
     text_crypto_utility,
 )
 from ai_agent.permissions import format_permission_list, format_permission_name
@@ -385,6 +389,7 @@ class AI (commands .Cog ):
         self .roleplay_channels ={}
         self .question_cache ={cat :[]for cat in categories }
         self ._ai_message_ids =deque (maxlen =500 )
+        self ._output_modes ={}  # guild_id -> "auto" | "embed" | "compact" | "plain"
 
         # Initialize Xypher AI V4 (V2 Server Agent + V3 Coding/Research/Sandbox + V4 Live Data & Analytics)
         self .agent =XypherAgent (bot )
@@ -479,35 +484,36 @@ class AI (commands .Cog ):
             return 
         raise error 
 
-    @commands .group (name ="ai",invoke_without_command =True ,description ="Xypher AI V4 live data, analytics, coding, research, and server agent commands")
+    @commands .group (name ="ai",invoke_without_command =True ,description ="Xypher AI V5 live data, analytics, rich output studio, coding, research, and server agent")
     async def ai (self ,ctx ):
-        """Xypher AI V4 command hub"""
+        """Xypher AI V5 command hub"""
         if ctx .invoked_subcommand is None :
+            mode =self ._output_modes .get (ctx .guild .id if ctx .guild else 0 ,"auto")
             embed =discord .Embed (
-                title =f"{THUNDER} Xypher AI V4 Command Hub",
+                title =f"{THUNDER} Xypher AI V5 Command Hub",
                 description =(
-                    f"> {ZAI} Mention me with any request in **any channel**, or use the commands below:\n\n"
+                    f"> {ZAI} Mention me with any request in **any channel**, or use the commands below:\n"
+                    f"> {STAR} **Output Engine V5** (`{mode}` mode): Auto-formatted tables & Unicode math, paginated rich cards, 1-click **Export Code (.zip)**, **TL;DR**, **Deep Dive**, **Save .md**, **Plain Text** & **Regenerate**!\n\n"
+                    f"**{STAR} Output Studio & Smart Writing (V5)**\n"
+                    f"{ARROWRED} `ai output <auto|embed|compact|plain>` — Switch how Xypher AI renders replies\n"
+                    f"{ARROWRED} `ai ask <question>` • `ai explain <topic>` • `ai summarize [text|reply]`\n"
+                    f"{ARROWRED} `ai rewrite <style> <text>` • `ai compare <A> vs <B>` — Styled rewrites & side-by-side comparisons\n\n"
                     f"**{ZROCKET} Live World Data & Real-Time Intelligence (V4)**\n"
-                    f"{ARROWRED} `ai weather <city>` — Live weather, feels-like, humidity, wind, US AQI & 3-day forecast\n"
-                    f"{ARROWRED} `ai time <city/tz>` — Exact live local time, date & UTC offset worldwide\n"
-                    f"{ARROWRED} `ai convert <amount> <from> <to>` — Live forex (150+ currencies) & unit converter\n"
-                    f"{ARROWRED} `ai crypto <coin> [usd|inr|eur]` — Live crypto price, 24h change & market cap\n"
-                    f"{ARROWRED} `ai news <topic>` • `ai wiki <topic>` — Breaking headlines & Wikipedia summaries\n\n"
+                    f"{ARROWRED} `ai weather <city>` • `ai time <city/tz>` • `ai convert <amt> <from> <to>`\n"
+                    f"{ARROWRED} `ai crypto <coin> [usd|inr|eur]` • `ai news <topic>` • `ai wiki <topic>`\n\n"
                     f"**{INDEX} Data Analysis, PNG Charts & Dev Utilities (V4)**\n"
-                    f"{ARROWRED} `ai data [question]` *(attach CSV/TSV/JSON or paste data)* — Stats, outliers, correlations, PNG chart & AI insights\n"
-                    f"{ARROWRED} `ai chart <bar|line|histogram> <title> | <Label:Value, ...>` — Dark-mode PNG charts\n"
-                    f"{ARROWRED} `ai encode <base64_encode|sha256|uuid|password|...>` • `ai poll <Q> | <opt1, opt2>` • `ai perms [member]`\n\n"
+                    f"{ARROWRED} `ai data [question]` *(attach CSV/TSV/JSON)* • `ai chart <bar|line|histogram> <title> | <Label:Value, ...>`\n"
+                    f"{ARROWRED} `ai encode <mode> <text>` • `ai poll <Q> | <opt1, opt2>` • `ai perms [member]`\n\n"
                     f"**{CODEBASE} Coding, Files, Research & Sandbox (V3)**\n"
                     f"{ARROWRED} `ai code` • `ai create` • `ai zip` • `ai debug` • `ai run <python|node>`\n"
                     f"{ARROWRED} `ai research <query/URL>` • `ai github <owner/repo>` • `ai analyze` *(attach file)*\n\n"
                     f"**{ZSAFE} Autonomous Server Agent & Memory (V2+)**\n"
-                    f"{ARROWRED} `ai agent <instruction>` • `ai memory` • `ai policy` • `ai history` • `ai undo`\n"
-                    f"{ARROWRED} `ai status` — Health, 84 tools & sandbox status • `ai cancel [task_id]`"
+                    f"{ARROWRED} `ai agent <instruction>` • `ai memory` • `ai policy` • `ai history` • `ai undo` • `ai status`"
                 ),
                 color =0x5865F2 ,
                 timestamp =discord .utils .utcnow (),
             )
-            embed .set_footer (text ="Xypher AI V4 • Live World Data • Analytics & Charts • Coding Sandbox • Server Agent")
+            embed .set_footer (text ="Xypher AI V5 • Output Studio • Live Data • Analytics & Charts • Coding Sandbox • Server Agent")
             await ctx .send (embed =embed )
 
     async def _create_tables (self ):
@@ -1236,26 +1242,58 @@ Support server: https://discord.gg/hp3Z8GZeef"""
     @ai .command (name ="explain",description ="Explain a concept or topic in detail")
     @app_commands .describe (topic ="Topic to explain",level ="Explanation level (beginner/intermediate/advanced)")
     async def ai_explain (self ,ctx :commands .Context ,*,topic :str ,level :str ="intermediate"):
-        """Explain topics using AI"""
+        """Explain topics using Xypher AI V5 rich output engine."""
         await ctx .defer ()
 
         level_map ={
-        "beginner":"in simple terms for beginners",
-        "intermediate":"with moderate detail for intermediate learners",
-        "advanced":"in technical detail for advanced users"
+        "beginner":"in simple, beginner-friendly terms with clear everyday analogies",
+        "intermediate":"with clear structure, practical examples, and moderate technical detail",
+        "advanced":"with deep technical precision, trade-offs, and expert-level insights"
         }
 
-        level_instruction =level_map .get (level .lower (),"with moderate detail")
-        prompt =f"Explain {topic} {level_instruction}. Make it clear and informative."
+        level_instruction =level_map .get (level .lower (),"with clear structure and examples")
+        prompt =f"Explain {topic} {level_instruction}. Use clean headings, bullet points, and examples."
 
         try :
-            history =[{"role":"user","content":prompt }]
-            explanation =await self ._get_groq_response (prompt ,history )
-
-            view = CV2View(f"{INFO} Explanation: {topic}", explanation[:4000], f"**Level:** {level.capitalize()}")
-            await ctx .send (view=view)
+            resp =await self .agent .provider .chat_completion (
+                messages =[
+                    {"role":"system","content":"You are Xypher AI V5, a world-class educator. Give crystal-clear, well-structured Discord markdown explanations."},
+                    {"role":"user","content":prompt },
+                ],
+                tools =None ,
+                temperature =0.35 ,
+                max_tokens =1800 ,
+            )
+            formatted =format_ai_output (resp .content or "No explanation generated.")
+            agent_resp =AgentResponse (
+                text =formatted ,
+                request_id =f"explain_{ctx.message.id}",
+                model_used =resp .model ,
+                instruction =prompt ,
+                requester_id =ctx .author .id ,
+            )
+            embeds ,_theme ,code_blocks =build_output_embeds (
+                formatted ,
+                response =agent_resp ,
+                title_override =f"Explanation • {topic[:70]} ({level.capitalize()})",
+            )
+            view =self ._build_chat_output_view (
+                embeds =embeds ,
+                full_text =formatted ,
+                requester_id =ctx .author .id ,
+                code_blocks =code_blocks ,
+                original_instruction =prompt ,
+            )
+            sent =await ctx .send (embed =embeds [0 ],view =view )
+            view .message =sent 
         except Exception as e :
-            pass 
+            await ctx .send (
+                embed =discord .Embed (
+                    title =f"{CROSS} Could Not Generate Explanation",
+                    description =f"{ZWARNING} {redact_secrets(str(e))[:400]}",
+                    color =0xEF4444 ,
+                )
+            )
 
     @ai .command (name ="conversation-clear",description ="Clear your conversation history")
     async def ai_conversation_clear (self ,ctx :commands .Context ):
@@ -1412,52 +1450,122 @@ Support server: https://discord.gg/hp3Z8GZeef"""
         view = CV2View(f"{DISABLE} AI Chatbot Deactivated", "AI chatbot has been disabled in this server.")
         await ctx .send (view=view)
 
-    @ai .command (name ="summarize",description ="Summarize a long text")
-    @app_commands .describe (text ="Text to summarize")
-    async def ai_summarize (self ,ctx :commands .Context ,*,text :str ):
-        """Summarize text using AI"""
+    @ai .command (name ="summarize",description ="Summarize long text or a replied message")
+    @app_commands .describe (text ="Text to summarize (or leave blank when replying to a message)")
+    async def ai_summarize (self ,ctx :commands .Context ,*,text :Optional [str ]=None ):
+        """Summarize text (or a replied message) using Xypher AI V5 rich output."""
         await ctx .defer ()
 
-
-        if ctx .message .reference and not text :
+        if ctx .message and ctx .message .reference and not text :
             try :
                 replied_message =await ctx .channel .fetch_message (ctx .message .reference .message_id )
                 if replied_message .content :
                     text =replied_message .content 
-            except :
+            except Exception :
                 pass 
 
         if not text :
-            view = CV2View(f"{MESSAGE} Text Summarizer", "Please provide text to summarize or reply to a message.")
-            await ctx .send (view=view)
+            await ctx .send (
+                embed =discord .Embed (
+                    title =f"{INFO} Text Summarizer",
+                    description ="Please provide text to summarize or reply to a message and run `ai summarize`.",
+                    color =0x5865F2 ,
+                )
+            )
             return 
 
-        prompt =f"Please provide a clear and concise summary of the following text:\n\n{text}"
-
+        prompt =f"Provide a crisp executive summary with key takeaways (bullet points) of the following text:\n\n{text[:6000]}"
         try :
-            history =[{"role":"user","content":prompt }]
-            summary =await self ._get_groq_response (prompt ,history )
-
-            original_text = text[:512] + "..." if len(text) > 512 else text
-            view = CV2View(f"{MESSAGE} Text Summary", summary, f"**Original Text:**\n{original_text}")
-            await ctx .send (view=view)
+            resp =await self .agent .provider .chat_completion (
+                messages =[
+                    {"role":"system","content":"You are Xypher AI V5. Summarize concisely with a 1-sentence TL;DR followed by clear key bullet points."},
+                    {"role":"user","content":prompt },
+                ],
+                tools =None ,
+                temperature =0.25 ,
+                max_tokens =1200 ,
+            )
+            formatted =format_ai_output (resp .content or "No summary generated.")
+            agent_resp =AgentResponse (
+                text =formatted ,
+                request_id =f"sum_{ctx.message.id}",
+                model_used =resp .model ,
+                instruction =prompt ,
+                requester_id =ctx .author .id ,
+            )
+            embeds ,_theme ,code_blocks =build_output_embeds (
+                formatted ,
+                response =agent_resp ,
+                title_override ="Executive Summary",
+                prompt_preview =text [:120 ],
+            )
+            view =self ._build_chat_output_view (
+                embeds =embeds ,
+                full_text =formatted ,
+                requester_id =ctx .author .id ,
+                code_blocks =code_blocks ,
+                original_instruction =prompt ,
+            )
+            sent =await ctx .send (embed =embeds [0 ],view =view )
+            view .message =sent 
         except Exception as e :
-            pass 
+            await ctx .send (
+                embed =discord .Embed (
+                    title =f"{CROSS} Summary Failed",
+                    description =f"{ZWARNING} {redact_secrets(str(e))[:400]}",
+                    color =0xEF4444 ,
+                )
+            )
 
-    @ai .command (name ="ask",description ="Ask the AI a question")
-    @app_commands .describe (question ="Question to ask")
+    @ai .command (name ="ask",description ="Ask Xypher AI V5 any question (with live tools, rich output & interactive actions)")
+    @app_commands .describe (question ="Question to ask Xypher AI")
     async def ai_ask (self ,ctx :commands .Context ,*,question :str ):
-        """Ask AI a question"""
+        """Ask Xypher AI V5 a question with full tool routing and rich output engine."""
         await ctx .defer ()
-
         try :
-            history =[{"role":"user","content":question }]
-            answer =await self ._get_groq_response (question ,history )
-
-            view = CV2View(f"{ZAI} AI Response", answer, f"**Your Question:**\n{question}")
-            await ctx .send (view=view)
+            if ctx .guild :
+                user_personality =await self ._get_user_personality (ctx .author .id ,ctx .guild .id )
+                history =await self ._get_conversation_history (ctx .author .id ,ctx .guild .id ,limit =10 )
+                response =await self .agent .handle_instruction (
+                    instruction =question ,
+                    guild =ctx .guild ,
+                    channel =ctx .channel ,
+                    author =ctx .author ,
+                    conversation_history =history ,
+                    personality_prompt =user_personality ,
+                )
+                await self ._dispatch_agent_response (ctx .channel ,response ,reply_to =ctx .message if ctx .interaction is None else None )
+                if ctx .interaction is not None :
+                    try :
+                        await ctx .send (f"{TICK} Answered below!",ephemeral =True )
+                    except Exception :
+                        pass 
+            else :
+                resp =await self .agent .provider .chat_completion (
+                    messages =[{"role":"user","content":question }],
+                    tools =None ,
+                    temperature =0.35 ,
+                    max_tokens =1600 ,
+                )
+                formatted =format_ai_output (resp .content or "Done!")
+                embeds ,_theme ,code_blocks =build_output_embeds (formatted ,prompt_preview =question )
+                view =self ._build_chat_output_view (
+                    embeds =embeds ,
+                    full_text =formatted ,
+                    requester_id =ctx .author .id ,
+                    code_blocks =code_blocks ,
+                    original_instruction =question ,
+                )
+                sent =await ctx .send (embed =embeds [0 ],view =view )
+                view .message =sent 
         except Exception as e :
-            pass 
+            await ctx .send (
+                embed =discord .Embed (
+                    title =f"{CROSS} AI Request Failed",
+                    description =f"{ZWARNING} {redact_secrets(str(e))[:400]}",
+                    color =0xEF4444 ,
+                )
+            )
 
     @ai .command (name ="fact",description ="Get a random fact or fact on a specific topic")
     @app_commands .describe (topic ="Topic to get a fact about (optional)")
@@ -2173,6 +2281,69 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             on_rerun =_handle_rerun ,
         )
 
+    def _build_chat_output_view (
+        self ,
+        *,
+        embeds :list ,
+        full_text :str ,
+        requester_id :int ,
+        attachments :list =None ,
+        code_blocks :list =None ,
+        original_instruction :str =None ,
+    )->AIChatOutputView :
+        """Construct an interactive Xypher AI V5 output bar with TL;DR, Deep Dive, Export Code, Save .md, Plain Text & Regenerate."""
+
+        async def _handle_transform (interaction :discord .Interaction ,kind :str ):
+            await interaction .response .defer (ephemeral =True )
+            if kind =="tldr":
+                sys_msg ="You are Xypher AI V5. Condense the provided answer into 3–5 ultra-crisp bullet points (<= 600 chars)."
+                user_msg =f"Give a super crisp TL;DR of this response:\n\n{full_text[:4000]}"
+                title =f"{THUNDER} Quick TL;DR"
+                color =0x0EA5E9 
+            else :
+                sys_msg ="You are Xypher AI V5. Provide a deeper technical dive with concrete examples, edge cases, and next steps."
+                user_msg =f"Expand on this answer with deeper insight, examples, and edge cases:\n\n{full_text[:4000]}"
+                title =f"{STAR} Deep Dive"
+                color =0x6366F1 
+            try :
+                res =await self .agent .provider .chat_completion (
+                    messages =[{"role":"system","content":sys_msg },{"role":"user","content":user_msg }],
+                    tools =None ,
+                    temperature =0.3 ,
+                    max_tokens =1400 ,
+                )
+                body =format_ai_output (res .content or "No output generated.")
+                emb =discord .Embed (title =title ,description =body [:4000 ],color =color ,timestamp =discord .utils .utcnow ())
+                emb .set_footer (text =f"{(res.model or 'auto').split('/')[-1]} • Xypher AI V5")
+                await interaction .followup .send (embed =emb ,ephemeral =True )
+            except Exception as exc :
+                await interaction .followup .send (f"{CROSS} Could not transform response: `{redact_secrets(str(exc))[:200]}`",ephemeral =True )
+
+        async def _handle_regenerate (interaction :discord .Interaction ):
+            if not original_instruction or not interaction .guild :
+                await interaction .response .send_message (f"{INFO} Regenerate requires a server prompt.",ephemeral =True )
+                return 
+            await interaction .response .defer ()
+            user_personality =await self ._get_user_personality (interaction .user .id ,interaction .guild .id )
+            new_resp =await self .agent .handle_instruction (
+                instruction =original_instruction ,
+                guild =interaction .guild ,
+                channel =interaction .channel ,
+                author =interaction .user ,
+                personality_prompt =user_personality ,
+            )
+            await self ._dispatch_agent_response (interaction .channel ,new_resp )
+
+        return AIChatOutputView (
+            embeds =embeds ,
+            full_text =full_text ,
+            requester_id =requester_id ,
+            attachments =attachments ,
+            code_blocks =code_blocks ,
+            on_transform =_handle_transform ,
+            on_regenerate =_handle_regenerate if original_instruction else None ,
+        )
+
     async def _dispatch_agent_response (self ,channel ,response ,reply_to =None ):
         """Send natural reply, rich interactive execution report, or Smart Confirmation buttons."""
         mentions =discord .AllowedMentions (everyone =False ,roles =False ,users =True )
@@ -2285,9 +2456,39 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 self ._ai_message_ids .append (sent .id )
             return 
 
-        # Ordinary conversational response — preserve natural chat feel (and include any generated files)
+        # Ordinary conversational response — route through Xypher AI V5 Output Engine!
+        formatted_text =format_ai_output (response .text or "Done!")
+        output_mode =self ._output_modes .get (guild .id if guild else 0 ,"auto")
+
+        if should_use_rich_embed (formatted_text ,mode =output_mode ,response =response ):
+            embeds ,_theme ,code_blocks =build_output_embeds (
+                formatted_text ,
+                response =response ,
+                prompt_preview =response .instruction ,
+            )
+            chat_view =self ._build_chat_output_view (
+                embeds =embeds ,
+                full_text =formatted_text ,
+                requester_id =requester_id ,
+                attachments =getattr (response ,"attachments",None ),
+                code_blocks =code_blocks ,
+                original_instruction =response .instruction ,
+            )
+            send_kwargs ={"embed":embeds [0 ],"view":chat_view ,"allowed_mentions":mentions }
+            if discord_files :
+                send_kwargs ["files"]=discord_files [:10 ]
+            if reply_to :
+                sent =await reply_to .reply (mention_author =True ,**send_kwargs )
+            else :
+                sent =await channel .send (**send_kwargs )
+            chat_view .message =sent 
+            if getattr (sent ,"id",None ):
+                self ._ai_message_ids .append (sent .id )
+            return 
+
+        # Short casual chat or explicit plain/compact mode — crisp natural message feel
         if discord_files :
-            text_preview =(response .text or "Here are your generated files!")[:1950 ]
+            text_preview =formatted_text [:1950 ]or "Here are your generated files!"
             if reply_to :
                 sent =await reply_to .reply (text_preview ,files =discord_files [:10 ],allowed_mentions =mentions )
             else :
@@ -2295,7 +2496,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             if getattr (sent ,"id",None ):
                 self ._ai_message_ids .append (sent .id )
             return 
-        await self .split_and_send (channel ,response .text or "Done!",reply_to =reply_to ,allowed_mentions =mentions )
+        await self .split_and_send (channel ,formatted_text or "Done!",reply_to =reply_to ,allowed_mentions =mentions )
 
     @ai .command (name ="agent",aliases =["do","manage"],description ="Ask Xypher AI V3 Agent to manage your server in natural language")
     @commands .guild_only ()
@@ -3347,6 +3548,158 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 await msg .add_reaction (poll_emojis [i ])
             except Exception :
                 break 
+
+    # ── Xypher AI V5 Output Studio Commands ───────────────────────────
+
+    @ai .command (name ="output",aliases =["style","format"],description ="Configure how Xypher AI formats responses (auto, embed, compact, plain)")
+    @app_commands .describe (mode ="Output style: auto (smart), embed (always rich cards), compact, or plain")
+    async def ai_output_mode (self ,ctx :commands .Context ,mode :Optional [str ]=None ):
+        """View or switch the server's Xypher AI V5 output formatting mode."""
+        guild_id =ctx .guild .id if ctx .guild else 0 
+        valid =("auto","embed","compact","plain")
+        if not mode :
+            current =self ._output_modes .get (guild_id ,"auto")
+            embed =discord .Embed (
+                title =f"{STAR} Xypher AI V5 Output Mode",
+                description =(
+                    f"Current server mode: **`{current}`**\n\n"
+                    f"{ARROWRED} **`auto`** *(recommended)* — Rich interactive cards with buttons & pagination for code, tables, and detailed answers; snappy text for quick chat.\n"
+                    f"{ARROWRED} **`embed`** — Always render themed Xypher AI V5 cards with **TL;DR**, **Deep Dive**, **Export Code**, **Save .md** & **Plain Text**.\n"
+                    f"{ARROWRED} **`compact`** — Clean, minimalist formatted text with zero extra chrome.\n"
+                    f"{ARROWRED} **`plain`** — Classic plain markdown chat messages.\n\n"
+                    f"{ZARROW} Switch anytime with `ai output <auto|embed|compact|plain>`."
+                ),
+                color =0x5865F2 ,
+                timestamp =discord .utils .utcnow (),
+            )
+            embed .set_footer (text ="Xypher AI V5 • Output Studio")
+            await ctx .send (embed =embed )
+            return 
+
+        choice =mode .strip ().lower ()
+        if choice not in valid :
+            await ctx .send (f"{CROSS} Invalid output mode `{mode}`. Choose one of: `auto`, `embed`, `compact`, `plain`.")
+            return 
+        if ctx .guild and not (ctx .author .guild_permissions .manage_guild or ctx .author .guild_permissions .administrator ):
+            await ctx .send (f"{ZWARNING} You need **Manage Server** permission to change this server's AI output mode.")
+            return 
+        self ._output_modes [guild_id ]=choice 
+        await ctx .send (
+            embed =discord .Embed (
+                title =f"{TICK} AI Output Mode Updated",
+                description =f"Xypher AI V5 output mode is now set to **`{choice}`** for this server.",
+                color =0x10B981 ,
+                timestamp =discord .utils .utcnow (),
+            )
+        )
+
+    @ai .command (name ="rewrite",description ="Rewrite text in a target style: professional, casual, concise, academic, funny, bullet, docs")
+    @app_commands .describe (style ="Target style (professional/casual/concise/academic/funny/bullet/docs)",text ="Text to rewrite (or reply to a message)")
+    async def ai_rewrite (self ,ctx :commands .Context ,style :str ,*,text :Optional [str ]=None ):
+        """Rewrite any text or replied message in a chosen style using Xypher AI V5."""
+        await ctx .defer ()
+        if not text and ctx .message and ctx .message .reference :
+            try :
+                replied =await ctx .channel .fetch_message (ctx .message .reference .message_id )
+                text =replied .content 
+            except Exception :
+                pass 
+        if not text :
+            await ctx .send (f"{INFO} Provide text to rewrite or reply to a message: `ai rewrite professional <text>`")
+            return 
+
+        style_guides ={
+            "professional":"polished, clear, executive business tone",
+            "casual":"friendly, natural, conversational tone",
+            "concise":"ultra-short, punchy, zero filler words",
+            "academic":"formal, precise, scholarly writing style",
+            "funny":"witty, lighthearted, humorous tone while preserving the meaning",
+            "bullet":"crisp structured bullet points with bold key phrases",
+            "docs":"clean technical documentation style with clear structure",
+        }
+        guide =style_guides .get (style .strip ().lower (),f"a `{style}` tone and style")
+        prompt =f"Rewrite the following text in {guide}. Output ONLY the improved rewritten version:\n\n{text[:5000]}"
+        try :
+            resp =await self .agent .provider .chat_completion (
+                messages =[
+                    {"role":"system","content":"You are Xypher AI V5, an expert editor and copywriter."},
+                    {"role":"user","content":prompt },
+                ],
+                tools =None ,
+                temperature =0.4 ,
+                max_tokens =1400 ,
+            )
+            formatted =format_ai_output (resp .content or "Could not rewrite text.")
+            agent_resp =AgentResponse (
+                text =formatted ,
+                request_id =f"rw_{ctx.message.id}",
+                model_used =resp .model ,
+                instruction =prompt ,
+                requester_id =ctx .author .id ,
+            )
+            embeds ,_theme ,code_blocks =build_output_embeds (
+                formatted ,
+                response =agent_resp ,
+                title_override =f"Rewrite • {style.capitalize()}",
+            )
+            view =self ._build_chat_output_view (
+                embeds =embeds ,
+                full_text =formatted ,
+                requester_id =ctx .author .id ,
+                code_blocks =code_blocks ,
+                original_instruction =prompt ,
+            )
+            sent =await ctx .send (embed =embeds [0 ],view =view )
+            view .message =sent 
+        except Exception as exc :
+            await ctx .send (f"{CROSS} Rewrite failed: `{redact_secrets(str(exc))[:240]}`")
+
+    @ai .command (name ="compare",aliases =["vs"],description ="Side-by-side comparison table, pros/cons & verdict: ai compare Python vs Rust")
+    @app_commands .describe (topics ="Two or more items to compare, e.g. 'Python vs Rust' or 'React vs Vue'")
+    async def ai_compare (self ,ctx :commands .Context ,*,topics :str ):
+        """Generate a clean side-by-side comparison with Discord-native table formatting and verdict."""
+        await ctx .defer ()
+        prompt =(
+            f"Compare: {topics}\n\n"
+            "Format your answer cleanly with:\n"
+            "1. A concise Markdown comparison table (Criteria | Option A | Option B) covering 5–6 key dimensions\n"
+            "2. Key strengths & trade-offs of each\n"
+            "3. A clear **Bottom-Line Recommendation** (when to choose each)."
+        )
+        try :
+            resp =await self .agent .provider .chat_completion (
+                messages =[
+                    {"role":"system","content":"You are Xypher AI V5, an impartial technical & product analyst. Give crisp, factual, balanced comparisons."},
+                    {"role":"user","content":prompt },
+                ],
+                tools =None ,
+                temperature =0.3 ,
+                max_tokens =1800 ,
+            )
+            formatted =format_ai_output (resp .content or "No comparison generated.")
+            agent_resp =AgentResponse (
+                text =formatted ,
+                request_id =f"cmp_{ctx.message.id}",
+                model_used =resp .model ,
+                instruction =prompt ,
+                requester_id =ctx .author .id ,
+            )
+            embeds ,_theme ,code_blocks =build_output_embeds (
+                formatted ,
+                response =agent_resp ,
+                title_override =f"Comparison • {topics[:75]}",
+            )
+            view =self ._build_chat_output_view (
+                embeds =embeds ,
+                full_text =formatted ,
+                requester_id =ctx .author .id ,
+                code_blocks =code_blocks ,
+                original_instruction =prompt ,
+            )
+            sent =await ctx .send (embed =embeds [0 ],view =view )
+            view .message =sent 
+        except Exception as exc :
+            await ctx .send (f"{CROSS} Comparison failed: `{redact_secrets(str(exc))[:240]}`")
 
 
 

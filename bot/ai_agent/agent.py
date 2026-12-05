@@ -43,6 +43,7 @@ from .models import (
     ToolContext,
     ToolResult,
 )
+from .output_engine import format_ai_output
 from .planner import PlanValidator
 from .provider import GroqProvider, LLMProvider, ProviderError, create_provider
 from .report_ui import build_result_embed as _build_rich_result_embed
@@ -452,6 +453,8 @@ class XypherAgent:
 
         attachments = list(getattr(ctx, "_generated_attachments", []) or [])
         final_text, attachments = self._ensure_zip_download_if_requested(instruction, final_text, attachments)
+        # Format raw LLM output cleanly for Discord (convert markdown tables, humanize LaTeX math, strip stray tags)
+        final_text = format_ai_output(final_text)
 
         if guild_config.memory_enabled and final_text:
             await self.memory.add_message(
