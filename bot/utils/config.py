@@ -54,7 +54,7 @@ STAFF_IDS_STR     = OWNER_IDS_STR
 
 # ── Premium System Configuration ──────────────────────────────────────────────
 EMOJI_LOGO   = "<a:premium:1204110058124873889>"
-EMOJI_ARROW  = "<:zArrow:1448951532837015643>"
+EMOJI_ARROW  = "<a:ArrowRed:1448951520077811806>"
 BRAND_COLOR  = 0x5865F2
 VERSION      = BOT_VERSION.lstrip("v")
 SUPPORT_URL  = SUPPORT_SERVER_URL

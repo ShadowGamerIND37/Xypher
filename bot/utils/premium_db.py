@@ -103,7 +103,7 @@ def format_duration_label(duration_seconds: Optional[int]) -> str:
         return "0s"
     if secs % (365 * 86400) == 0:
         return f"{secs // (365 * 86400)}y"
-    if secs % (30 * 86400) == 0:
+    if secs >= 60 * 86400 and secs % (30 * 86400) == 0:
         return f"{secs // (30 * 86400)}mo"
     if secs % (7 * 86400) == 0 and secs < 30 * 86400:
         return f"{secs // (7 * 86400)}w"
