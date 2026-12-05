@@ -574,9 +574,28 @@ async def test_multi_provider_auto_discovery_and_automatic_failover(monkeypatch)
     assert any(c[0] == "groq" and "gsk_test_groq" in c[3] for c in called)
     gemini_calls = [c for c in called if c[0] == "gemini"]
     assert len(gemini_calls) == 1
-    assert gemini_calls[0][2] == "gemini-2.5-flash"
+    assert gemini_calls[0][2] == "gemini-flash-latest"
     assert "generativelanguage.googleapis.com" in gemini_calls[0][1]
     assert "AIzaSyTestGeminiKey" in gemini_calls[0][3]
+
+    # Verify Gemini _discover_org_models strips 'models/' prefix and ranks gemini-flash-latest before gemma
+    async def fake_gemini_models(url, headers, timeout=6.0):
+        return 200, json.dumps({
+            "data": [
+                {"id": "models/gemma-4-26b-a4b-it"},
+                {"id": "models/imagen-3.0-generate-002"},
+                {"id": "models/gemini-2.5-pro"},
+                {"id": "models/gemini-flash-latest"},
+            ]
+        })
+
+    gemini_prov._get_json = fake_gemini_models
+    gemini_prov._discovered_models = None
+    discovered = await gemini_prov._discover_org_models(gemini_prov.config.api_base_url.rstrip("/"), {})
+    assert discovered[0] == "gemini-flash-latest"
+    assert "gemini-2.5-pro" in discovered
+    assert not any("imagen" in m for m in discovered)
+    assert not any(m.startswith("models/") for m in discovered)
 
     # Status telemetry shows Groq cooling down and Gemini healthy with 1 success
     st = {s["name"]: s for s in router.get_provider_status()}

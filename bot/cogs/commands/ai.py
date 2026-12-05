@@ -12,11 +12,13 @@
 # ║                                                                  ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
+import json 
 import os 
 import discord 
 import aiosqlite 
 from discord .ext import commands ,tasks 
 from discord.ui import LayoutView, TextDisplay, Separator, Container
+from utils.config import BRAND_NAME
 from utils.cv2 import CV2, build_container
 from utils.emoji import (
     ARROWRED,
@@ -45,6 +47,7 @@ from utils.emoji import (
     XYPHERLINKS,
     XYPHER_SEARCH,
     ZAI,
+    ZARROW,
     ZBOT,
     ZMODULE,
     ZROCKET,
