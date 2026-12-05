@@ -42,13 +42,20 @@ _CHANGELOG_VER_RE = re.compile(
     r"(?:what|which)\s+version\b|bot\s+version\b|your\s+version\b|version\s+of\s+(?:this\s+|the\s+)?bot)\b",
     re.IGNORECASE,
 )
+_CHANNEL_OP_RE = re.compile(
+    r"\b(?:create|make|add|new|clone|cloning|duplicate|duplicating|dupe|copy|copying|replicate|rename|move|delete|remove|edit)\b"
+    r".{0,40}\b(?:channel|channels|vc|voice|text|forum|stage|category|categories|here|this|it)\b"
+    r"|\b(?:channel|channels|category|categories)\b.{0,30}\b(?:create|make|clone|duplicate|copy|rename|move|delete)\b",
+    re.IGNORECASE,
+)
 
 # Lightweight intent-to-category router that slashes LLM token consumption by 65-90%
 # while still giving the model every tool it could possibly need for the user's request.
 _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "channels": (
         "channel", "channels", "text", "voice", "vc", "forum", "stage", "announcement",
-        "topic", "slowmode", "nsfw", "bitrate", "rename", "reorder", "clone", "sync",
+        "topic", "slowmode", "nsfw", "bitrate", "rename", "reorder", "clone", "cloning",
+        "duplicate", "duplicating", "dupe", "copy", "copying", "replicate", "sync",
         "create", "delete", "remove", "move", "setup", "set up", "build", "make", "add",
         "shop", "store", "gaming", "community", "support", "ticket", "welcome", "rules",
         "logs", "clan", "esports", "club", "study", "template", "server", "complete", "full",
@@ -56,7 +63,8 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     "categories": (
         "category", "categories", "section", "group", "layout", "reorganize", "organize",
         "setup", "set up", "build", "shop", "store", "gaming", "community", "clan",
-        "esports", "club", "study", "template", "complete", "full", "clone", "move", "rename",
+        "esports", "club", "study", "template", "complete", "full", "clone", "cloning",
+        "duplicate", "duplicating", "copy", "move", "rename",
     ),
     "roles": (
         "role", "roles", "staff", "admin", "mod", "moderator", "vip", "member", "rank",
@@ -203,8 +211,25 @@ class ToolRegistry:
         if _CHANGELOG_VER_RE.search(low):
             selected.add("utility")
             pinned.add("get_bot_version_and_changelog")
+        if _CHANNEL_OP_RE.search(low):
+            selected.add("channels")
+            pinned.update(
+                {
+                    "clone_channel",
+                    "create_channel",
+                    "bulk_create_channels",
+                    "edit_channel",
+                    "move_channel",
+                    "delete_channel",
+                }
+            )
+            if any(w in low for w in ("category", "categories", "layout")):
+                selected.add("categories")
+                pinned.update({"create_category", "clone_category_layout"})
         if "this channel" in low or "in here" in low:
-            selected.update({"messages", "permissions"})
+            selected.add("channels")
+            if not any(w in low for w in ("clone", "duplicate", "copy", "rename", "move", "replicate")):
+                selected.update({"messages", "permissions"})
 
         # Discord mentions (<#id>, <@&id>, <@id>) strongly signal server actions
         if "<#" in low:
@@ -257,7 +282,7 @@ class ToolRegistry:
                 recent_categories=recent_categories,
             )
 
-        schemas: List[Dict[str, Any]] = []
+        matched_tools: List[ToolDefinition] = []
         for tool in self._tools.values():
             if guild_config is not None:
                 if tool.name in guild_config.disabled_tools:
@@ -271,8 +296,30 @@ class ToolRegistry:
                 if tool.category not in selected_cats and tool.name not in pinned_names:
                     continue
 
-            schemas.append(tool.to_openai_schema(compact=compact))
-        return schemas
+            matched_tools.append(tool)
+
+        # Order intent-matched / mutating action tools BEFORE generic read-only inspection tools
+        # so downstream tool-limit compaction never drops the primary tools needed for the request.
+        if selected_cats is not None:
+            def _priority(t: ToolDefinition) -> Tuple[int, int]:
+                in_pinned_action = t.name in pinned_names and t.name not in _CORE_INSPECTION_TOOLS and t.mutating
+                in_selected_action = t.category in selected_cats and t.mutating
+                in_selected_read = t.category in selected_cats and t.category != "inspection"
+                if in_pinned_action:
+                    tier = 0
+                elif in_selected_action:
+                    tier = 1
+                elif in_selected_read:
+                    tier = 2
+                elif t.name in pinned_names and t.name not in _CORE_INSPECTION_TOOLS:
+                    tier = 3
+                else:
+                    tier = 4
+                return (tier, 0 if t.mutating else 1)
+
+            matched_tools.sort(key=_priority)
+
+        return [t.to_openai_schema(compact=compact) for t in matched_tools]
 
     def catalog(self) -> List[Dict[str, Any]]:
         """Return metadata catalog for dashboard UI & inspection."""

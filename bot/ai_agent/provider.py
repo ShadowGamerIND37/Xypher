@@ -613,7 +613,7 @@ class GroqProvider(LLMProvider):
                         current_model,
                     )
                     compact_msgs = self._compact_messages_for_token_limit(messages)
-                    compact_tools = tools[:8] if (tools and len(tools) > 8) else tools
+                    compact_tools = self._compact_tools_for_token_limit(tools, messages, max_tools=12)
                     try:
                         return await self._call_single_model(
                             url=url,
@@ -797,7 +797,7 @@ class GroqProvider(LLMProvider):
         system_msgs = [dict(m) for m in messages if m.get("role") == "system"]
         non_system = [dict(m) for m in messages if m.get("role") != "system"]
 
-        # Keep first system message trimmed, and only the most recent conversational turns
+        # Keep primary system prompt + compact live server snapshot so channel/guild IDs survive compaction
         compacted: List[Dict[str, Any]] = []
         if system_msgs:
             sys_m = system_msgs[0]
@@ -805,6 +805,12 @@ class GroqProvider(LLMProvider):
             if len(sc) > max_system_chars:
                 sys_m["content"] = sc[:max_system_chars] + "\n...[trimmed for token limit]"
             compacted.append(sys_m)
+        if len(system_msgs) > 1:
+            snap_m = system_msgs[1]
+            snap_c = str(snap_m.get("content") or "")
+            if len(snap_c) > 900:
+                snap_m["content"] = snap_c[:900] + "\n...[snapshot trimmed]"
+            compacted.append(snap_m)
 
         tail = non_system[-keep_recent:] if len(non_system) > keep_recent else non_system
         # Ensure we don't start with an orphaned tool message
@@ -818,6 +824,65 @@ class GroqProvider(LLMProvider):
             if isinstance(content, str) and len(content) > max_msg_chars:
                 m["content"] = content[:max_msg_chars] + "\n...[trimmed]"
             compacted.append(m)
+        return compacted
+
+    @staticmethod
+    def _compact_tools_for_token_limit(
+        tools: Optional[List[Dict[str, Any]]],
+        messages: List[Dict[str, Any]],
+        max_tools: int = 12,
+        max_desc_chars: int = 100,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """
+        Keep the most relevant tools for the user's latest request under HTTP 413 token limits.
+        Avoids blind prefix slicing (`tools[:8]`) that could drop mutating action tools like
+        `clone_channel` or `create_channel` behind read-only inspection tools.
+        """
+        if not tools:
+            return tools
+
+        # Extract keywords from the latest user prompt
+        latest_user = ""
+        for msg in reversed(messages):
+            if msg.get("role") == "user":
+                latest_user = str(msg.get("content") or "").lower()
+                break
+
+        stopwords = {
+            "the", "and", "for", "with", "this", "that", "from", "into", "your",
+            "you", "can", "please", "want", "need", "call", "called", "make",
+            "are", "was", "were", "have", "has", "not", "but", "all", "its",
+            "one", "two", "out", "now", "just", "here", "there", "then",
+        }
+        user_tokens = {
+            tok for tok in re.findall(r"[a-z0-9]+", latest_user)
+            if len(tok) >= 3 and tok not in stopwords
+        }
+        # Treat Discord channel mentions (<#id> or #name) as strong channel signal
+        if "#" in latest_user:
+            user_tokens.add("channel")
+        read_only_prefixes = ("get_", "list_", "inspect_", "find_", "check_")
+
+        def _score(item: Tuple[int, Dict[str, Any]]) -> Tuple[int, int, int]:
+            idx, schema = item
+            fn = schema.get("function") or {}
+            name = str(fn.get("name") or "").lower()
+            desc = str(fn.get("description") or "").lower()
+            name_tokens = {t for t in re.findall(r"[a-z0-9]+", name) if t not in stopwords}
+            desc_tokens = {t for t in re.findall(r"[a-z0-9]+", desc) if t not in stopwords}
+            overlap = len(user_tokens & name_tokens) * 3 + len(user_tokens & desc_tokens)
+            is_read_only = 1 if name.startswith(read_only_prefixes) else 0
+            # Higher overlap first, action tools ahead of read-only helpers, then original priority order
+            return (-overlap, is_read_only, idx)
+
+        ranked = [schema for _, schema in sorted(enumerate(tools), key=_score)][:max_tools]
+        compacted: List[Dict[str, Any]] = []
+        for schema in ranked:
+            fn = dict(schema.get("function") or {})
+            desc = str(fn.get("description") or "")
+            if len(desc) > max_desc_chars:
+                fn["description"] = desc[: max_desc_chars - 3].rstrip() + "..."
+            compacted.append({"type": schema.get("type", "function"), "function": fn})
         return compacted
 
     @staticmethod

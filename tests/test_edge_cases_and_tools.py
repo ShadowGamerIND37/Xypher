@@ -254,3 +254,85 @@ async def test_fetch_recent_messages_and_handle_instruction_kwargs():
             for kw in node.keywords:
                 assert kw.arg in valid_params, f"Invalid handle_instruction kwarg '{kw.arg}' at line {node.lineno}"
 
+
+@pytest.mark.asyncio
+async def test_channel_duplicate_and_create_tools_prioritized_and_preserved_on_413():
+    """
+    Regression test: duplicating/cloning/creating channels must ALWAYS expose `clone_channel`
+    and `create_channel` at high priority, preserve them during HTTP 413 tool compaction,
+    preserve the live guild snapshot during message compaction, and default `channel_id` to
+    the current channel when omitted.
+    """
+    from types import SimpleNamespace
+    from ai_agent.models import GuildAgentConfig, ToolContext
+    from ai_agent.provider import GroqProvider
+    from ai_agent.tool_registry import ToolRegistry
+    from ai_agent.tools import register_all_tools
+    from ai_agent.tools.channels import clone_channel
+
+    registry = register_all_tools(ToolRegistry())
+    cfg = GuildAgentConfig(guild_id=1)
+
+    for prompt in (
+        "duplicate this channel and rename it to vip-chat",
+        "copy #general and call it general-2",
+        "clone this channel",
+        "create a new channel called announcements",
+    ):
+        schemas = registry.get_openai_schemas(cfg, instruction=prompt, compact=True)
+        names = [s["function"]["name"] for s in schemas]
+        assert "clone_channel" in names, f"clone_channel missing for prompt: {prompt}"
+        assert "create_channel" in names, f"create_channel missing for prompt: {prompt}"
+        # Primary action tools must be ordered BEFORE generic core inspection tools
+        assert names.index("clone_channel") < names.index("get_server_info")
+        assert names.index("create_channel") < names.index("get_server_info")
+
+        # HTTP 413 compaction must preserve clone_channel & create_channel even on full tool lists
+        all_schemas = registry.get_openai_schemas(cfg, instruction=None, compact=True)
+        compacted = GroqProvider._compact_tools_for_token_limit(
+            all_schemas,
+            [{"role": "user", "content": prompt}],
+            max_tools=12,
+        )
+        compacted_names = [s["function"]["name"] for s in (compacted or [])]
+        assert "clone_channel" in compacted_names, f"413 compaction dropped clone_channel for: {prompt}"
+        assert "create_channel" in compacted_names, f"413 compaction dropped create_channel for: {prompt}"
+
+    # Message compaction must preserve both primary system prompt and live server snapshot
+    compacted_msgs = GroqProvider._compact_messages_for_token_limit(
+        [
+            {"role": "system", "content": "System rules"},
+            {"role": "system", "content": "Live Snapshot: Current channel #general (555)"},
+            {"role": "user", "content": "duplicate this channel"},
+        ]
+    )
+    sys_contents = [m["content"] for m in compacted_msgs if m["role"] == "system"]
+    assert len(sys_contents) == 2
+    assert "555" in sys_contents[1]
+
+    # clone_channel defaults channel_id to ctx.channel when omitted
+    cloned_ch = SimpleNamespace(
+        id=777,
+        name="vip-chat",
+        type=SimpleNamespace(name="text"),
+        category_id=None,
+        position=1,
+        topic=None,
+        nsfw=False,
+        slowmode_delay=0,
+    )
+
+    async def _fake_clone(name=None, reason=None):
+        cloned_ch.name = name or "general-clone"
+        return cloned_ch
+
+    guild = SimpleNamespace(id=999)
+    cur_ch = SimpleNamespace(id=555, name="general", guild=guild, clone=_fake_clone)
+    guild.get_channel = lambda cid: cur_ch if cid == 555 else None
+    ctx = ToolContext(bot=SimpleNamespace(), guild=guild, channel=cur_ch, author=SimpleNamespace(id=1))
+    res = await clone_channel(ctx, {"new_name": "vip-chat"})
+    assert res.success is True
+    assert res.data["name"] == "vip-chat"
+    assert res.target_ids == [777]
+
+
