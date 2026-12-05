@@ -13,7 +13,7 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
-from utils.emoji import ARROWRED, BOOST, CAST, GAMES, LEVEL_UP, LOADINGRED, LOCK, MESSAGE, MINECRAFT, MUSIC, NEW, PIN, SEED, STAR, SWORD, SYSTEM, THUNDER, TICKET, WIFI, ZAI, ZARROW, ZBAN, ZBOT, ZCIRCLE, ZCIRCLE_ALT1, ZCLOUD, ZCOUNTING, ZMODULE, ZPEOPLE, ZROCKET, ZSAFE, ZTADA, ZUNMUTE, ZWRENCH
+from utils.emoji import ARROWRED, BOOST, CAST, GAMES, LEVEL_UP, LOADINGRED, LOCK, MESSAGE, MINECRAFT, MUSIC, NEW, PIN, PREMIUM, SEED, STAR, SWORD, SYSTEM, THUNDER, TICKET, WIFI, ZAI, ZARROW, ZBAN, ZBOT, ZCIRCLE, ZCIRCLE_ALT1, ZCLOUD, ZCOUNTING, ZMODULE, ZPEOPLE, ZROCKET, ZSAFE, ZTADA, ZUNMUTE, ZWRENCH
 from discord.ext import commands
 from discord import app_commands, Interaction
 from difflib import get_close_matches
@@ -136,6 +136,7 @@ class HelpCommand(commands.HelpCommand):
               f" {ZTADA} `»` Giveaway\n"
               f" {TICKET} `»` Ticket {NEW}\n"
               f" {ZPEOPLE} `»` Invite Tracker {NEW}\n"
+              f" {PREMIUM} `»` Premium {NEW}\n"
     )
     
     embed.add_field(
@@ -251,6 +252,14 @@ class HelpCommand(commands.HelpCommand):
 
     if not check_ignore:
       await self.send_ignore_message(ctx, "command")
+      return
+
+    # Interactive Fynox-style Premium category help menu
+    if getattr(cog, "qualified_name", "").lower() in ("premium", "_premium"):
+      from cogs.commands.premium import PremiumHelpView
+      view = PremiumHelpView(ctx.author.id)
+      msg = await ctx.reply(embed=view.build_overview_embed(), view=view)
+      view.message = msg
       return
 
     entries = [(

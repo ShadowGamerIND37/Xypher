@@ -135,6 +135,15 @@ class EmbedEditorView(discord.ui.View):
     @discord.ui.button(label="Description", style=discord.ButtonStyle.green, row=0)
     async def edit_desc(self, inter, button):
         if desc := await self._prompt(inter, "Enter new description:"):
+            from utils.premium_db import get_limit
+            from utils.premium_tasks import build_perk_limit_embed
+            max_chars = await get_limit(self.ctx.guild.id, "ticket_panel_chars")
+            if len(desc) > max_chars:
+                await inter.followup.send(
+                    embed=build_perk_limit_embed("Ticket Panel Description Length", "2,000 chars", "4,000 chars"),
+                    ephemeral=True,
+                )
+                return
             self.embed_data["description"] = desc
             await self.message.edit(embed=self._create_preview_embed())
     
@@ -207,8 +216,15 @@ class CategoryConfigView(discord.ui.View):
 
     async def _add_category_flow(self, inter: discord.Interaction):
         await inter.response.defer()
-        if len(self.categories) >= MAX_CATEGORIES:
-            return await inter.followup.send(f"Max {MAX_CATEGORIES} categories reached.", ephemeral=True)
+        from utils.premium_db import get_limit
+        from utils.premium_tasks import build_perk_limit_embed
+
+        max_cats = await get_limit(self.ctx.guild.id, "ticket_categories")
+        if len(self.categories) >= max_cats:
+            return await inter.followup.send(
+                embed=build_perk_limit_embed("Ticket Categories", "10 categories", "25 categories"),
+                ephemeral=True,
+            )
 
         cat_name = await self._prompt(inter, "Please type the name for the new category (e.g., General Support).", followup=True)
         if not cat_name: return await inter.followup.send("Timed out.", ephemeral=True)
@@ -225,6 +241,13 @@ class CategoryConfigView(discord.ui.View):
             role_mentions = re.findall(r'<@&(\d+)>', role_input)
             for role_id_str in role_mentions:
                 role_ids.append(int(role_id_str))
+
+        max_pings = await get_limit(self.ctx.guild.id, "staff_pings")
+        if len(role_ids) > max_pings:
+            return await inter.followup.send(
+                embed=build_perk_limit_embed("Staff Ping Roles", "3 roles", "5 roles"),
+                ephemeral=True,
+            )
         
         self.categories.append({
             "name": cat_name, 
@@ -411,6 +434,14 @@ class TicketActionsView(discord.ui.View):
 
     @discord.ui.button(label="Claim", emoji=CLAIM_EMOJI, custom_id="t_claim", style=discord.ButtonStyle.primary)
     async def b_claim(self, i, b):
+        from utils.premium_db import get_limit
+        from utils.premium_tasks import build_perk_limit_embed
+
+        if not await get_limit(i.guild.id, "ticket_claim"):
+            return await i.response.send_message(
+                embed=build_perk_limit_embed("Claim / Unclaim Tickets", "Disabled", "Enabled"),
+                ephemeral=True,
+            )
         t = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
         if t['is_claimed']: return await i.response.send_message(f"This ticket is already claimed by <@{t['claimed_by_id']}>.", ephemeral=True)
         self.cog.db.execute("UPDATE open_tickets SET is_claimed=1, claimed_by_id=? WHERE channel_id=?", (i.user.id, self.ch_id))
@@ -447,6 +478,24 @@ class TicketActionsView(discord.ui.View):
         
         await i.channel.send(embed=closed_embed, view=ClosedTicketActionsView(self.cog, self.ch_id, self.cat_id))
         await i.message.edit(view=None)
+
+        # Premium perk: send close summary DM to ticket creator
+        try:
+            from utils.premium_db import get_limit
+            if creator and await get_limit(i.guild.id, "ticket_close_dm"):
+                await creator.send(
+                    embed=discord.Embed(
+                        title=f"Ticket Closed — {i.guild.name}",
+                        description=(
+                            f"Your ticket in **{i.guild.name}** (`{category_name}`) was closed by {i.user.mention}."
+                        ),
+                        color=EMBED_COLOR,
+                        timestamp=datetime.now(),
+                    )
+                )
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+
         await i.followup.send("Ticket successfully closed and archived.", ephemeral=True)
         self.stop()
 

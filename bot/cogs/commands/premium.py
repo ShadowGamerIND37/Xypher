@@ -1,0 +1,1695 @@
+# ╔══════════════════════════════════════════════════════════════════╗
+# ║                                                                  ║
+# ║   ░█▀▀░█▀█░█▀▄░█▀▀░█░█   ░█▀▄░█▀▀░█░█░█▀▀                     ║
+# ║   ░█░░░█░█░█░█░█▀▀░▄▀▄   ░█░█░█▀▀░▀▄▀░▀▀█                     ║
+# ║   ░▀▀▀░▀▀▀░▀▀░░▀▀▀░▀░▀   ░▀▀░░▀▀▀░░▀░░▀▀▀                     ║
+# ║                                                                  ║
+# ║            © 2026 ShadowGamerIND — All Rights Reserved              ║
+# ║                                                                  ║
+# ║   discord  ──  https://discord.gg/shadowgamerind                      ║
+# ║   youtube  ──  https://youtube.com/@ShadowGamerIND                   ║
+# ║   github   ──  https://github.com/ShadowGamerIND                        ║
+# ║                                                                  ║
+# ╚══════════════════════════════════════════════════════════════════╝
+
+"""
+Xypher Premium Cog — Full Fynox-style Server Premium & User Premium system.
+
+Commands (single hybrid group `/premium` = 1 top-level slash command):
+  Everyone:
+    - premium / prem (/premium status)
+    - premium perks (perk, benefits, features)
+    - premium redeem <code> (claim)
+    - premium activate (apply, use)
+    - premium help
+  Manage Server:
+    - premium profile (botprofile, customize, appearance)  [PREFIX ONLY]
+    - premium add <code>
+  Bot Owner (BOT_OWNER_IDS):
+    - premium add <user> <duration>
+    - premium create <user> <duration> (generate, gen)
+    - premium grant <user> <duration> (give)
+    - premium guilds (servers, pguilds)
+    - premium users (members, pusers)
+    - premium remove <user_or_server_id> (revoke, take)
+  User Premium:
+    - premium noprefix <on|off>  (plus `>noprefix on/off` hook in np.py)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import math
+import re
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
+
+import aiohttp
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from utils.config import (
+    BOT_OWNER_IDS,
+    BRAND_COLOR,
+    EMOJI_ARROW,
+    EMOJI_LOGO,
+    PERKS,
+    SUPPORT_URL,
+    VERSION,
+)
+from utils.emoji import (
+    CHECKMARK,
+    CROSS,
+    INFO,
+    LOCK,
+    NEXT_ALT1,
+    PREMIUM as EMOJI_PREMIUM,
+    STAR,
+    WARNING,
+    ZBACK,
+    ZSETTINGS,
+)
+from utils.premium_db import (
+    PremiumDatabase,
+    format_duration_label,
+    get_premium_db,
+    normalize_code,
+    parse_duration,
+)
+from utils.premium_tasks import (
+    PremiumExpiryRunner,
+    build_premium_embed,
+    patch_guild_bot_member,
+    reset_guild_bot_profile,
+    send_premium_log,
+)
+
+# Max image download size for bot avatar/banner updates (8 MB Discord cap)
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+ALLOWED_IMAGE_MIMES = {"image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"}
+SUCCESS_COLOR = 0x57F287
+ERROR_COLOR = 0xED4245
+WARN_COLOR = 0xFEE75C
+
+
+# ---------------------------------------------------------------------------
+# Help Command Documentation (exact Fynox detail structure & select menu order)
+# ---------------------------------------------------------------------------
+
+PREMIUM_HELP_ORDER = [
+    "premium",
+    "perks",
+    "profile",
+    "activate",
+    "redeem",
+    "add",
+    "create",
+    "grant",
+    "guilds",
+    "users",
+    "remove",
+]
+
+PREMIUM_HELP_DOCS: Dict[str, Dict[str, Any]] = {
+    "premium": {
+        "title": "premium",
+        "short": "View your slots and this server's Premium status.",
+        "description": "View your Premium slots, active servers, stacked plans, personal Premium status, and this server's Premium status.",
+        "usage": "`>premium` or `/premium status`",
+        "aliases": "`prem`",
+        "permission": "None",
+        "examples": ["`>premium`", "`/premium status`"],
+    },
+    "perks": {
+        "title": "premium perks",
+        "short": "See what Server & User Premium unlocks.",
+        "description": "View all free vs Premium limits and compare Server Premium with personal User Premium.",
+        "usage": "`>premium perks` or `/premium perks`",
+        "aliases": "`perk`, `benefits`, `features`",
+        "permission": "None",
+        "examples": ["`>premium perks`", "`/premium perks`"],
+    },
+    "profile": {
+        "title": "premium profile",
+        "short": "Customize the bot's nickname, avatar, and banner.",
+        "description": (
+            "Customize the bot's nickname, avatar, and banner in this server.\n"
+            "Prefix command only. Changing requires server Premium; resetting to default is always free."
+        ),
+        "usage": "`>premium profile`",
+        "aliases": "`botprofile`, `customize`, `appearance`",
+        "permission": "`Manage Server`",
+        "examples": ["`>premium profile`", "`>prem customize`"],
+    },
+    "activate": {
+        "title": "premium activate",
+        "short": "Apply one of your unused slots to this server.",
+        "description": "Apply one of your unused Server Premium slots to this server. Stacks automatically if this server already has Premium.",
+        "usage": "`>premium activate` or `/premium activate`",
+        "aliases": "`apply`, `use`",
+        "permission": "None (requires an unused slot)",
+        "examples": ["`>premium activate`", "`/premium activate`"],
+    },
+    "redeem": {
+        "title": "premium redeem",
+        "short": "Redeem a 16-digit server Premium code.",
+        "description": "Redeem a 16-digit Server Premium code into an unused slot on your account. Your prefix message is deleted immediately for privacy.",
+        "usage": "`>premium redeem <code>` or `/premium redeem <code>`",
+        "aliases": "`claim`",
+        "permission": "None",
+        "examples": ["`>premium redeem 1234-5678-9012-3456`", "`/premium redeem code:1234-5678-9012-3456`"],
+    },
+    "add": {
+        "title": "premium add",
+        "short": "Add a code to this server, or grant User Premium (Owner).",
+        "description": (
+            "**Manage Server:** Apply a 16-digit Server Premium code straight onto this server.\n"
+            "**Bot Owner:** Grant personal User Premium to a user across all servers (never creates a server slot)."
+        ),
+        "usage": "`>premium add <code>` or `>premium add <user> <duration>`",
+        "aliases": "None",
+        "permission": "`Manage Server` (for code) / `Bot Owner` (for user)",
+        "examples": [
+            "`>premium add 1234-5678-9012-3456`",
+            "`>premium add @User 30d`",
+            "`/premium add user:@User duration:permanent`",
+        ],
+    },
+    "create": {
+        "title": "premium create",
+        "short": "Generate a 16-digit Server Premium code and DM it.",
+        "description": "Generate a cryptographic 16-digit Server Premium code and DM it directly to the recipient. Never posted publicly.",
+        "usage": "`>premium create <user> <duration>` or `/premium create`",
+        "aliases": "`generate`, `gen`",
+        "permission": "`Bot Owner`",
+        "examples": ["`>premium create @User 3mo`", "`/premium create user:@User duration:1y`"],
+    },
+    "grant": {
+        "title": "premium grant",
+        "short": "Give a Server Premium slot directly to a user.",
+        "description": "Grant a Server Premium slot directly to a user without generating a code. For personal premium, use `premium add @user`.",
+        "usage": "`>premium grant <user> <duration>` or `/premium grant`",
+        "aliases": "`give`",
+        "permission": "`Bot Owner`",
+        "examples": ["`>premium grant @User 30d`", "`/premium grant user:@User duration:permanent`"],
+    },
+    "guilds": {
+        "title": "premium guilds",
+        "short": "List all servers with active Premium.",
+        "description": "Browse a paginated list of every server currently powered by Xypher Server Premium.",
+        "usage": "`>premium guilds` or `/premium guilds`",
+        "aliases": "`servers`, `pguilds`",
+        "permission": "`Bot Owner`",
+        "examples": ["`>premium guilds`", "`/premium guilds`"],
+    },
+    "users": {
+        "title": "premium users",
+        "short": "List all users holding Premium slots or personal Premium.",
+        "description": "Browse a paginated list of every user holding unused/active/stacked slots or personal User Premium.",
+        "usage": "`>premium users` or `/premium users`",
+        "aliases": "`members`, `pusers`",
+        "permission": "`Bot Owner`",
+        "examples": ["`>premium users`", "`/premium users`"],
+    },
+    "remove": {
+        "title": "premium remove",
+        "short": "Remove all of a user's Premium or a server's Premium.",
+        "description": (
+            "Remove all Premium slots and personal Premium from a user, or remove Premium from a server by ID.\n"
+            "Ask for confirmation before applying; automatically resets bot server profiles if a server loses Premium."
+        ),
+        "usage": "`>premium remove <user or server ID>` or `/premium remove <target>`",
+        "aliases": "`revoke`, `take`",
+        "permission": "`Bot Owner`",
+        "examples": ["`>premium remove @User`", "`>premium remove 123456789012345678`"],
+    },
+}
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _is_bot_owner(user_id: int) -> bool:
+    return int(user_id) in set(BOT_OWNER_IDS)
+
+
+def _error_embed(title: str, reason: str) -> discord.Embed:
+    desc = f"{CROSS} {reason}\n────────────────────────"
+    return build_premium_embed(title, desc, color=ERROR_COLOR)
+
+
+def _success_embed(title: str, body: str) -> discord.Embed:
+    return build_premium_embed(title, body, color=SUCCESS_COLOR)
+
+
+async def _send_reply(
+    ctx: commands.Context,
+    *,
+    embed: discord.Embed,
+    view: Optional[discord.ui.View] = None,
+    ephemeral: bool = False,
+) -> discord.Message:
+    kwargs: Dict[str, Any] = {"embed": embed}
+    if view is not None:
+        kwargs["view"] = view
+    if ctx.interaction is not None:
+        kwargs["ephemeral"] = ephemeral
+    return await ctx.send(**kwargs)
+
+
+async def _try_delete_message(msg: Optional[discord.Message]) -> None:
+    if msg is None:
+        return
+    try:
+        await msg.delete()
+    except (discord.Forbidden, discord.HTTPException):
+        pass
+
+
+async def _download_image_as_data_uri(url: str) -> Tuple[Optional[str], Optional[str]]:
+    """
+    Validate and download a direct PNG/JPG/GIF/WebP image URL, returning
+    ('data:<mime>;base64,<b64>', None) or (None, friendly_error_message).
+    """
+    parsed = urlparse((url or "").strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None, "Please provide a valid `http://` or `https://` direct image link (PNG, JPG, GIF, or WebP)."
+
+    timeout = aiohttp.ClientTimeout(total=15)
+    try:
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(url.strip(), allow_redirects=True) as resp:
+                if resp.status != 200:
+                    return None, f"Could not download that image (HTTP `{resp.status}`). Make sure it is a direct public image URL."
+                ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if ctype == "image/jpg":
+                    ctype = "image/jpeg"
+                if ctype not in ALLOWED_IMAGE_MIMES:
+                    return (
+                        None,
+                        f"That link returned `{ctype or 'unknown'}`, not an image. Use a direct **PNG, JPG, GIF, or WebP** link.",
+                    )
+                clen = resp.headers.get("Content-Length")
+                if clen and clen.isdigit() and int(clen) > MAX_IMAGE_BYTES:
+                    return None, "That image is larger than **8 MB**. Please choose a smaller image."
+                data = await resp.read()
+                if len(data) == 0:
+                    return None, "The image file was empty. Please provide a valid image link."
+                if len(data) > MAX_IMAGE_BYTES:
+                    return None, "That image is larger than **8 MB**. Please choose a smaller image."
+                encoded = base64.b64encode(data).decode("ascii")
+                return f"data:{ctype};base64,{encoded}", None
+    except asyncio.TimeoutError:
+        return None, "Timed out downloading that image. Please check the URL and try again."
+    except aiohttp.ClientError:
+        return None, "Could not reach that image URL. Double-check the link and try again."
+
+
+def _format_expiry(ts: Optional[int], style: str = "F") -> str:
+    if ts is None:
+        return "**Permanent**"
+    return f"<t:{int(ts)}:{style}>"
+
+
+# ---------------------------------------------------------------------------
+# Interactive Views (Strict Author-Locked interaction_check + Timeouts)
+# ---------------------------------------------------------------------------
+
+
+class AuthorLockedView(discord.ui.View):
+    """Base View ensuring only the command invoker can click buttons or menus."""
+
+    def __init__(self, author_id: int, timeout: Optional[float] = 60.0) -> None:
+        super().__init__(timeout=timeout)
+        self.author_id = int(author_id)
+        self.message: Optional[discord.Message] = None
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                embed=_error_embed("Not Your Menu", "Only the person who ran this command can use these controls."),
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def on_timeout(self) -> None:
+        for item in self.children:
+            if isinstance(item, (discord.ui.Button, discord.ui.Select)):
+                item.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+
+class PerksPaginationView(AuthorLockedView):
+    """Two-page Fynox-style Perks showcase: Page 1 Server Perks table, Page 2 Server vs User Premium."""
+
+    def __init__(self, author_id: int) -> None:
+        super().__init__(author_id=author_id, timeout=120.0)
+        self.page = 0
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        self.prev_btn.disabled = self.page == 0
+        self.next_btn.disabled = self.page == 1
+
+    def build_embed(self) -> discord.Embed:
+        if self.page == 0:
+            p = PERKS
+            desc = (
+                f"Upgrade your server with [Premium]({SUPPORT_URL}) to unlock higher limits & exclusive customization.\n"
+                "────────────────────────\n"
+                f"**Tickets & Support**\n"
+                f"{EMOJI_ARROW} **Ticket Panel Description:** `{p['ticket_panel_chars'][0]:,}` → **`{p['ticket_panel_chars'][1]:,}`** chars\n"
+                f"{EMOJI_ARROW} **Ticket Categories:** `{p['ticket_categories'][0]}` → **`{p['ticket_categories'][1]}`**\n"
+                f"{EMOJI_ARROW} **Staff Ping Roles:** `{p['staff_pings'][0]}` → **`{p['staff_pings'][1]}`**\n"
+                f"{EMOJI_ARROW} **Custom Ticket Channel Names:** Free `No` → **`Yes`**\n"
+                f"{EMOJI_ARROW} **Claim / Unclaim Tickets:** Free `No` → **`Yes`**\n"
+                f"{EMOJI_ARROW} **Close Ticket DM Summary:** Free `No` → **`Yes`**\n\n"
+                f"**Reminders, AI, Reviews & Customization**\n"
+                f"{EMOJI_ARROW} **Reminders per User:** `{p['reminders_per_user'][0]}` → **`{p['reminders_per_user'][1]}`**\n"
+                f"{EMOJI_ARROW} **Reminder Horizon:** `{p['reminder_days'][0]}` days → **`{p['reminder_days'][1]}`** days\n"
+                f"{EMOJI_ARROW} **AI Assistant Requests/Day:** `{p['ai_requests_per_day'][0]}` → **`{p['ai_requests_per_day'][1]:,}`**\n"
+                f"{EMOJI_ARROW} **AI Bulk Member Actions:** `{p['ai_bulk_members'][0]}` → **`{p['ai_bulk_members'][1]:,}`**\n"
+                f"{EMOJI_ARROW} **Review / Feedback Length:** `{p['review_chars'][0]}` → **`{p['review_chars'][1]:,}`** chars\n"
+                f"{EMOJI_ARROW} **Welcome / Leave Custom Images:** Free `No` → **`Yes`**\n"
+                f"{EMOJI_ARROW} **Custom Bot Profile (Nick/Avatar/Banner):** Free `No` → **`Yes`**"
+            )
+            return build_premium_embed(
+                "Premium Perks",
+                desc,
+                footer_extra=f"Xypher v{VERSION} • Premium Perks (Page 1/2)",
+            )
+
+        desc = (
+            f"Xypher offers **two separate [Premium]({SUPPORT_URL}) tiers** designed for communities and power users.\n"
+            "────────────────────────\n"
+            f"{EMOJI_PREMIUM} **Server Premium (16-digit Codes & Slots)**\n"
+            f"{EMOJI_ARROW} **How it works:** 1 slot powers 1 server. Duration starts when activated (`>premium activate`).\n"
+            f"{EMOJI_ARROW} **Stacking:** Activate another slot anytime — new plans queue right after the current end date.\n"
+            f"{EMOJI_ARROW} **Unlocks:** All server limits above + custom bot nickname, avatar & banner (`>premium profile`).\n\n"
+            f"{STAR} **User Premium (Personal — All Servers)**\n"
+            f"{EMOJI_ARROW} **How it works:** Follows *you* across every server you share with Xypher (never upgrades a server or creates a slot).\n"
+            f"{EMOJI_ARROW} **No-Prefix Mode:** Toggle `>premium noprefix on/off` or `>noprefix on/off`.\n"
+            f"{EMOJI_ARROW} **Music Perks:** Personal playlists, advanced audio filters & **250**-track queue anywhere.\n"
+            f"{EMOJI_ARROW} **Longer Reviews:** Up to **1,050**-character feedback reviews in any server."
+        )
+        return build_premium_embed(
+            "Server vs User Premium",
+            desc,
+            footer_extra=f"Xypher v{VERSION} • Premium Perks (Page 2/2)",
+        )
+
+    @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary, emoji=ZBACK)
+    async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page = max(0, self.page - 1)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary, emoji=NEXT_ALT1)
+    async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page = min(1, self.page + 1)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+
+class ActivateConfirmView(AuthorLockedView):
+    """Confirm / Cancel prompt (30s timeout) for activating a Server Premium slot."""
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        db: PremiumDatabase,
+        author: discord.abc.User,
+        guild: discord.Guild,
+        slot: Dict[str, Any],
+    ) -> None:
+        super().__init__(author_id=author.id, timeout=30.0)
+        self.bot = bot
+        self.db = db
+        self.author = author
+        self.guild = guild
+        self.slot = slot
+
+    @discord.ui.button(label="Confirm Activation", style=discord.ButtonStyle.success, emoji=CHECKMARK)
+    async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        for child in self.children:
+            child.disabled = True
+        res = await self.db.activate_slot(self.author.id, self.guild.id, slot_id=int(self.slot["id"]))
+        if not res["ok"]:
+            await interaction.response.edit_message(
+                embed=_error_embed("Activation Failed", res["message"]),
+                view=self,
+            )
+            self.stop()
+            return
+
+        exp_str = _format_expiry(res["expires_at"], "F")
+        action_note = (
+            "Stacked cleanly after the current plan!" if res["stacked"] else "Activated immediately on this server!"
+        )
+        embed = _success_embed(
+            "Premium Activated!",
+            f"{CHECKMARK} {action_note}\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Server:** `{self.guild.name}` (`{self.guild.id}`)\n"
+            f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}`\n"
+            f"{EMOJI_ARROW} **Active Until:** {exp_str}",
+        )
+        await interaction.response.edit_message(embed=embed, view=self)
+        self.stop()
+
+        # Notify server owner via DM (silently catch Forbidden)
+        if self.guild.owner and self.guild.owner.id != self.author.id:
+            try:
+                owner_dm = build_premium_embed(
+                    "Server Upgraded to Premium",
+                    f"**{self.author}** activated [Premium]({SUPPORT_URL}) on **{self.guild.name}**!\n"
+                    "────────────────────────\n"
+                    f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}`\n"
+                    f"{EMOJI_ARROW} **Active Until:** {exp_str}",
+                    color=SUCCESS_COLOR,
+                )
+                await self.guild.owner.send(embed=owner_dm)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+
+        await send_premium_log(
+            self.bot,
+            "Slot Activated",
+            [
+                f"{EMOJI_ARROW} **User:** `{self.author}` (`{self.author.id}`)",
+                f"{EMOJI_ARROW} **Server:** `{self.guild.name}` (`{self.guild.id}`)",
+                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` ({'Stacked' if res['stacked'] else 'Active'})",
+                f"{EMOJI_ARROW} **Until:** {exp_str}",
+            ],
+            color=SUCCESS_COLOR,
+        )
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.danger, emoji=CROSS)
+    async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        for child in self.children:
+            child.disabled = True
+        await interaction.response.edit_message(
+            embed=build_premium_embed(
+                "Activation Cancelled",
+                "No slot was used. Your unused [Premium]({0}) slot is still waiting.".format(SUPPORT_URL),
+                color=WARN_COLOR,
+            ),
+            view=self,
+        )
+        self.stop()
+
+
+class RemoveConfirmView(AuthorLockedView):
+    """Owner-only Confirm / Cancel prompt (30s timeout) for `premium remove`."""
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        db: PremiumDatabase,
+        owner: discord.abc.User,
+        target_kind: str,  # "guild" or "user"
+        target_id: int,
+        target_label: str,
+    ) -> None:
+        super().__init__(author_id=owner.id, timeout=30.0)
+        self.bot = bot
+        self.db = db
+        self.owner = owner
+        self.target_kind = target_kind
+        self.target_id = target_id
+        self.target_label = target_label
+
+    @discord.ui.button(label="Confirm Removal", style=discord.ButtonStyle.danger, emoji=CHECKMARK)
+    async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        for child in self.children:
+            child.disabled = True
+        await interaction.response.defer()
+
+        if self.target_kind == "guild":
+            res = await self.db.remove_guild(self.target_id)
+            if not res["ok"]:
+                await interaction.edit_original_response(
+                    embed=_error_embed("Nothing Removed", res["message"]),
+                    view=self,
+                )
+                self.stop()
+                return
+            await reset_guild_bot_profile(self.bot, self.target_id, db=self.db)
+            embed = _success_embed(
+                "Server Premium Removed",
+                f"{CHECKMARK} Removed [Premium]({SUPPORT_URL}) from **{self.target_label}** (`{self.target_id}`).\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} Limits reverted to free tier and bot server profile was reset.",
+            )
+            await interaction.edit_original_response(embed=embed, view=self)
+            await send_premium_log(
+                self.bot,
+                "Server Premium Revoked",
+                [
+                    f"{EMOJI_ARROW} **Owner:** `{self.owner}` (`{self.owner.id}`)",
+                    f"{EMOJI_ARROW} **Server:** `{self.target_label}` (`{self.target_id}`)",
+                ],
+                color=ERROR_COLOR,
+            )
+        else:
+            res = await self.db.remove_user_all(self.target_id)
+            if not res["ok"]:
+                await interaction.edit_original_response(
+                    embed=_error_embed("Nothing Removed", res["message"]),
+                    view=self,
+                )
+                self.stop()
+                return
+            for gid in res["lost_guilds"]:
+                await reset_guild_bot_profile(self.bot, gid, db=self.db)
+            embed = _success_embed(
+                "User Premium Removed",
+                f"{CHECKMARK} Revoked all [Premium]({SUPPORT_URL}) from **{self.target_label}** (`{self.target_id}`).\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} **Slots Revoked:** `{res['removed_slots']}`\n"
+                f"{EMOJI_ARROW} **Personal Premium Removed:** `{'Yes' if res['removed_user_premium'] else 'No'}`\n"
+                f"{EMOJI_ARROW} **Servers Affected:** `{len(res['lost_guilds'])}`",
+            )
+            await interaction.edit_original_response(embed=embed, view=self)
+            await send_premium_log(
+                self.bot,
+                "User Premium Revoked",
+                [
+                    f"{EMOJI_ARROW} **Owner:** `{self.owner}` (`{self.owner.id}`)",
+                    f"{EMOJI_ARROW} **User:** `{self.target_label}` (`{self.target_id}`)",
+                    f"{EMOJI_ARROW} **Slots Revoked:** `{res['removed_slots']}` | **Personal:** `{res['removed_user_premium']}`",
+                ],
+                color=ERROR_COLOR,
+            )
+        self.stop()
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary, emoji=CROSS)
+    async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        for child in self.children:
+            child.disabled = True
+        await interaction.response.edit_message(
+            embed=build_premium_embed("Removal Cancelled", "No changes were made.", color=WARN_COLOR),
+            view=self,
+        )
+        self.stop()
+
+
+class PaginatedListView(AuthorLockedView):
+    """Generic 10-items-per-page Prev/Next paginator for `premium guilds` and `premium users`."""
+
+    def __init__(
+        self,
+        author_id: int,
+        title: str,
+        items: List[str],
+        per_page: int = 10,
+    ) -> None:
+        super().__init__(author_id=author_id, timeout=120.0)
+        self.title = title
+        self.items = items
+        self.per_page = per_page
+        self.page = 0
+        self.total_pages = max(1, math.ceil(len(items) / per_page))
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        self.prev_btn.disabled = self.page <= 0
+        self.next_btn.disabled = self.page >= self.total_pages - 1
+
+    def build_embed(self) -> discord.Embed:
+        start = self.page * self.per_page
+        chunk = self.items[start : start + self.per_page]
+        body = (
+            "────────────────────────\n" + "\n".join(chunk)
+            if chunk
+            else "────────────────────────\nNo entries found."
+        )
+        return build_premium_embed(
+            self.title,
+            body,
+            footer_extra=f"Xypher v{VERSION} • Page {self.page + 1}/{self.total_pages} • Total: {len(self.items)}",
+            include_support_line=False,
+        )
+
+    @discord.ui.button(label="Previous", style=discord.ButtonStyle.secondary, emoji=ZBACK)
+    async def prev_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page = max(0, self.page - 1)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary, emoji=NEXT_ALT1)
+    async def next_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page = min(self.total_pages - 1, self.page + 1)
+        self._sync_buttons()
+        await interaction.response.edit_message(embed=self.build_embed(), view=self)
+
+
+class BotProfileView(AuthorLockedView):
+    """
+    Fynox-style Bot Profile customization panel (PREFIX ONLY command).
+    Buttons: [Nickname] [Avatar] [Banner]
+    Select:  Reset to default... (Nickname / Avatar / Banner / Everything)
+    """
+
+    def __init__(
+        self,
+        bot: commands.Bot,
+        db: PremiumDatabase,
+        ctx: commands.Context,
+        guild: discord.Guild,
+    ) -> None:
+        super().__init__(author_id=ctx.author.id, timeout=180.0)
+        self.bot = bot
+        self.db = db
+        self.ctx = ctx
+        self.guild = guild
+        self._busy = False
+
+    async def build_embed(self) -> discord.Embed:
+        prof = await self.db.get_bot_profile(self.guild.id)
+        me = self.guild.me
+        nick_display = prof["nickname"] or (me.nick if me and me.nick else None) or "`default`"
+        if nick_display != "`default`":
+            nick_display = f"`{nick_display}`"
+        avatar_display = "`custom image`" if prof["avatar_set"] else "`default`"
+        banner_display = "`custom image`" if prof["banner_set"] else "`default`"
+
+        desc = (
+            "Customize how **Xypher** looks in this server.\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Nickname:** {nick_display}\n"
+            f"{EMOJI_ARROW} **Avatar:** {avatar_display}\n"
+            f"{EMOJI_ARROW} **Banner:** {banner_display}"
+        )
+        embed = build_premium_embed(
+            "Bot Profile",
+            desc,
+            footer_extra=f"Xypher v{VERSION} • Only your server sees these changes",
+            include_support_line=False,
+        )
+        if me and me.display_avatar:
+            embed.set_thumbnail(url=me.display_avatar.url)
+        return embed
+
+    async def _require_server_premium(self, interaction: discord.Interaction) -> bool:
+        if await self.db.is_guild_premium(self.guild.id):
+            return True
+        embed = build_premium_embed(
+            "This Needs Premium",
+            f"Customizing the bot's server profile requires Server [Premium]({SUPPORT_URL}).\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Resetting to default is always free** using the menu below.\n"
+            f"{EMOJI_ARROW} Activate a slot with `>premium activate` or get [Premium]({SUPPORT_URL}) in our Support Server!",
+            color=WARN_COLOR,
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+        return False
+
+    async def _prompt_user_reply(
+        self,
+        interaction: discord.Interaction,
+        prompt_text: str,
+    ) -> Optional[str]:
+        if self._busy:
+            await interaction.response.send_message(
+                embed=_error_embed("Prompt Already Open", "Finish or type `cancel` on your current prompt first."),
+                ephemeral=True,
+            )
+            return None
+
+        self._busy = True
+        try:
+            await interaction.response.send_message(
+                embed=build_premium_embed(
+                    "Waiting For Input",
+                    f"{prompt_text}\n────────────────────────\n{EMOJI_ARROW} Reply in this channel within **60 seconds**, or type `cancel`.",
+                    include_support_line=False,
+                ),
+                ephemeral=True,
+            )
+
+            def check(msg: discord.Message) -> bool:
+                return msg.author.id == self.author_id and msg.channel.id == self.ctx.channel.id
+
+            try:
+                reply = await self.bot.wait_for("message", check=check, timeout=60.0)
+            except asyncio.TimeoutError:
+                await interaction.followup.send(
+                    embed=_error_embed("Timed Out", "No reply received within 60 seconds. Nothing was changed."),
+                    ephemeral=True,
+                )
+                return None
+
+            content = (reply.content or "").strip()
+            if not content and reply.attachments:
+                content = reply.attachments[0].url
+            await _try_delete_message(reply)
+            if content.lower() == "cancel":
+                await interaction.followup.send(
+                    embed=build_premium_embed("Cancelled", "Profile edit cancelled.", color=WARN_COLOR, include_support_line=False),
+                    ephemeral=True,
+                )
+                return None
+            return content
+        finally:
+            self._busy = False
+
+    @discord.ui.button(label="Nickname", style=discord.ButtonStyle.primary, row=0)
+    async def nick_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not await self._require_server_premium(interaction):
+            return
+        value = await self._prompt_user_reply(
+            interaction,
+            "Type the new **bot nickname** for this server (1–32 characters).",
+        )
+        if value is None:
+            return
+        if len(value) > 32:
+            await interaction.followup.send(
+                embed=_error_embed("Nickname Too Long", "Discord nicknames must be **32 characters or fewer**."),
+                ephemeral=True,
+            )
+            return
+        ok, err = await patch_guild_bot_member(self.bot, self.guild.id, nick=value)
+        if not ok:
+            await interaction.followup.send(embed=_error_embed("Update Failed", err or "Failed."), ephemeral=True)
+            return
+        await self.db.update_bot_profile(self.guild.id, nickname=value)
+        if self.message:
+            try:
+                await self.message.edit(embed=await self.build_embed(), view=self)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+        await interaction.followup.send(
+            embed=_success_embed("Nickname Updated", f"{CHECKMARK} Bot nickname set to `{value}`."),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="Avatar", style=discord.ButtonStyle.primary, row=0)
+    async def avatar_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not await self._require_server_premium(interaction):
+            return
+        url = await self._prompt_user_reply(
+            interaction,
+            "Paste a **direct image link** (PNG, JPG, GIF, or WebP) — or upload an image — for the server avatar.",
+        )
+        if url is None:
+            return
+        data_uri, err = await _download_image_as_data_uri(url)
+        if err or not data_uri:
+            await interaction.followup.send(embed=_error_embed("Invalid Image URL", err or "Invalid image."), ephemeral=True)
+            return
+        ok, patch_err = await patch_guild_bot_member(self.bot, self.guild.id, avatar_data_uri=data_uri)
+        if not ok:
+            await interaction.followup.send(embed=_error_embed("Update Failed", patch_err or "Failed."), ephemeral=True)
+            return
+        await self.db.update_bot_profile(self.guild.id, avatar_set=True)
+        if self.message:
+            try:
+                await self.message.edit(embed=await self.build_embed(), view=self)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+        await interaction.followup.send(
+            embed=_success_embed("Avatar Updated", f"{CHECKMARK} Per-server bot avatar updated!"),
+            ephemeral=True,
+        )
+
+    @discord.ui.button(label="Banner", style=discord.ButtonStyle.primary, row=0)
+    async def banner_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if not await self._require_server_premium(interaction):
+            return
+        url = await self._prompt_user_reply(
+            interaction,
+            "Paste a **direct image link** (PNG, JPG, GIF, or WebP) — or upload an image — for the server banner.",
+        )
+        if url is None:
+            return
+        data_uri, err = await _download_image_as_data_uri(url)
+        if err or not data_uri:
+            await interaction.followup.send(embed=_error_embed("Invalid Image URL", err or "Invalid image."), ephemeral=True)
+            return
+        ok, patch_err = await patch_guild_bot_member(self.bot, self.guild.id, banner_data_uri=data_uri)
+        if not ok:
+            await interaction.followup.send(embed=_error_embed("Update Failed", patch_err or "Failed."), ephemeral=True)
+            return
+        await self.db.update_bot_profile(self.guild.id, banner_set=True)
+        if self.message:
+            try:
+                await self.message.edit(embed=await self.build_embed(), view=self)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+        await interaction.followup.send(
+            embed=_success_embed("Banner Updated", f"{CHECKMARK} Per-server bot banner updated!"),
+            ephemeral=True,
+        )
+
+    @discord.ui.select(
+        placeholder="Reset to default...",
+        min_values=1,
+        max_values=1,
+        row=1,
+        options=[
+            discord.SelectOption(label="Reset Nickname", value="nickname", description="Restore default bot nickname"),
+            discord.SelectOption(label="Reset Avatar", value="avatar", description="Restore default bot avatar"),
+            discord.SelectOption(label="Reset Banner", value="banner", description="Restore default bot banner"),
+            discord.SelectOption(label="Reset Everything", value="everything", description="Restore nickname, avatar, and banner"),
+        ],
+    )
+    async def reset_select(self, interaction: discord.Interaction, select: discord.ui.Select) -> None:
+        # Resetting is ALWAYS free even without Premium!
+        choice = select.values[0]
+        await interaction.response.defer(ephemeral=True)
+        if choice == "nickname":
+            ok, err = await patch_guild_bot_member(self.bot, self.guild.id, nick=None)
+            if ok:
+                await self.db.update_bot_profile(self.guild.id, nickname=None)
+        elif choice == "avatar":
+            ok, err = await patch_guild_bot_member(self.bot, self.guild.id, avatar_data_uri=None)
+            if ok:
+                await self.db.update_bot_profile(self.guild.id, avatar_set=False)
+        elif choice == "banner":
+            ok, err = await patch_guild_bot_member(self.bot, self.guild.id, banner_data_uri=None)
+            if ok:
+                await self.db.update_bot_profile(self.guild.id, banner_set=False)
+        else:
+            ok, err = await patch_guild_bot_member(
+                self.bot, self.guild.id, nick=None, avatar_data_uri=None, banner_data_uri=None
+            )
+            if ok:
+                await self.db.reset_bot_profile_record(self.guild.id)
+
+        if not ok:
+            await interaction.followup.send(embed=_error_embed("Reset Failed", err or "Could not reset profile."), ephemeral=True)
+            return
+
+        if self.message:
+            try:
+                await self.message.edit(embed=await self.build_embed(), view=self)
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+        await interaction.followup.send(
+            embed=_success_embed("Profile Reset", f"{CHECKMARK} Reset **{choice}** back to default."),
+            ephemeral=True,
+        )
+
+
+class PremiumHelpSelect(discord.ui.Select):
+    def __init__(self) -> None:
+        options = [
+            discord.SelectOption(
+                label=PREMIUM_HELP_DOCS[key]["title"],
+                value=key,
+                description=PREMIUM_HELP_DOCS[key]["short"][:100],
+            )
+            for key in PREMIUM_HELP_ORDER
+        ]
+        super().__init__(placeholder="Select a command for details...", min_values=1, max_values=1, options=options)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        view: PremiumHelpView = self.view  # type: ignore[assignment]
+        key = self.values[0]
+        await interaction.response.edit_message(embed=view.build_command_embed(key), view=view)
+
+
+class PremiumHelpView(AuthorLockedView):
+    """Fynox-style Premium category Help menu with command detail cards & [Categories] button."""
+
+    def __init__(self, author_id: int) -> None:
+        super().__init__(author_id=author_id, timeout=120.0)
+        self.add_item(PremiumHelpSelect())
+
+    def build_overview_embed(self) -> discord.Embed:
+        lines = [
+            f"{EMOJI_ARROW} **`{PREMIUM_HELP_DOCS[k]['title']}`** — {PREMIUM_HELP_DOCS[k]['short']}"
+            for k in PREMIUM_HELP_ORDER
+        ]
+        desc = (
+            f"Manage Server & User [Premium]({SUPPORT_URL}) slots, perks, and per-server customization.\n"
+            "────────────────────────\n"
+            + "\n".join(lines)
+        )
+        return build_premium_embed(
+            "Premium Category",
+            desc,
+            footer_extra=f"Xypher v{VERSION} • Premium category",
+        )
+
+    def build_command_embed(self, key: str) -> discord.Embed:
+        doc = PREMIUM_HELP_DOCS[key]
+        examples_block = "\n".join(f"{EMOJI_ARROW} {ex}" for ex in doc["examples"])
+        desc = (
+            f"{doc['description']}\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Usage:** {doc['usage']}\n"
+            f"{EMOJI_ARROW} **Aliases:** {doc['aliases']}\n"
+            f"{EMOJI_ARROW} **Required Permission:** {doc['permission']}\n\n"
+            f"**Examples**\n{examples_block}"
+        )
+        return build_premium_embed(
+            doc["title"],
+            desc,
+            footer_extra=f"Xypher v{VERSION} • Premium category",
+        )
+
+    @discord.ui.button(label="Categories", style=discord.ButtonStyle.secondary, emoji=ZSETTINGS, row=1)
+    async def categories_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.edit_message(embed=self.build_overview_embed(), view=self)
+
+
+# ---------------------------------------------------------------------------
+# Main Premium Cog
+# ---------------------------------------------------------------------------
+
+
+class Premium(commands.Cog, name="Premium"):
+    """Complete Server Premium & User Premium management for Xypher."""
+
+    def __init__(self, bot: commands.Bot, db: Optional[PremiumDatabase] = None) -> None:
+        self.bot = bot
+        self.db = db or get_premium_db()
+        self.expiry_runner = PremiumExpiryRunner(bot, self.db)
+
+    async def cog_load(self) -> None:
+        await self.db.initialize()
+        self.expiry_runner.start()
+
+    async def cog_unload(self) -> None:
+        self.expiry_runner.stop()
+
+    # =======================================================================
+    # Single Hybrid Group `/premium` (uses ONLY 1 top-level slash command!)
+    # =======================================================================
+
+    @commands.hybrid_group(
+        name="premium",
+        aliases=["prem"],
+        fallback="status",
+        invoke_without_command=True,
+        description="View your Premium slots and this server's Premium status.",
+    )
+    async def premium(self, ctx: commands.Context) -> None:
+        """Show your slots, servers, personal User Premium, and current server status."""
+        ustatus = await self.db.get_user_status(ctx.author.id)
+        gstatus = await self.db.get_guild_status(ctx.guild.id) if ctx.guild else None
+
+        lines: List[str] = []
+
+        # 1) Current server status
+        if ctx.guild and gstatus:
+            if gstatus["active"]:
+                end_text = _format_expiry(gstatus["current_end"], "F")
+                stacked_n = len(gstatus["stacked_plans"])
+                stack_note = f" (`+{stacked_n}` stacked)" if stacked_n else ""
+                lines.append(f"{EMOJI_ARROW} **This Server ({ctx.guild.name}):** Active until {end_text}{stack_note}")
+                for idx, sp in enumerate(gstatus["stacked_plans"], start=1):
+                    lines.append(
+                        f"　↳ Stacked #{idx}: starts <t:{int(sp['start'])}:R> → {_format_expiry(sp.get('end'), 'R')}"
+                    )
+            else:
+                lines.append(f"{EMOJI_ARROW} **This Server ({ctx.guild.name}):** No [Premium]({SUPPORT_URL})")
+
+        # 2) User's own Server Premium slots
+        unused = ustatus["unused_slots"]
+        active = ustatus["active_slots"]
+        stacked = ustatus["stacked_slots"]
+        lines.append("")
+        lines.append(f"**Your Server Slots** (`{len(unused)}` unused • `{len(active)}` active • `{len(stacked)}` stacked)")
+        if unused:
+            dur_list = ", ".join(f"`{format_duration_label(s['duration_seconds'])}`" for s in unused[:6])
+            lines.append(f"{EMOJI_ARROW} **Unused Slots:** {dur_list} — run `/premium activate` in a server!")
+        for s in active[:5]:
+            gid = s["guild_id"]
+            g = self.bot.get_guild(gid) if gid else None
+            gname = g.name if g else f"Server `{gid}`"
+            lines.append(f"{EMOJI_ARROW} **Active on {gname}:** ends {_format_expiry(s['expires_at'], 'R')}")
+        for s in stacked[:5]:
+            gid = s["guild_id"]
+            g = self.bot.get_guild(gid) if gid else None
+            gname = g.name if g else f"Server `{gid}`"
+            lines.append(
+                f"{EMOJI_ARROW} **Stacked on {gname}:** starts <t:{int(s['activated_at'])}:R> → {_format_expiry(s['expires_at'], 'R')}"
+            )
+        if not unused and not active and not stacked:
+            lines.append(f"{EMOJI_ARROW} You have no Server [Premium]({SUPPORT_URL}) slots yet.")
+
+        # 3) Personal User Premium
+        up = ustatus["user_premium"]
+        lines.append("")
+        if up:
+            np_label = "ON" if up["noprefix_enabled"] else "OFF"
+            lines.append(
+                f"{STAR} **Personal User Premium:** Active until {_format_expiry(up['expires_at'], 'F')} • No-Prefix: `{np_label}`"
+            )
+        else:
+            lines.append(f"{EMOJI_ARROW} **Personal User Premium:** Not active")
+
+        embed = build_premium_embed(
+            "Premium Status",
+            "────────────────────────\n" + "\n".join(lines),
+        )
+        await _send_reply(ctx, embed=embed)
+
+    # -----------------------------------------------------------------------
+    # 2) premium perks
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="perks",
+        aliases=["perk", "benefits", "features"],
+        description="See everything Server Premium and User Premium unlock.",
+    )
+    async def premium_perks(self, ctx: commands.Context) -> None:
+        view = PerksPaginationView(ctx.author.id)
+        msg = await _send_reply(ctx, embed=view.build_embed(), view=view)
+        view.message = msg
+
+    # -----------------------------------------------------------------------
+    # 3) premium redeem <code>
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="redeem",
+        aliases=["claim"],
+        description="Redeem a 16-digit Server Premium code into an unused slot.",
+    )
+    @app_commands.describe(code="Your 16-digit Premium code (XXXX-XXXX-XXXX-XXXX)")
+    async def premium_redeem(self, ctx: commands.Context, code: str) -> None:
+        # Immediately delete prefix message so the secret code is never left in chat!
+        if ctx.interaction is None:
+            await _try_delete_message(ctx.message)
+
+        res = await self.db.redeem_code(ctx.author.id, code)
+        if not res["ok"]:
+            await _send_reply(ctx, embed=_error_embed("Could Not Redeem Code", res["message"]), ephemeral=True)
+            return
+
+        embed = _success_embed(
+            "Code Redeemed!",
+            f"{CHECKMARK} Your Server [Premium]({SUPPORT_URL}) code has been added as an unused slot.\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` (starts when you activate it)\n"
+            f"{EMOJI_ARROW} **Next Step:** Run `/premium activate` in the server you want to upgrade!",
+        )
+        await _send_reply(ctx, embed=embed, ephemeral=True)
+        await send_premium_log(
+            self.bot,
+            "Code Redeemed",
+            [
+                f"{EMOJI_ARROW} **User:** `{ctx.author}` (`{ctx.author.id}`)",
+                f"{EMOJI_ARROW} **Slot ID:** `#{res['slot_id']}` | **Duration:** `{res['duration_label']}`",
+            ],
+            color=SUCCESS_COLOR,
+        )
+
+    # -----------------------------------------------------------------------
+    # 4) premium activate
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="activate",
+        aliases=["apply", "use"],
+        description="Apply one of your unused Server Premium slots to this server.",
+    )
+    async def premium_activate(self, ctx: commands.Context) -> None:
+        if ctx.guild is None:
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Server Only", "Run `premium activate` inside the server you want to upgrade."),
+                ephemeral=True,
+            )
+            return
+
+        ustatus = await self.db.get_user_status(ctx.author.id)
+        if not ustatus["unused_slots"]:
+            await _send_reply(
+                ctx,
+                embed=_error_embed(
+                    "No Unused Slots",
+                    f"You don't have any unused [Premium]({SUPPORT_URL}) slots. Redeem a code with `/premium redeem <code>` first.",
+                ),
+                ephemeral=True,
+            )
+            return
+
+        slot = ustatus["unused_slots"][0]
+        gstatus = await self.db.get_guild_status(ctx.guild.id)
+        dur_label = format_duration_label(slot["duration_seconds"])
+        stack_note = (
+            f"This server already has Premium until {_format_expiry(gstatus['current_end'], 'F')} — your new `{dur_label}` plan will **stack** automatically."
+            if gstatus["active"]
+            else f"Your `{dur_label}` Server [Premium]({SUPPORT_URL}) timer will start immediately."
+        )
+        embed = build_premium_embed(
+            "Confirm Activation",
+            f"Activate your `{dur_label}` slot on **{ctx.guild.name}**?\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Server:** `{ctx.guild.name}` (`{ctx.guild.id}`)\n"
+            f"{EMOJI_ARROW} **Slot Duration:** `{dur_label}`\n"
+            f"{EMOJI_ARROW} **Note:** {stack_note}",
+        )
+        view = ActivateConfirmView(self.bot, self.db, ctx.author, ctx.guild, slot)
+        msg = await _send_reply(ctx, embed=embed, view=view)
+        view.message = msg
+
+    # -----------------------------------------------------------------------
+    # 5) premium profile  [PREFIX ONLY — Manage Server]
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="profile",
+        aliases=["botprofile", "customize", "appearance"],
+        with_app_command=False,
+        description="Customize the bot's nickname, avatar, and banner in this server (prefix only).",
+    )
+    async def premium_profile(self, ctx: commands.Context) -> None:
+        if ctx.guild is None:
+            await ctx.send(embed=_error_embed("Server Only", "Use `>premium profile` inside a server."))
+            return
+        if not (ctx.author.guild_permissions.manage_guild or _is_bot_owner(ctx.author.id)):
+            await ctx.send(
+                embed=_error_embed(
+                    "Missing Permission",
+                    "You need the **Manage Server** permission to customize the bot profile.",
+                )
+            )
+            return
+        view = BotProfileView(self.bot, self.db, ctx, ctx.guild)
+        embed = await view.build_embed()
+        msg = await ctx.send(embed=embed, view=view)
+        view.message = msg
+
+    # -----------------------------------------------------------------------
+    # 6 & 7) premium add  (Manage Server `<code>` OR Bot Owner `<user> <duration>`)
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="add",
+        description="Apply a server code (Manage Server) or grant User Premium (Bot Owner).",
+    )
+    @app_commands.describe(
+        user="Target user for personal User Premium (Bot Owner only)",
+        duration="Duration for User Premium, e.g. 30d, 3mo, 1y, permanent (Bot Owner only)",
+        code="16-digit Server Premium code to apply straight to this server (Manage Server)",
+    )
+    async def premium_add(
+        self,
+        ctx: commands.Context,
+        user: Optional[discord.User] = None,
+        duration: Optional[str] = None,
+        code: Optional[str] = None,
+    ) -> None:
+        # Prefix mode flexibility:
+        # `>premium add 1234-5678-9012-3456` -> discord.py fails converting `code` to discord.User if typed first,
+        # so we inspect raw prefix args cleanly when user is None or code is passed via positional!
+        raw_args: List[str] = []
+        if ctx.interaction is None and ctx.message and ctx.message.content:
+            parts = ctx.message.content.split()
+            # strip `<prefix>premium add` (first 2 tokens)
+            if len(parts) >= 3:
+                raw_args = parts[2:]
+
+        # Detect 16-digit code in prefix or slash mode
+        candidate_code = code
+        if candidate_code is None and len(raw_args) == 1 and normalize_code(raw_args[0]) is not None:
+            candidate_code = raw_args[0]
+
+        if candidate_code is not None:
+            # --- Mode A: Manage Server applies a 16-digit Server Premium code to THIS guild ---
+            if ctx.interaction is None:
+                await _try_delete_message(ctx.message)
+            if ctx.guild is None:
+                await _send_reply(
+                    ctx,
+                    embed=_error_embed("Server Only", "Run `premium add <code>` inside the server you want to upgrade."),
+                    ephemeral=True,
+                )
+                return
+            if not (ctx.author.guild_permissions.manage_guild or _is_bot_owner(ctx.author.id)):
+                await _send_reply(
+                    ctx,
+                    embed=_error_embed(
+                        "Missing Permission",
+                        "You need **Manage Server** to apply a code directly. Otherwise use `/premium redeem <code>`.",
+                    ),
+                    ephemeral=True,
+                )
+                return
+
+            res = await self.db.add_code_to_guild(ctx.author.id, ctx.guild.id, candidate_code)
+            if not res["ok"]:
+                await _send_reply(ctx, embed=_error_embed("Could Not Apply Code", res["message"]), ephemeral=True)
+                return
+
+            exp_str = _format_expiry(res["expires_at"], "F")
+            embed = _success_embed(
+                "Server Upgraded to Premium!",
+                f"{CHECKMARK} Code applied straight to **{ctx.guild.name}**!\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` ({'Stacked' if res['stacked'] else 'Active now'})\n"
+                f"{EMOJI_ARROW} **Active Until:** {exp_str}",
+            )
+            await _send_reply(ctx, embed=embed, ephemeral=True)
+            await send_premium_log(
+                self.bot,
+                "Server Code Added Directly",
+                [
+                    f"{EMOJI_ARROW} **By:** `{ctx.author}` (`{ctx.author.id}`)",
+                    f"{EMOJI_ARROW} **Server:** `{ctx.guild.name}` (`{ctx.guild.id}`)",
+                    f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` | **Until:** {exp_str}",
+                ],
+                color=SUCCESS_COLOR,
+            )
+            return
+
+        # --- Mode B: Bot Owner grants personal USER Premium (`premium add <user> <duration>`) ---
+        if not _is_bot_owner(ctx.author.id):
+            await _send_reply(
+                ctx,
+                embed=_error_embed(
+                    "Invalid Usage or Missing Permission",
+                    "To upgrade this server with a code, run `>premium add 1234-5678-9012-3456` (requires **Manage Server**).\n"
+                    "Granting personal User Premium is restricted to **Bot Owners**.",
+                ),
+                ephemeral=True,
+            )
+            return
+
+        if user is None or not duration:
+            await _send_reply(
+                ctx,
+                embed=_error_embed(
+                    "Missing Arguments",
+                    "Usage: `>premium add @User <duration>` (e.g. `30d`, `3mo`, `1y`, `permanent`) or `>premium add <code>`.",
+                ),
+                ephemeral=True,
+            )
+            return
+
+        dur_secs, err = parse_duration(duration)
+        if err:
+            await _send_reply(ctx, embed=_error_embed("Invalid Duration", err), ephemeral=True)
+            return
+
+        res = await self.db.add_user_premium(user.id, dur_secs, granted_by=ctx.author.id)
+        exp_str = _format_expiry(res["expires_at"], "F")
+        embed = _success_embed(
+            "User Premium Granted",
+            f"{STAR} Granted personal **User [Premium]({SUPPORT_URL})** to **{user}** (`{user.id}`).\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Scope:** Personal (follows user across every server; does NOT create a server slot)\n"
+            f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}`\n"
+            f"{EMOJI_ARROW} **Active Until:** {exp_str}\n"
+            f"{EMOJI_ARROW} **Perks:** No-Prefix (`>premium noprefix on/off`), playlists, music filters, 250 queue & 1,050-char reviews.",
+        )
+        await _send_reply(ctx, embed=embed)
+
+        # DM the user gracefully
+        try:
+            dm_embed = build_premium_embed(
+                "You Received User Premium!",
+                f"You now have personal **User [Premium]({SUPPORT_URL})** on Xypher!\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} **Active Until:** {exp_str}\n"
+                f"{EMOJI_ARROW} **No-Prefix Mode:** Enabled — toggle anytime with `/premium noprefix on/off`.",
+                color=SUCCESS_COLOR,
+            )
+            await user.send(embed=dm_embed)
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+
+        await send_premium_log(
+            self.bot,
+            "User Premium Granted",
+            [
+                f"{EMOJI_ARROW} **Owner:** `{ctx.author}` (`{ctx.author.id}`)",
+                f"{EMOJI_ARROW} **User:** `{user}` (`{user.id}`)",
+                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` | **Until:** {exp_str}",
+            ],
+            color=SUCCESS_COLOR,
+        )
+
+    @premium_add.error
+    async def premium_add_error(self, ctx: commands.Context, error: commands.CommandError) -> None:
+        # Handle prefix `>premium add 1234-5678-9012-3456` where discord.py tried converting 1st arg to discord.User!
+        orig = getattr(error, "original", error)
+        if isinstance(error, (commands.UserNotFound, commands.BadArgument)) and ctx.interaction is None:
+            parts = (ctx.message.content or "").split()
+            if len(parts) >= 3 and normalize_code(parts[2]) is not None:
+                await self.premium_add.callback(self, ctx, user=None, duration=None, code=parts[2])
+                return
+        await _send_reply(ctx, embed=_error_embed("Command Error", str(orig)), ephemeral=True)
+
+    # -----------------------------------------------------------------------
+    # 8) premium create <user> <duration>  [Bot Owner]
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="create",
+        aliases=["generate", "gen"],
+        description="Generate a 16-digit Server Premium code and DM it to a user (Bot Owner).",
+    )
+    @app_commands.describe(user="Recipient who will receive the code via DM", duration="e.g. 12h, 30d, 3mo, 1y, permanent")
+    async def premium_create(self, ctx: commands.Context, user: discord.User, duration: str) -> None:
+        if not _is_bot_owner(ctx.author.id):
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Owner Only", "Only **Bot Owners** can generate Premium codes."),
+                ephemeral=True,
+            )
+            return
+
+        dur_secs, err = parse_duration(duration)
+        if err:
+            await _send_reply(ctx, embed=_error_embed("Invalid Duration", err), ephemeral=True)
+            return
+
+        created = await self.db.create_code(ctx.author.id, user.id, dur_secs)
+        plain_code = created["code"]
+        dur_label = created["duration_label"]
+
+        # Exact Fynox "Premium Code" DM card
+        dm_embed = build_premium_embed(
+            "Premium Code",
+            f"You received a Xypher Server [Premium]({SUPPORT_URL}) code!\n"
+            "────────────────────────\n"
+            f"```\n{plain_code}\n```\n"
+            f"{EMOJI_ARROW} **Duration:** `{dur_label}`\n"
+            f"{EMOJI_ARROW} **Scope:** Server Premium (1 server slot)\n"
+            f"{EMOJI_ARROW} **How to use:** Run `/premium redeem {plain_code}` to save a slot, or `/premium add code:{plain_code}` inside your server.\n"
+            f"{WARNING} **Keep this code private!** Anyone with this code can redeem it.",
+            color=SUCCESS_COLOR,
+        )
+
+        dm_sent = False
+        try:
+            await user.send(embed=dm_embed)
+            dm_sent = True
+        except (discord.Forbidden, discord.HTTPException):
+            dm_sent = False
+
+        if dm_sent:
+            # NEVER show the secret code publicly in the channel!
+            confirm = _success_embed(
+                "Premium Code Sent",
+                f"{CHECKMARK} Generated a **`{dur_label}`** Server [Premium]({SUPPORT_URL}) code and DM'd it to **{user}** (`{user.id}`).\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} **Code ID:** `#{created['id']}`\n"
+                f"{EMOJI_ARROW} **Privacy:** Code hidden from public channel.",
+            )
+            await _send_reply(ctx, embed=confirm, ephemeral=True)
+        else:
+            # DMs closed -> NEVER post code publicly; deliver ONLY privately to owner!
+            private_embed = build_premium_embed(
+                "User DMs Closed — Private Delivery",
+                f"{WARNING} Could not DM **{user}** (`{user.id}`) because their DMs are closed.\n"
+                "────────────────────────\n"
+                f"```\n{plain_code}\n```\n"
+                f"{EMOJI_ARROW} **Duration:** `{dur_label}`\n"
+                f"{EMOJI_ARROW} Share this code with them privately. Nothing was posted in the channel.",
+                color=WARN_COLOR,
+            )
+            if ctx.interaction is not None:
+                await _send_reply(ctx, embed=private_embed, ephemeral=True)
+            else:
+                try:
+                    await ctx.author.send(embed=private_embed)
+                    await ctx.send(
+                        embed=build_premium_embed(
+                            "User DMs Closed",
+                            f"{WARNING} **{user}** has DMs closed, so I sent the code **privately to your DMs** instead.",
+                            color=WARN_COLOR,
+                        )
+                    )
+                except (discord.Forbidden, discord.HTTPException):
+                    await ctx.send(
+                        embed=_error_embed(
+                            "DMs Closed",
+                            f"Both **{user}** and your DMs are closed! Use `/premium create` (slash command) so I can hand you the code ephemerally without leaking it.",
+                        )
+                    )
+
+        await send_premium_log(
+            self.bot,
+            "Premium Code Created",
+            [
+                f"{EMOJI_ARROW} **Owner:** `{ctx.author}` (`{ctx.author.id}`)",
+                f"{EMOJI_ARROW} **Recipient:** `{user}` (`{user.id}`)",
+                f"{EMOJI_ARROW} **Duration:** `{dur_label}` | **Code ID:** `#{created['id']}` | **DM Sent:** `{dm_sent}`",
+            ],
+        )
+
+    # -----------------------------------------------------------------------
+    # 9) premium grant <user> <duration>  [Bot Owner]
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="grant",
+        aliases=["give"],
+        description="Grant a Server Premium slot directly to a user (Bot Owner).",
+    )
+    @app_commands.describe(user="User to receive a Server Premium slot", duration="e.g. 12h, 30d, 3mo, 1y, permanent")
+    async def premium_grant(self, ctx: commands.Context, user: discord.User, duration: str) -> None:
+        if not _is_bot_owner(ctx.author.id):
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Owner Only", "Only **Bot Owners** can grant Premium slots."),
+                ephemeral=True,
+            )
+            return
+
+        dur_secs, err = parse_duration(duration)
+        if err:
+            await _send_reply(ctx, embed=_error_embed("Invalid Duration", err), ephemeral=True)
+            return
+
+        res = await self.db.grant_slot(user.id, dur_secs)
+        dur_label = res["duration_label"]
+
+        dm_ok = False
+        try:
+            dm_embed = build_premium_embed(
+                "You Received a Premium Slot!",
+                f"You were granted a **`{dur_label}`** Server [Premium]({SUPPORT_URL}) slot on Xypher!\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} **How to activate:** Run `/premium activate` in the server you want to upgrade.",
+                color=SUCCESS_COLOR,
+            )
+            await user.send(embed=dm_embed)
+            dm_ok = True
+        except (discord.Forbidden, discord.HTTPException):
+            dm_ok = False
+
+        embed = _success_embed(
+            "Server Premium Slot Granted",
+            f"{CHECKMARK} Granted a **`{dur_label}`** Server [Premium]({SUPPORT_URL}) slot to **{user}** (`{user.id}`).\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} **Slot ID:** `#{res['slot_id']}` | **DM Notified:** `{'Yes' if dm_ok else 'No (DMs closed)'}`\n"
+            f"{INFO} *Tip: For personal User Premium (no-prefix & personal music perks), use `premium add @user <duration>`.*",
+        )
+        await _send_reply(ctx, embed=embed)
+        await send_premium_log(
+            self.bot,
+            "Server Slot Granted",
+            [
+                f"{EMOJI_ARROW} **Owner:** `{ctx.author}` (`{ctx.author.id}`)",
+                f"{EMOJI_ARROW} **User:** `{user}` (`{user.id}`)",
+                f"{EMOJI_ARROW} **Slot ID:** `#{res['slot_id']}` | **Duration:** `{dur_label}`",
+            ],
+            color=SUCCESS_COLOR,
+        )
+
+    # -----------------------------------------------------------------------
+    # 10) premium guilds  [Bot Owner]
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="guilds",
+        aliases=["servers", "pguilds"],
+        description="List all servers with active Premium (Bot Owner).",
+    )
+    async def premium_guilds(self, ctx: commands.Context) -> None:
+        if not _is_bot_owner(ctx.author.id):
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Owner Only", "Only **Bot Owners** can view all Premium servers."),
+                ephemeral=True,
+            )
+            return
+
+        rows = await self.db.list_guilds()
+        lines: List[str] = []
+        for idx, r in enumerate(rows, start=1):
+            gid = r["guild_id"]
+            g = self.bot.get_guild(gid)
+            gname = g.name if g else "Unknown Server"
+            stack_txt = f" • `+{r['stacked_count']}` stacked" if r["stacked_count"] else ""
+            lines.append(
+                f"{EMOJI_ARROW} **`{idx}.`** **{gname}** (`{gid}`) — {_format_expiry(r['current_end'], 'R')}{stack_txt}"
+            )
+        view = PaginatedListView(ctx.author.id, "Premium Servers", lines, per_page=10)
+        msg = await _send_reply(ctx, embed=view.build_embed(), view=view)
+        view.message = msg
+
+    # -----------------------------------------------------------------------
+    # 11) premium users  [Bot Owner]
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="users",
+        aliases=["members", "pusers"],
+        description="List all users holding Premium slots or personal Premium (Bot Owner).",
+    )
+    async def premium_users(self, ctx: commands.Context) -> None:
+        if not _is_bot_owner(ctx.author.id):
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Owner Only", "Only **Bot Owners** can view all Premium users."),
+                ephemeral=True,
+            )
+            return
+
+        rows = await self.db.list_users()
+        lines: List[str] = []
+        for idx, r in enumerate(rows, start=1):
+            uid = r["user_id"]
+            u = self.bot.get_user(uid)
+            uname = str(u) if u else f"<@{uid}>"
+            personal = (
+                f" • {STAR} Personal ({_format_expiry(r['user_expires_at'], 'R')})"
+                if r["user_premium"]
+                else ""
+            )
+            lines.append(
+                f"{EMOJI_ARROW} **`{idx}.`** **{uname}** (`{uid}`) — "
+                f"`{r['unused']}` unused / `{r['active']}` active / `{r['stacked']}` stacked{personal}"
+            )
+        view = PaginatedListView(ctx.author.id, "Premium Users", lines, per_page=10)
+        msg = await _send_reply(ctx, embed=view.build_embed(), view=view)
+        view.message = msg
+
+    # -----------------------------------------------------------------------
+    # 12) premium remove <user or server ID>  [Bot Owner]
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="remove",
+        aliases=["revoke", "take"],
+        description="Remove all Premium from a user or remove Premium from a server ID (Bot Owner).",
+    )
+    @app_commands.describe(target="User mention/ID or Server ID to revoke Premium from")
+    async def premium_remove(self, ctx: commands.Context, target: str) -> None:
+        if not _is_bot_owner(ctx.author.id):
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Owner Only", "Only **Bot Owners** can revoke Premium."),
+                ephemeral=True,
+            )
+            return
+
+        cleaned = re.sub(r"[<@!&>]", "", (target or "").strip())
+        if not cleaned.isdigit():
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Invalid Target", "Provide a valid **@User mention**, **User ID**, or **Server ID**."),
+                ephemeral=True,
+            )
+            return
+
+        tid = int(cleaned)
+        # Check whether tid matches an active guild first (unless it's a mention `<@...>`)
+        is_mention = target.strip().startswith("<@")
+        gstatus = await self.db.get_guild_status(tid) if not is_mention else {"active": False}
+        guild_obj = self.bot.get_guild(tid) if not is_mention else None
+
+        if gstatus["active"] or (guild_obj is not None and not is_mention):
+            kind = "guild"
+            label = guild_obj.name if guild_obj else f"Server {tid}"
+            summary = f"Remove all Server [Premium]({SUPPORT_URL}) plans from **{label}** (`{tid}`) and reset its custom bot profile?"
+        else:
+            kind = "user"
+            u = self.bot.get_user(tid)
+            label = str(u) if u else f"User {tid}"
+            summary = f"Remove **all Server Premium slots AND personal User Premium** from **{label}** (`{tid}`)?"
+
+        embed = build_premium_embed(
+            "Confirm Removal",
+            f"{WARNING} {summary}\n────────────────────────\n{EMOJI_ARROW} This action takes effect immediately.",
+            color=WARN_COLOR,
+        )
+        view = RemoveConfirmView(self.bot, self.db, ctx.author, kind, tid, label)
+        msg = await _send_reply(ctx, embed=embed, view=view)
+        view.message = msg
+
+    # -----------------------------------------------------------------------
+    # 13) premium noprefix <on|off>  [User Premium]
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="noprefix",
+        aliases=["np"],
+        description="Toggle personal No-Prefix mode on or off (User Premium).",
+    )
+    @app_commands.describe(mode="Turn personal No-Prefix mode on or off")
+    @app_commands.choices(
+        mode=[
+            app_commands.Choice(name="on", value="on"),
+            app_commands.Choice(name="off", value="off"),
+        ]
+    )
+    async def premium_noprefix(self, ctx: commands.Context, mode: str) -> None:
+        val = (mode or "").strip().lower()
+        if val not in ("on", "off"):
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Invalid Option", "Use `premium noprefix on` or `premium noprefix off`."),
+                ephemeral=True,
+            )
+            return
+
+        if not await self.db.is_user_premium(ctx.author.id):
+            await _send_reply(
+                ctx,
+                embed=_error_embed(
+                    "User Premium Required",
+                    f"Personal **No-Prefix Mode** requires **User [Premium]({SUPPORT_URL})**.",
+                ),
+                ephemeral=True,
+            )
+            return
+
+        enabled = val == "on"
+        await self.db.set_user_noprefix(ctx.author.id, enabled)
+        state = "**ENABLED**" if enabled else "**DISABLED**"
+        embed = _success_embed(
+            "No-Prefix Updated",
+            f"{CHECKMARK} Your personal No-Prefix mode is now {state}.\n"
+            "────────────────────────\n"
+            f"{EMOJI_ARROW} {'You can run commands without typing a prefix in any server!' if enabled else 'Commands now require the server prefix or @mention.'}",
+        )
+        await _send_reply(ctx, embed=embed, ephemeral=True)
+
+    # -----------------------------------------------------------------------
+    # Interactive Fynox-style Premium Help Command (`premium help`)
+    # -----------------------------------------------------------------------
+
+    @premium.command(
+        name="help",
+        description="Browse detailed help for every Premium command.",
+    )
+    async def premium_help(self, ctx: commands.Context) -> None:
+        view = PremiumHelpView(ctx.author.id)
+        msg = await _send_reply(ctx, embed=view.build_overview_embed(), view=view)
+        view.message = msg
+
+
+async def setup(bot: commands.Bot) -> None:
+    await bot.add_cog(Premium(bot))

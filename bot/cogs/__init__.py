@@ -22,6 +22,7 @@ from .commands.general import General
 from .commands.music import Music
 from .commands.groove_music import GrooveMusic
 from .commands.feedback import FeedbackCog
+from .commands.premium import Premium
 from .commands.automod import Automod
 from .commands.welcome import Welcomer
 from .commands.fun import Fun
@@ -134,6 +135,7 @@ from .xypher.encryption import _encrypt
 from .xypher.mc import _mc
 from .xypher.joindm import _joindm
 from .xypher.birth import _birth
+from .xypher.premium import _premium
 
 #########ANTINUKE#########
 
@@ -202,7 +204,7 @@ async def setup(bot: xypher):
         AntiChannelCreate, AntiChannelDelete, AntiChannelUpdate, AntiEveryone, AntiGuildUpdate,
         AntiIntegration, AntiKick, AntiPrune, AntiRoleCreate, AntiRoleDelete,
         AntiRoleUpdate, AntiWebhookUpdate, AntiWebhookCreate, 
-        AntiWebhookDelete, AntiSpam, AntiCaps, AntiLink, AntiInvite, AntiMassMention, Stats, Status, NoPrefix, FilterCog, GrooveMusic, FeedbackCog, AutoReaction, AutoReactListener, Ban, Unban, Mute, Unmute, Lock, Unlock, Hide, Unhide, Kick, Warn, Role, Message, Moderation, TopCheck, Snipe, Global, QR, VanityRoles, ReactionRoles, Messages, TranslateCog, FastGreet, Jail, inviteTracker,Counting,AI
+        AntiWebhookDelete, AntiSpam, AntiCaps, AntiLink, AntiInvite, AntiMassMention, Stats, Status, NoPrefix, FilterCog, GrooveMusic, FeedbackCog, Premium, AutoReaction, AutoReactListener, Ban, Unban, Mute, Unmute, Lock, Unlock, Hide, Unhide, Kick, Warn, Role, Message, Moderation, TopCheck, Snipe, Global, QR, VanityRoles, ReactionRoles, Messages, TranslateCog, FastGreet, Jail, inviteTracker,Counting,AI
     ]
 
 
@@ -211,6 +213,7 @@ async def setup(bot: xypher):
   await bot.add_cog(Music(bot))
   await bot.add_cog(GrooveMusic(bot))
   await bot.add_cog(FeedbackCog(bot))
+  await bot.add_cog(Premium(bot))
   await bot.add_cog(Automod(bot))
   await bot.add_cog(Welcomer(bot))
   await bot.add_cog(Fun(bot))
@@ -279,6 +282,7 @@ async def setup(bot: xypher):
   await bot.add_cog(_moderation(bot))
   await bot.add_cog(_music(bot))
   await bot.add_cog(_feedback(bot))
+  await bot.add_cog(_premium(bot))
   await bot.add_cog(_fun(bot))
   await bot.add_cog(_games(bot))
   await bot.add_cog(_ignore(bot))

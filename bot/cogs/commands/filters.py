@@ -320,6 +320,19 @@ class FilterCog(commands.Cog):
             await ctx.send(view=CV2(f"{CROSS} You need to be in the same voice channel as me."))
             return
 
+        # Premium perk: advanced music filters (Server OR User Premium); clearing is always free
+        if filter_name.strip().lower() not in ("clear", "reset", "off", "none"):
+            try:
+                from utils.premium_db import get_limit
+                from utils.premium_tasks import build_perk_limit_embed
+                if not await get_limit(ctx.guild.id, "music_filters", user_id=ctx.author.id):
+                    await ctx.send(
+                        embed=build_perk_limit_embed("Advanced Audio Filters", "Disabled", "Enabled (Server or User Premium)")
+                    )
+                    return
+            except Exception:
+                pass
+
         try:
             label = await self.set_guild_filter(ctx.guild.id, player, filter_name)
         except ValueError:

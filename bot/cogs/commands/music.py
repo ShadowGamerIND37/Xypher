@@ -494,6 +494,17 @@ class Music(commands.Cog):
             await ctx.send(view=CV2("No results found."))
             return
 
+        # Premium perk: music queue size (50 free -> 250 Server or User Premium)
+        try:
+            from utils.premium_db import get_limit
+            from utils.premium_tasks import build_perk_limit_embed
+            max_q = await get_limit(ctx.guild.id, "music_queue_size", user_id=ctx.author.id)
+            if len(vc.queue) >= max_q:
+                await ctx.send(embed=build_perk_limit_embed("Music Queue Size", "50 tracks", "250 tracks"))
+                return
+        except Exception:
+            pass
+
         if isinstance(tracks, wavelink.Playlist):
             for t in tracks.tracks:
                 t.extras = {"requester_id": ctx.author.id}
