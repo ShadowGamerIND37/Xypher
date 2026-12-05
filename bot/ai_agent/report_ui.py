@@ -43,7 +43,7 @@ from .emojis import (
     ZWARNING,
 )
 from .models import AgentResponse, ToolResult
-from .output_engine import format_ai_output
+from .output_engine import format_ai_output, paginate_markdown, split_plain_markdown
 from .security import redact_secrets
 
 
@@ -252,16 +252,21 @@ def build_result_embed(
         banner_lines.append(f"> {ZSAFE} Approved & executed by {getattr(approved_by, 'mention', str(approved_by))}")
 
     summary_body = format_ai_output((response.text or "").strip())
-    if len(summary_body) > 2200:
-        summary_body = summary_body[:2197].rstrip() + "..."
+    summary_pages = paginate_markdown(summary_body, page_limit=2300) if summary_body else []
+    first_summary = summary_pages[0] if summary_pages else ""
 
     description = "\n".join(banner_lines)
-    if summary_body:
-        description += f"\n\n{summary_body}"
+    if first_summary:
+        description += f"\n\n{first_summary}"
+    if len(summary_pages) > 1:
+        description += (
+            f"\n\n> {ZARROW} **Page 1 of {len(summary_pages)}** • "
+            f"*Full output continues on next page — press **Next ▶** or **Read All** below*"
+        )
 
     embed = discord.Embed(
         title=title_override or default_title,
-        description=description[:4000],
+        description=description[:4096],
         color=color,
         timestamp=discord.utils.utcnow(),
     )
@@ -392,6 +397,8 @@ def build_result_embed(
         )
 
     footer_parts = [f"Req: {response.request_id}"]
+    if len(summary_pages) > 1:
+        footer_parts.insert(0, f"Page 1/{len(summary_pages)}")
     if reversible_ops:
         footer_parts.append("Undo available below")
     if response.attachments:
@@ -399,6 +406,67 @@ def build_result_embed(
     footer_parts.append("Xypher AI V5")
     embed.set_footer(text=" • ".join(footer_parts))
     return embed
+
+
+def build_result_embeds(
+    response: AgentResponse,
+    guild: Any = None,
+    bot: Any = None,
+    title_override: Optional[str] = None,
+    approved_by: Optional[Any] = None,
+) -> List[discord.Embed]:
+    """
+    Zero-truncation multi-page version of `build_result_embed`:
+    - Page 1 is the rich Execution Report embed (banner, actions, telemetry, attachments, first summary page).
+    - Pages 2..N carry 100% of any remaining long text cleanly with balanced code blocks.
+    Returns [] for pure conversational chat so callers fall through to Output Engine V5.
+    """
+    first_embed = build_result_embed(
+        response=response,
+        guild=guild,
+        bot=bot,
+        title_override=title_override,
+        approved_by=approved_by,
+    )
+    if first_embed is None:
+        return []
+
+    summary_body = format_ai_output((response.text or "").strip())
+    if not summary_body:
+        return [first_embed]
+
+    # Page 1 already contains summary_pages[0] (page_limit=2300)
+    summary_pages = paginate_markdown(summary_body, page_limit=2300)
+    if len(summary_pages) <= 1:
+        return [first_embed]
+
+    # Re-paginate remaining text at generous 3300 chars/page for clean follow-up pages
+    remainder = "\n\n".join(summary_pages[1:])
+    # Re-use summary_pages[1:] directly to guarantee 100% exact continuity with zero overlap/loss
+    extra_pages = summary_pages[1:]
+    total = 1 + len(extra_pages)
+    embeds: List[discord.Embed] = [first_embed]
+    base_title = first_embed.title or f"{THUNDER} Xypher AI Agent • Execution Report"
+
+    for offset, page_text in enumerate(extra_pages, start=2):
+        desc = page_text
+        if offset < total:
+            banner = f"\n\n> {ZARROW} **Page {offset} of {total}** • *Continued on next page — press **Next ▶** below*"
+        else:
+            banner = f"\n\n> {TICK} **Page {offset} of {total}** • *End of report*"
+        if len(desc) + len(banner) <= 4096:
+            desc += banner
+
+        cont_embed = discord.Embed(
+            title=f"{base_title} ({offset}/{total})"[:256],
+            description=desc[:4096],
+            color=first_embed.color,
+            timestamp=discord.utils.utcnow(),
+        )
+        cont_embed.set_footer(text=f"Page {offset}/{total} • Req: {response.request_id} • Xypher AI V5")
+        embeds.append(cont_embed)
+
+    return embeds
 
 
 def build_steps_detail_embed(response: AgentResponse) -> discord.Embed:
@@ -504,6 +572,7 @@ class AgentReportView(discord.ui.View):
         requester_id: int,
         on_undo: Optional[Callable[[discord.Interaction, List[str]], Awaitable[Tuple[int, int, List[str]]]]] = None,
         on_rerun: Optional[Callable[[discord.Interaction, str], Awaitable[None]]] = None,
+        embeds: Optional[List[discord.Embed]] = None,
         timeout: float = 600.0,
     ):
         super().__init__(timeout=timeout)
@@ -511,9 +580,20 @@ class AgentReportView(discord.ui.View):
         self.requester_id = requester_id
         self.on_undo = on_undo
         self.on_rerun = on_rerun
+        self.embeds: List[discord.Embed] = list(embeds or [])
+        self.page_index: int = 0
         self.reversible_op_ids = collect_reversible_operation_ids(response.results)
         self.undone = False
         self.message: Optional[discord.Message] = None
+
+        # Row 0: Multi-page report navigation ONLY when report spans 2+ pages
+        if len(self.embeds) <= 1:
+            self.remove_item(self.prev_page_button)
+            self.remove_item(self.page_status_button)
+            self.remove_item(self.next_page_button)
+            self.remove_item(self.read_all_button)
+        else:
+            self._sync_page_buttons()
 
         # Configure Download ZIP / Media / Files button dynamically
         if not response.attachments:
@@ -542,6 +622,44 @@ class AgentReportView(discord.ui.View):
         if not response.instruction or self.on_rerun is None:
             self.remove_item(self.rerun_button)
 
+    def _sync_page_buttons(self) -> None:
+        self.prev_page_button.disabled = self.page_index <= 0
+        self.next_page_button.disabled = self.page_index >= len(self.embeds) - 1
+        self.page_status_button.label = f"{self.page_index + 1} / {len(self.embeds)}"
+
+    @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary, row=0)
+    async def prev_page_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page_index = max(0, self.page_index - 1)
+        self._sync_page_buttons()
+        await interaction.response.edit_message(embed=self.embeds[self.page_index], view=self)
+
+    @discord.ui.button(label="1 / 1", style=discord.ButtonStyle.secondary, disabled=True, row=0)
+    async def page_status_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        await interaction.response.defer()
+
+    @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary, row=0)
+    async def next_page_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.page_index = min(len(self.embeds) - 1, self.page_index + 1)
+        self._sync_page_buttons()
+        await interaction.response.edit_message(embed=self.embeds[self.page_index], view=self)
+
+    @discord.ui.button(label="Read All", style=discord.ButtonStyle.primary, emoji=_partial_emoji(ZAI), row=0)
+    async def read_all_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        full_text = format_ai_output(self.response.text or "(no summary)")
+        chunks = split_plain_markdown(full_text, limit=1900)
+        if len(chunks) <= 5:
+            await interaction.response.send_message(content=chunks[0], ephemeral=True)
+            for chunk in chunks[1:]:
+                await interaction.followup.send(content=chunk, ephemeral=True)
+        else:
+            payload = full_text.encode("utf-8")
+            dfile = discord.File(io.BytesIO(payload), filename=f"xypher_full_{self.response.request_id}.md")
+            await interaction.response.send_message(
+                content=f"{TICK} Full uncut report (`{len(full_text):,}` chars) attached:",
+                file=dfile,
+                ephemeral=True,
+            )
+
     def _is_authorized(self, interaction: discord.Interaction) -> bool:
         user = interaction.user
         if user.id == self.requester_id:
@@ -556,6 +674,7 @@ class AgentReportView(discord.ui.View):
         label="Download ZIP",
         style=discord.ButtonStyle.success,
         emoji=_partial_emoji(ZROCKET),
+        row=1,
     )
     async def download_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not self.response.attachments:
@@ -579,6 +698,7 @@ class AgentReportView(discord.ui.View):
         label="Inspect Steps",
         style=discord.ButtonStyle.secondary,
         emoji=_partial_emoji(INDEX),
+        row=1,
     )
     async def inspect_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         embed = build_steps_detail_embed(self.response)
@@ -588,6 +708,7 @@ class AgentReportView(discord.ui.View):
         label="Undo Changes",
         style=discord.ButtonStyle.danger,
         emoji=_partial_emoji(REWIND_ALT1),
+        row=1,
     )
     async def undo_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not self._is_authorized(interaction):
@@ -638,6 +759,7 @@ class AgentReportView(discord.ui.View):
         label="Export JSON",
         style=discord.ButtonStyle.secondary,
         emoji=_partial_emoji(CODEBASE),
+        row=2,
     )
     async def export_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not self._is_authorized(interaction):
@@ -658,6 +780,7 @@ class AgentReportView(discord.ui.View):
         label="Save .md",
         style=discord.ButtonStyle.secondary,
         emoji=_partial_emoji(SYSTEM),
+        row=2,
     )
     async def save_md_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         lines = [
@@ -692,6 +815,7 @@ class AgentReportView(discord.ui.View):
         label="Re-run",
         style=discord.ButtonStyle.primary,
         emoji=_partial_emoji(ZROCKET),
+        row=1,
     )
     async def rerun_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not self._is_authorized(interaction):
@@ -718,6 +842,7 @@ class AgentReportView(discord.ui.View):
         label="Dismiss",
         style=discord.ButtonStyle.secondary,
         emoji=_partial_emoji(DELETE_ALT1),
+        row=2,
     )
     async def dismiss_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not self._is_authorized(interaction):

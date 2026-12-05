@@ -47,7 +47,10 @@ from .output_engine import format_ai_output
 from .planner import PlanValidator
 from .release_info import AI_ENGINE_VERSION, BOT_FULL_VERSION
 from .provider import GroqProvider, LLMProvider, ProviderError, create_provider
-from .report_ui import build_result_embed as _build_rich_result_embed
+from .report_ui import (
+    build_result_embed as _build_rich_result_embed,
+    build_result_embeds as _build_rich_result_embeds,
+)
 from .security import GuildLockManager, IdempotencyGuard, SlidingWindowRateLimiter, redact_secrets
 from .tool_registry import ToolRegistry
 from .tools import register_all_tools
@@ -248,7 +251,7 @@ class XypherAgent:
                     tools=tools_schema if total_tool_calls < guild_config.max_tool_calls else None,
                     model=guild_config.model,
                     temperature=0.3,
-                    max_tokens=1536,
+                    max_tokens=4096,
                     timeout=min(45.0, remaining_timeout),
                 )
                 model_used = provider_msg.model or model_used
@@ -290,6 +293,45 @@ class XypherAgent:
                 final_text = provider_msg.content or self._synthesize_report(
                     executed_results, failed_results, skipped_results
                 )
+                # Automatic seamless continuation if the LLM hit its max_tokens ceiling mid-response!
+                cont_attempts = 0
+                cur_msg = provider_msg
+                while (
+                    (cur_msg.finish_reason or "").lower() == "length"
+                    and final_text
+                    and cont_attempts < 2
+                    and (time.monotonic() - start_time) < (guild_config.max_execution_seconds - 8.0)
+                ):
+                    cont_attempts += 1
+                    cont_messages = list(messages) + [
+                        {"role": "assistant", "content": final_text[-6000:]},
+                        {
+                            "role": "user",
+                            "content": (
+                                "Continue seamlessly from the exact character where your previous response stopped. "
+                                "Do not repeat any text already written."
+                            ),
+                        },
+                    ]
+                    try:
+                        cur_msg = await self.provider.chat_completion(
+                            messages=cont_messages,
+                            tools=None,
+                            model=guild_config.model,
+                            temperature=0.3,
+                            max_tokens=4096,
+                            timeout=min(40.0, max(8.0, guild_config.max_execution_seconds - (time.monotonic() - start_time))),
+                        )
+                        if isinstance(cur_msg.usage, dict):
+                            total_tokens_used += int(cur_msg.usage.get("total_tokens") or 0)
+                        extra_chunk = (cur_msg.content or "").strip("\r")
+                        if not extra_chunk.strip():
+                            break
+                        # Join seamlessly without injecting broken spacing inside words/code
+                        sep = "" if (final_text.endswith(("\n", " ", "`")) or extra_chunk.startswith(("\n", " ", ".", ",", ";", ":", ")"))) else "\n"
+                        final_text = f"{final_text}{sep}{extra_chunk}"
+                    except ProviderError:
+                        break
                 break
 
             # Append assistant tool-calling turn to message log
@@ -588,8 +630,24 @@ class XypherAgent:
             msgs.extend(extra_history[-10:])
         msgs.append({"role": "user", "content": instruction})
         try:
-            resp = await self.provider.chat_completion(messages=msgs, tools=None, temperature=0.7, max_tokens=1000)
-            return AgentResponse(text=resp.content or "I'm here to help!", request_id=request_id, model_used=resp.model, iterations=1)
+            resp = await self.provider.chat_completion(messages=msgs, tools=None, temperature=0.7, max_tokens=3072)
+            text = resp.content or "I'm here to help!"
+            if (resp.finish_reason or "").lower() == "length" and text:
+                try:
+                    cont = await self.provider.chat_completion(
+                        messages=msgs + [
+                            {"role": "assistant", "content": text[-5000:]},
+                            {"role": "user", "content": "Continue seamlessly from where you stopped without repeating anything."},
+                        ],
+                        tools=None,
+                        temperature=0.7,
+                        max_tokens=3072,
+                    )
+                    if cont.content:
+                        text = f"{text}\n{cont.content.lstrip()}"
+                except ProviderError:
+                    pass
+            return AgentResponse(text=text, request_id=request_id, model_used=resp.model, iterations=1)
         except ProviderError as exc:
             return AgentResponse(text=f"Sorry, AI provider error: {redact_secrets(str(exc))}", request_id=request_id, error=str(exc))
 
@@ -726,6 +784,23 @@ class XypherAgent:
     ) -> Optional[discord.Embed]:
         """Build a rich, interactive-ready Execution Report embed when tools ran (plain chat returns None)."""
         return _build_rich_result_embed(
+            response=response,
+            guild=guild,
+            bot=bot,
+            title_override=title_override,
+            approved_by=approved_by,
+        )
+
+    @staticmethod
+    def build_result_embeds(
+        response: AgentResponse,
+        guild: Any = None,
+        bot: Any = None,
+        title_override: Optional[str] = None,
+        approved_by: Optional[Any] = None,
+    ) -> List[discord.Embed]:
+        """Build zero-truncation multi-page Execution Report embeds when tools ran."""
+        return _build_rich_result_embeds(
             response=response,
             guild=guild,
             bot=bot,

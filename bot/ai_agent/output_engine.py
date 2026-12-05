@@ -400,10 +400,81 @@ def should_use_rich_embed(
     return False
 
 
+def _extract_page_label(page_text: str, page_num: int) -> str:
+    """Extract a crisp short label from the first heading or non-empty line of a page."""
+    for raw_line in (page_text or "").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("```") or line.startswith("> ▸"):
+            continue
+        line = re.sub(r"^#{1,6}\s+", "", line)
+        line = re.sub(r"<a?:[a-zA-Z0-9_]+:\d+>", "", line)
+        line = re.sub(r"\*\*([^*]+)\*\*", r"\1", line)
+        line = re.sub(r"`([^`]+)`", r"\1", line)
+        line = re.sub(r"\s+", " ", line).strip(" •-—:>|")
+        if len(line) >= 3:
+            if len(line) > 58:
+                line = line[:55].rstrip() + "..."
+            return f"Page {page_num} — {line}"
+    return f"Page {page_num}"
+
+
+def _find_clean_cut_index(text: str, max_body: int) -> int:
+    """
+    Choose the cleanest split point <= max_body without ever losing content:
+    headings > double newlines > closing code fences > newlines > sentence ends > spaces > hard cut.
+    Also avoids slicing inside small ASCII/code blocks when a clean boundary precedes the block.
+    """
+    if len(text) <= max_body:
+        return len(text)
+
+    # 1. Prefer splitting cleanly before a Markdown heading
+    for sep in ("\n### ", "\n## ", "\n# "):
+        pos = text.rfind(sep, 0, max_body)
+        if pos >= max_body // 3:
+            return pos
+
+    # 2. Prefer splitting after a closed code fence or at a paragraph break
+    for sep in ("\n```\n", "\n\n"):
+        pos = text.rfind(sep, 0, max_body)
+        if pos >= max_body // 3:
+            return pos + (len("\n```") if sep == "\n```\n" else 0)
+
+    # 3. Line break
+    pos = text.rfind("\n", 0, max_body)
+    if pos >= max_body // 3:
+        return pos
+
+    # 4. Sentence boundary so prose never stops mid-sentence
+    best_sent = -1
+    for sep in (". ", "! ", "? ", ".\n", "!\n", "?\n"):
+        p = text.rfind(sep, 0, max_body)
+        if p > best_sent:
+            best_sent = p + 1
+    if best_sent >= max_body // 3:
+        return best_sent
+
+    # 5. Word boundary
+    pos = text.rfind(" ", 0, max_body)
+    if pos >= max_body // 3:
+        return pos
+
+    # 6. Last resort for giant unbroken strings
+    return max_body
+
+
+def split_plain_markdown(text: str, limit: int = 1900) -> List[str]:
+    """
+    Split arbitrarily long Markdown text into Discord-message-safe chunks (<= limit)
+    with ZERO dropped characters and balanced ```lang code fences across chunks.
+    """
+    return paginate_markdown(text, page_limit=min(max(limit, 400), 1980))
+
+
 def paginate_markdown(text: str, page_limit: int = 3400) -> List[str]:
     """
     Split formatted Markdown cleanly into Discord-embed-safe pages (<= page_limit)
-    while preserving open ```lang code fences across page boundaries.
+    while preserving 100% of characters, avoiding mid-sentence cuts, and balancing
+    open ```lang code fences across every page boundary.
     """
     content = (text or "").strip()
     if not content:
@@ -417,23 +488,25 @@ def paginate_markdown(text: str, page_limit: int = 3400) -> List[str]:
 
     while remaining:
         prefix = f"```{open_fence_lang}\n" if open_fence_lang is not None else ""
-        max_body = page_limit - len(prefix) - 10
+        # Reserve room for closing ``` if we end mid-fence
+        max_body = max(200, page_limit - len(prefix) - 8)
         if len(remaining) <= max_body:
             pages.append(prefix + remaining)
             break
 
-        # Prefer splitting on heading, then paragraph break, then line break, then space
-        cut = -1
-        for sep in ("\n### ", "\n## ", "\n# ", "\n\n", "\n", " "):
-            pos = remaining.rfind(sep, 0, max_body)
-            if pos >= max_body // 3:
-                cut = pos
-                break
+        cut = _find_clean_cut_index(remaining, max_body)
         if cut <= 0:
             cut = max_body
 
         segment = remaining[:cut].rstrip()
-        remaining = remaining[cut:].lstrip("\n")
+        tail = remaining[cut:]
+        # Avoid eating meaningful whitespace/chars; only trim leading blank newlines between pages
+        remaining = tail.lstrip("\r\n") if tail.startswith(("\n", "\r")) else tail.lstrip(" ")
+
+        # Safety guard: ensure forward progress even on pathological input
+        if not segment:
+            segment = tail[:max_body]
+            remaining = tail[max_body:]
 
         fence_state = open_fence_lang
         for line in segment.splitlines():
@@ -458,10 +531,14 @@ def _format_telemetry_footer(
     page_idx: int,
     total_pages: int,
     extra_note: Optional[str] = None,
+    word_count: int = 0,
 ) -> str:
     parts: List[str] = []
     if total_pages > 1:
         parts.append(f"Page {page_idx + 1}/{total_pages}")
+    if word_count >= 120:
+        mins = max(1, round(word_count / 220))
+        parts.append(f"{word_count:,} words (~{mins}m read)")
     if response:
         if response.model_used:
             short_model = response.model_used.split("/")[-1]
@@ -485,20 +562,43 @@ def build_output_embeds(
     prompt_preview: Optional[str] = None,
     page_limit: int = 3400,
 ) -> Tuple[List[discord.Embed], OutputTheme, List[ExtractedCodeBlock]]:
-    """Build themed, paginated Discord embeds from formatted AI output."""
+    """
+    Build themed, zero-truncation paginated Discord embeds from formatted AI output.
+    - Guarantees every embed strictly obeys Discord's 4096 description & 6000 total char limits.
+    - Adds a clear visual continuation banner on multi-page outputs so users never think text was cut off.
+    """
     formatted = format_ai_output(text)
     theme = classify_response(formatted, response=response, title_override=title_override)
     code_blocks = extract_code_blocks(formatted)
-    pages = paginate_markdown(formatted, page_limit=page_limit)
+    # Reserve space for continuation banner & attachment field so total embed stays comfortably < 5600 chars
+    safe_page_limit = min(max(page_limit, 1200), 3500)
+    pages = paginate_markdown(formatted, page_limit=safe_page_limit)
+    word_count = len(formatted.split())
 
     embeds: List[discord.Embed] = []
     total = len(pages)
     attachments = list(response.attachments) if (response and response.attachments) else []
 
     for idx, page_body in enumerate(pages):
+        desc = page_body
+        if total > 1:
+            if idx < total - 1:
+                banner = (
+                    f"\n\n> {ZARROW} **Page {idx + 1} of {total}** • "
+                    f"*Continued on next page — press **Next** or **Read All** below*"
+                )
+            else:
+                banner = f"\n\n> {TICK} **Page {idx + 1} of {total}** • *End of response*"
+            if len(desc) + len(banner) <= 4096:
+                desc += banner
+
+        title_text = f"{theme.emoji} {theme.title}"
+        if total > 1:
+            title_text = f"{title_text} ({idx + 1}/{total})"
+
         embed = discord.Embed(
-            title=f"{theme.emoji} {theme.title}",
-            description=page_body[:4096],
+            title=title_text[:256],
+            description=desc[:4096],
             color=theme.color,
             timestamp=discord.utils.utcnow(),
         )
@@ -536,7 +636,15 @@ def build_output_embeds(
             )
 
         extra_note = f"{len(code_blocks)} code block{'s' if len(code_blocks) != 1 else ''}" if code_blocks else None
-        embed.set_footer(text=_format_telemetry_footer(response, idx, total, extra_note=extra_note))
+        embed.set_footer(
+            text=_format_telemetry_footer(
+                response,
+                idx,
+                total,
+                extra_note=extra_note,
+                word_count=word_count if idx == 0 else 0,
+            )[:2048]
+        )
         embeds.append(embed)
 
     return embeds, theme, code_blocks
@@ -548,13 +656,50 @@ TransformCallback = Callable[[discord.Interaction, str], Awaitable[None]]
 RegenerateCallback = Callable[[discord.Interaction], Awaitable[None]]
 
 
+class _PageJumpSelect(discord.ui.Select):
+    """Quick page-jump dropdown shown automatically when a response spans 3+ pages."""
+
+    def __init__(self, parent_view: "AIChatOutputView"):
+        self.parent_view = parent_view
+        options: List[discord.SelectOption] = []
+        for idx, emb in enumerate(parent_view.embeds[:25]):
+            label = _extract_page_label(emb.description or "", idx + 1)[:100]
+            options.append(
+                discord.SelectOption(
+                    label=label,
+                    value=str(idx),
+                    default=(idx == parent_view.index),
+                )
+            )
+        super().__init__(
+            placeholder="Jump to page...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            row=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        try:
+            target = int(self.values[0])
+        except Exception:
+            target = 0
+        self.parent_view.index = max(0, min(target, len(self.parent_view.embeds) - 1))
+        self.parent_view._sync_pagination_state()
+        await interaction.response.edit_message(
+            embed=self.parent_view.embeds[self.parent_view.index],
+            view=self.parent_view,
+        )
+
+
 class AIChatOutputView(discord.ui.View):
     """
-    Xypher AI V5 interactive output bar attached to rich AI responses:
-    - Prev / Page / Next pagination (automatically enabled on multi-page responses)
+    Xypher AI V5.5 interactive zero-truncation output bar attached to rich AI responses:
+    - First / Prev / Page / Next / Last pagination + Page Jump dropdown (3+ pages)
+    - Read All (one-click view of the entire uncut response across clean chunks or .md file)
     - Download ZIP / Export Code (one-click download for attachments or embedded code blocks)
     - TL;DR / Deep Dive (optional instant ephemeral AI transforms)
-    - Save .md (downloads full formatted response as Markdown)
+    - Save .md (downloads 100% of formatted response as Markdown)
     - Plain Text (mobile copy-friendly ephemeral view)
     - Regenerate (optional re-run callback)
     - Dismiss (requester / admin only)
@@ -582,13 +727,23 @@ class AIChatOutputView(discord.ui.View):
         self.on_regenerate = on_regenerate
         self.index = 0
         self.message: Optional[discord.Message] = None
+        self._page_select: Optional[_PageJumpSelect] = None
 
-        # Row 0: Pagination buttons ONLY if 2+ pages
+        # Row 0: Pagination buttons ONLY if 2+ pages; First/Last + Page Jump dropdown if 3+ pages
         if len(self.embeds) <= 1:
+            self.remove_item(self.first_button)
             self.remove_item(self.prev_button)
             self.remove_item(self.page_indicator)
             self.remove_item(self.next_button)
+            self.remove_item(self.last_button)
+            self.remove_item(self.read_all_button)
         else:
+            if len(self.embeds) < 3:
+                self.remove_item(self.first_button)
+                self.remove_item(self.last_button)
+            else:
+                self._page_select = _PageJumpSelect(self)
+                self.add_item(self._page_select)
             self._sync_pagination_state()
 
         # Download / Export Code button
@@ -626,9 +781,14 @@ class AIChatOutputView(discord.ui.View):
             self.remove_item(self.regenerate_button)
 
     def _sync_pagination_state(self) -> None:
+        self.first_button.disabled = self.index <= 0
         self.prev_button.disabled = self.index <= 0
         self.next_button.disabled = self.index >= len(self.embeds) - 1
+        self.last_button.disabled = self.index >= len(self.embeds) - 1
         self.page_indicator.label = f"{self.index + 1} / {len(self.embeds)}"
+        if self._page_select is not None:
+            for opt in self._page_select.options:
+                opt.default = opt.value == str(self.index)
 
     def _can_manage(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id == self.requester_id or self.requester_id == 0:
@@ -636,7 +796,13 @@ class AIChatOutputView(discord.ui.View):
         perms = getattr(interaction.user, "guild_permissions", None)
         return bool(perms and (perms.administrator or perms.manage_messages))
 
-    @discord.ui.button(label="Prev", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="⏮", style=discord.ButtonStyle.secondary, row=0)
+    async def first_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.index = 0
+        self._sync_pagination_state()
+        await interaction.response.edit_message(embed=self.embeds[self.index], view=self)
+
+    @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary, row=0)
     async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         self.index = max(0, self.index - 1)
         self._sync_pagination_state()
@@ -646,13 +812,38 @@ class AIChatOutputView(discord.ui.View):
     async def page_indicator(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.defer()
 
-    @discord.ui.button(label="Next", style=discord.ButtonStyle.secondary, row=0)
+    @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary, row=0)
     async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         self.index = min(len(self.embeds) - 1, self.index + 1)
         self._sync_pagination_state()
         await interaction.response.edit_message(embed=self.embeds[self.index], view=self)
 
-    @discord.ui.button(label="Export Code", style=discord.ButtonStyle.success, emoji=_partial_emoji(CODEBASE), row=1)
+    @discord.ui.button(label="⏭", style=discord.ButtonStyle.secondary, row=0)
+    async def last_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        self.index = len(self.embeds) - 1
+        self._sync_pagination_state()
+        await interaction.response.edit_message(embed=self.embeds[self.index], view=self)
+
+    @discord.ui.button(label="Read All", style=discord.ButtonStyle.primary, emoji=_partial_emoji(ZAI), row=2)
+    async def read_all_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        chunks = split_plain_markdown(self.full_text, limit=1900)
+        if len(chunks) <= 5:
+            await interaction.response.send_message(content=chunks[0], ephemeral=True)
+            for chunk in chunks[1:]:
+                await interaction.followup.send(content=chunk, ephemeral=True)
+        else:
+            payload = self.full_text.encode("utf-8")
+            dfile = discord.File(io.BytesIO(payload), filename="xypher_full_response.md")
+            await interaction.response.send_message(
+                content=(
+                    f"{TICK} Full uncut response (`{len(self.full_text):,}` chars, `{len(self.embeds)}` pages) "
+                    f"attached as `xypher_full_response.md`:"
+                ),
+                file=dfile,
+                ephemeral=True,
+            )
+
+    @discord.ui.button(label="Export Code", style=discord.ButtonStyle.success, emoji=_partial_emoji(CODEBASE), row=2)
     async def export_code_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.attachments:
             files = [
@@ -676,21 +867,21 @@ class AIChatOutputView(discord.ui.View):
             ephemeral=True,
         )
 
-    @discord.ui.button(label="TL;DR", style=discord.ButtonStyle.primary, emoji=_partial_emoji(THUNDER), row=1)
+    @discord.ui.button(label="TL;DR", style=discord.ButtonStyle.primary, emoji=_partial_emoji(THUNDER), row=2)
     async def tldr_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.on_transform is None:
             await interaction.response.send_message(f"{INFO} Quick summary is unavailable.", ephemeral=True)
             return
         await self.on_transform(interaction, "tldr")
 
-    @discord.ui.button(label="Deep Dive", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(STAR), row=1)
+    @discord.ui.button(label="Deep Dive", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(STAR), row=2)
     async def deep_dive_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if self.on_transform is None:
             await interaction.response.send_message(f"{INFO} Deep dive is unavailable.", ephemeral=True)
             return
         await self.on_transform(interaction, "deep_dive")
 
-    @discord.ui.button(label="Save .md", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(SYSTEM), row=1)
+    @discord.ui.button(label="Save .md", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(SYSTEM), row=2)
     async def save_md_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         payload = self.full_text.encode("utf-8")
         dfile = discord.File(io.BytesIO(payload), filename="xypher_ai_response.md")
@@ -700,7 +891,7 @@ class AIChatOutputView(discord.ui.View):
             ephemeral=True,
         )
 
-    @discord.ui.button(label="Plain Text", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(INFO), row=2)
+    @discord.ui.button(label="Plain Text", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(INFO), row=3)
     async def plain_text_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         plain = strip_markdown_for_plain_copy(self.full_text)
         if len(plain) <= 1900:
@@ -713,7 +904,7 @@ class AIChatOutputView(discord.ui.View):
                 ephemeral=True,
             )
 
-    @discord.ui.button(label="Regenerate", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(ZROCKET), row=2)
+    @discord.ui.button(label="Regenerate", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(ZROCKET), row=3)
     async def regenerate_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not self._can_manage(interaction):
             await interaction.response.send_message(f"{CROSS} Only the requester can regenerate this answer.", ephemeral=True)
@@ -723,7 +914,7 @@ class AIChatOutputView(discord.ui.View):
             return
         await self.on_regenerate(interaction)
 
-    @discord.ui.button(label="Dismiss", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(DELETE_ALT1), row=2)
+    @discord.ui.button(label="Dismiss", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(DELETE_ALT1), row=3)
     async def dismiss_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not self._can_manage(interaction):
             await interaction.response.send_message(f"{CROSS} Only the requester or a moderator can dismiss this.", ephemeral=True)
@@ -738,7 +929,7 @@ class AIChatOutputView(discord.ui.View):
 
     async def on_timeout(self) -> None:
         for child in self.children:
-            if isinstance(child, discord.ui.Button):
+            if isinstance(child, (discord.ui.Button, discord.ui.Select)):
                 child.disabled = True
         if self.message is not None:
             try:

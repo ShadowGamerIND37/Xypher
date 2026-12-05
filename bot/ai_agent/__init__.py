@@ -70,6 +70,7 @@ from .output_engine import (
     package_code_blocks_as_file,
     paginate_markdown,
     should_use_rich_embed,
+    split_plain_markdown,
     strip_markdown_for_plain_copy,
 )
 from .permissions import PermissionChecker
@@ -82,7 +83,7 @@ from .provider import (
     ProviderError,
     create_provider,
 )
-from .report_ui import AgentReportView, build_result_embed, build_steps_detail_embed
+from .report_ui import AgentReportView, build_result_embed, build_result_embeds, build_steps_detail_embed
 from .sandbox import DockerSandboxRunner, SandboxExecutionResult, SandboxPolicy, SandboxWorkspace
 from .tool_registry import ToolRegistry
 from .tools import register_all_tools
