@@ -260,6 +260,12 @@ class XypherAgent:
                         f"{ZWARNING} **AI Provider Rate Limit Reached**\n"
                         f"{redact_secrets(str(exc))}"
                     )
+                elif exc.status_code == 413:
+                    friendly_err = (
+                        f"{ZWARNING} **AI Prompt Exceeded Model Token Limit (HTTP 413)**\n"
+                        f"Your request or recent conversation history exceeded the active model's per-minute token cap. "
+                        f"Please try again in a few seconds or shorten the prompt."
+                    )
                 else:
                     friendly_err = f"Sorry, I couldn't reach the AI provider right now: {redact_secrets(str(exc))}"
                 return AgentResponse(

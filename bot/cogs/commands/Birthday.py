@@ -32,15 +32,47 @@ class CV2(LayoutView):
         self.add_item(build_container(*items))
 
 def read_db(filename):
-    """Read the JSON database file."""
-    if os.path.exists(filename):
-        with open(filename, 'r') as f:
-            return json.load(f)
-    return {}
+    """Read a JSON database file safely (handles UTF-8, UTF-8-BOM, UTF-16-BOM, and empty/corrupt files)."""
+    if not os.path.exists(filename):
+        return {}
+    try:
+        raw = open(filename, 'rb').read()
+    except OSError:
+        return {}
+    if not raw.strip():
+        return {}
+
+    text = None
+    # Detect UTF-16 BOM (0xFF 0xFE or 0xFE 0xFF) first so Windows-saved files don't crash UTF-8 decoding
+    encodings = ('utf-16', 'utf-8-sig', 'utf-8') if raw.startswith((b'\xff\xfe', b'\xfe\xff')) else ('utf-8-sig', 'utf-8', 'utf-16')
+    for enc in encodings:
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+
+    if not text or not text.strip():
+        write_db(filename, {})
+        return {}
+    try:
+        data = json.loads(text)
+        if not isinstance(data, dict):
+            return {}
+        # Auto-heal UTF-16/BOM files back to clean UTF-8 JSON on disk
+        if raw.startswith((b'\xff\xfe', b'\xfe\xff', b'\xef\xbb\xbf')):
+            write_db(filename, data)
+        return data
+    except json.JSONDecodeError:
+        write_db(filename, {})
+        return {}
 
 def write_db(filename, data):
-    """Write data to the JSON database file."""
-    with open(filename, 'w') as f:
+    """Write data cleanly as UTF-8 JSON."""
+    parent = os.path.dirname(filename)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(filename, 'w', encoding='utf-8') as f:
         json.dump(data, f, indent=4)
 
 class Birthdays(commands.Cog):
