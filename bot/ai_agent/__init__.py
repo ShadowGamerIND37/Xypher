@@ -40,6 +40,21 @@ from .models import (
     ToolDefinition,
     ToolResult,
 )
+from .output_engine import (
+    AIChatOutputView,
+    ExtractedCodeBlock,
+    OutputTheme,
+    build_output_embeds,
+    classify_response,
+    convert_markdown_tables,
+    extract_code_blocks,
+    format_ai_output,
+    humanize_latex_math,
+    package_code_blocks_as_file,
+    paginate_markdown,
+    should_use_rich_embed,
+    strip_markdown_for_plain_copy,
+)
 from .permissions import PermissionChecker
 from .planner import PlanValidator
 from .provider import (
@@ -86,6 +101,19 @@ __all__ = [
     "ApprovalManager",
     "ApprovalView",
     "AgentReportView",
+    "AIChatOutputView",
+    "ExtractedCodeBlock",
+    "OutputTheme",
+    "build_output_embeds",
+    "classify_response",
+    "convert_markdown_tables",
+    "extract_code_blocks",
+    "format_ai_output",
+    "humanize_latex_math",
+    "package_code_blocks_as_file",
+    "paginate_markdown",
+    "should_use_rich_embed",
+    "strip_markdown_for_plain_copy",
     "build_result_embed",
     "build_steps_detail_embed",
     "requires_confirmation",

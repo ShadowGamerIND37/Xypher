@@ -43,6 +43,7 @@ from .emojis import (
     ZWARNING,
 )
 from .models import AgentResponse, ToolResult
+from .output_engine import format_ai_output
 from .security import redact_secrets
 
 
@@ -250,7 +251,7 @@ def build_result_embed(
     if approved_by is not None:
         banner_lines.append(f"> {ZSAFE} Approved & executed by {getattr(approved_by, 'mention', str(approved_by))}")
 
-    summary_body = redact_secrets((response.text or "").strip())
+    summary_body = format_ai_output((response.text or "").strip())
     if len(summary_body) > 2200:
         summary_body = summary_body[:2197].rstrip() + "..."
 
@@ -272,7 +273,7 @@ def build_result_embed(
             bot_avatar = bot.user.display_avatar.url
         except Exception:
             bot_avatar = None
-    embed.set_author(name="Xypher AI V4", icon_url=bot_avatar)
+    embed.set_author(name="Xypher AI V5", icon_url=bot_avatar)
 
     if guild is not None and getattr(guild, "icon", None) is not None:
         try:
@@ -379,7 +380,7 @@ def build_result_embed(
         footer_parts.append("Undo available below")
     if response.attachments:
         footer_parts.append("Download button below")
-    footer_parts.append("Xypher AI V4")
+    footer_parts.append("Xypher AI V5")
     embed.set_footer(text=" • ".join(footer_parts))
     return embed
 
@@ -624,6 +625,40 @@ class AgentReportView(discord.ui.View):
         file = discord.File(io.BytesIO(data), filename=f"xypher_report_{self.response.request_id}.json")
         await interaction.response.send_message(
             content=f"{CODEBASE} Exported execution audit report for `{self.response.request_id}`:",
+            file=file,
+            ephemeral=True,
+        )
+
+    @discord.ui.button(
+        label="Save .md",
+        style=discord.ButtonStyle.secondary,
+        emoji=_partial_emoji(SYSTEM),
+    )
+    async def save_md_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        lines = [
+            f"# Xypher AI Execution Report (`{self.response.request_id}`)",
+            "",
+            f"- **Instruction:** {self.response.instruction or 'N/A'}",
+            f"- **Model:** `{self.response.model_used or 'auto'}`",
+            f"- **Elapsed:** `{self.response.elapsed_ms}ms`",
+            f"- **Tokens:** `{self.response.tokens_used}`",
+            "",
+            "## Response",
+            "",
+            format_ai_output(self.response.text or "(no summary)"),
+        ]
+        if self.response.results:
+            lines.extend(["", "## Completed Steps", ""])
+            for idx, r in enumerate(self.response.results, 1):
+                lines.append(f"{idx}. **{r.tool_name}** — {r.summary}")
+        if self.response.failed_steps:
+            lines.extend(["", "## Issues", ""])
+            for idx, r in enumerate(self.response.failed_steps, 1):
+                lines.append(f"{idx}. **{r.tool_name}** — {r.error or r.summary}")
+        payload = "\n".join(lines).encode("utf-8")
+        file = discord.File(io.BytesIO(payload), filename=f"xypher_report_{self.response.request_id}.md")
+        await interaction.response.send_message(
+            content=f"{TICK} Exported report as Markdown (`{len(payload) / 1024:.1f} KB`):",
             file=file,
             ephemeral=True,
         )
