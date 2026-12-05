@@ -565,7 +565,7 @@ class Music(commands.Cog):
                     if track_results:
                         await vc.queue.put_wait(track_results[0])
                         c += 1
-                        await ctx.message.add_reaction("✅")
+                        await ctx.message.add_reaction(TICK)
 
                 await ctx.send(view=CV2(f"{ZPLUS} Added **{c}** of **{playlist_length}** tracks from **playlist** **[{playlist_info['name']}](https://discord.gg/hp3Z8GZeef)** to the queue."))
                 await lmao.delete()
@@ -577,7 +577,7 @@ class Music(commands.Cog):
 
 
             elif type_ == "album":
-                await ctx.message.add_reaction("⌛")
+                await ctx.message.add_reaction(ICONLOAD)
                 album_id = re.search(SPOTIFY_ALBUM_REGEX, link).group(1)
                 album_info = await spotify_api.get(f"albums/{album_id}")
                 tracks = album_info.get("tracks", {}).get("items", [])
@@ -672,7 +672,7 @@ class Music(commands.Cog):
 
 
         view = CV2Embed(
-            title="🎶 Now Playing",
+            title=f"{MUSIC_ALT1} Now Playing",
             color=0x1DB954 if source_name == "Spotify" else 0xFF0000
         )
         view.add_field(name="Track", value=f"[{track.title}]({track.uri})", inline=False)

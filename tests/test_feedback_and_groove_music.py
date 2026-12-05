@@ -146,11 +146,13 @@ def test_feedback_formatting_and_validation():
     assert rating_color(2) == COLOR_POOR
     assert rating_color(1) == COLOR_POOR
 
-    assert format_stars(5) == "⭐⭐⭐⭐⭐"
-    assert format_stars(3) == "⭐⭐⭐☆☆"
-    assert format_stars(1) == "⭐☆☆☆☆"
-    assert format_stars(99) == "⭐⭐⭐⭐⭐"
-    assert format_stars(0) == "⭐☆☆☆☆"
+    star = _feedback_mod.STAR
+    empty = _feedback_mod.ZCIRCLE
+    assert format_stars(5) == star * 5
+    assert format_stars(3) == (star * 3) + (empty * 2)
+    assert format_stars(1) == star + (empty * 4)
+    assert format_stars(99) == star * 5
+    assert format_stars(0) == star + (empty * 4)
 
     assert rating_label(5) == "Outstanding"
     assert rating_label(1) == "Needs Work"
@@ -297,12 +299,13 @@ def test_groove_music_pure_helpers():
     assert format_duration(65_000) == "1:05"
     assert format_duration(3_661_000) == "1:01:01"
 
+    slider = _groove_mod.ZCIRCLE
     bar_start = build_progress_bar(0, 100_000, size=10)
     bar_mid = build_progress_bar(50_000, 100_000, size=10)
     bar_end = build_progress_bar(100_000, 100_000, size=10)
-    assert len(bar_start) == 10 and bar_start.startswith("🔘")
-    assert len(bar_mid) == 10 and "🔘" in bar_mid
-    assert len(bar_end) == 10 and bar_end.endswith("🔘")
+    assert bar_start.startswith(slider) and bar_start.count("▬") == 9
+    assert slider in bar_mid and bar_mid.count("▬") == 9
+    assert bar_end.endswith(slider) and bar_end.count("▬") == 9
 
     assert parse_duration_minutes("30m") == 30
     assert parse_duration_minutes("1h") == 60

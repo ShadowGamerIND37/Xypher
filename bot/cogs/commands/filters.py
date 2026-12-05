@@ -28,7 +28,16 @@ import wavelink
 
 from utils.Tools import blacklist_check, ignore_check
 from utils.cv2 import CV2, build_container
-from utils.emoji import CHECKMARK as CHECK_MARK, CROSS, MUSIC, SPARKLE as SPARKLES, WARNING, ZARROW
+from utils.emoji import (
+    CHECKMARK as CHECK_MARK,
+    CROSS,
+    DELETE_ALT1,
+    MUSIC_ALT1 as MUSIC,
+    TADAA as SPARKLES,
+    WARNING,
+    ZARROW,
+    ZSETTINGS,
+)
 
 # Preset metadata: key -> (Display Label, Description)
 FILTER_PRESETS: Dict[str, Tuple[str, str]] = {
@@ -216,12 +225,12 @@ class GrooveFilterView(ui.LayoutView):
         )
         self.select_menu.callback = self._on_select
 
-        reset_btn = ui.Button(label="Reset Filters", style=discord.ButtonStyle.danger)
+        reset_btn = ui.Button(label="Reset Filters", style=discord.ButtonStyle.danger, emoji=DELETE_ALT1)
         reset_btn.callback = self._on_reset
 
         display_active = FILTER_PRESETS.get(current_filter, ("None", ""))[0] if current_filter != "None" else "None"
         container = build_container(
-            ui.TextDisplay(f"### {MUSIC} Audio Filter Studio"),
+            ui.TextDisplay(f"### {ZSETTINGS} Audio Filter Studio"),
             ui.TextDisplay(
                 f"{ZARROW} **Active Filter:** `{display_active}`\n"
                 f"{ZARROW} Choose from **18 studio presets** below to transform playback in real time."

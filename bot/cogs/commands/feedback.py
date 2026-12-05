@@ -38,13 +38,20 @@ from utils.Tools import blacklist_check, ignore_check
 from utils.config import BRAND_NAME
 from utils.cv2 import CV2, build_container
 from utils.emoji import (
+    CHANNEL,
     CHECKMARK as CHECK_MARK,
     CROSS,
+    HEART3,
     HEART_EM,
     INFO,
-    SPARKLE as SPARKLES,
+    LOCK,
+    MESSAGE,
+    SKIP,
+    STAR,
+    TADAA,
     WARNING,
     ZARROW,
+    ZCIRCLE,
     ZSAFE,
 )
 
@@ -72,7 +79,7 @@ def rating_color(rating: int) -> int:
 
 def format_stars(rating: int) -> str:
     clamped = max(1, min(5, int(rating)))
-    return "⭐" * clamped + "☆" * (5 - clamped)
+    return (STAR * clamped) + (ZCIRCLE * (5 - clamped))
 
 
 def rating_label(rating: int) -> str:
@@ -264,7 +271,7 @@ def build_feedback_panel_view(cog: "FeedbackCog") -> ui.LayoutView:
     open_btn = ui.Button(
         label="Write Your Review",
         style=discord.ButtonStyle.primary,
-        emoji="✍️",
+        emoji=MESSAGE,
         custom_id="xypher:open_feedback_modal",
     )
 
@@ -274,7 +281,7 @@ def build_feedback_panel_view(cog: "FeedbackCog") -> ui.LayoutView:
     open_btn.callback = _on_open
 
     container = build_container(
-        ui.TextDisplay(f"## {SPARKLES} We Value Your Feedback"),
+        ui.TextDisplay(f"## {TADAA} We Value Your Feedback"),
         ui.TextDisplay(
             f"Have you used **{BRAND_NAME}** or our server services recently?\n"
             "Share your experience, rate us from **1 to 5 stars**, and optionally attach a screenshot!"
@@ -339,7 +346,7 @@ def build_feedback_card_view(
     leave_btn = ui.Button(
         label="Leave a Review Too",
         style=discord.ButtonStyle.secondary,
-        emoji="✍️",
+        emoji=MESSAGE,
         custom_id="xypher:open_feedback_modal",
     )
 
@@ -368,7 +375,7 @@ class SkipImageView(ui.LayoutView):
         skip_btn = ui.Button(
             label="Skip — Post Without Image",
             style=discord.ButtonStyle.secondary,
-            emoji="⏭️",
+            emoji=SKIP,
         )
         skip_btn.callback = self._on_skip
 
@@ -796,10 +803,10 @@ class FeedbackCog(commands.Cog, name="Feedback"):
         await ctx.send(
             view=CV2(
                 f"{ZSAFE} Feedback System Configured!",
-                f"{ZARROW} **Channel:** {target.mention}\n"
-                f"{ZARROW} **Channel Lock:** Enabled (`@everyone` read-only)\n"
-                f"{ZARROW} **Review Panel:** Posted & persistent across restarts\n"
-                f"{ZARROW} Users can click **Write Your Review** or run `/feedback` anytime!",
+                f"{CHANNEL} **Channel:** {target.mention}\n"
+                f"{LOCK} **Channel Lock:** Enabled (`@everyone` read-only)\n"
+                f"{HEART3} **Review Panel:** Posted & persistent across restarts\n"
+                f"{ZARROW} Users can click **Write Your Review** or run `/feedback submit` anytime!",
             )
         )
 
@@ -943,7 +950,7 @@ class FeedbackCog(commands.Cog, name="Feedback"):
             pct = (cnt / total) * 100 if total else 0
             filled = round((cnt / total) * 10) if total else 0
             bar = "█" * filled + "░" * (10 - filled)
-            bar_lines.append(f"`{star}★` `{bar}` **{cnt}** ({pct:.0f}%)")
+            bar_lines.append(f"`{star}`{STAR} `{bar}` **{cnt}** ({pct:.0f}%)")
 
         recent_lines = []
         for uname, r_val, rev in recent:
@@ -952,7 +959,7 @@ class FeedbackCog(commands.Cog, name="Feedback"):
 
         view = ui.LayoutView(timeout=None)
         container = build_container(
-            ui.TextDisplay(f"## {SPARKLES} {ctx.guild.name} — Feedback Stats"),
+            ui.TextDisplay(f"## {TADAA} {ctx.guild.name} — Feedback Stats"),
             ui.TextDisplay(
                 f"{ZARROW} **Average Rating:** `{avg:.2f} / 5.0` ({format_stars(round(avg))})\n"
                 f"{ZARROW} **Total Reviews:** `{total}`"
