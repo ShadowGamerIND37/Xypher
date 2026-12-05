@@ -1312,7 +1312,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
     # FAVOURITES COMMANDS (like, likeall, showliked, playliked, unlike)
     # =======================================================================
 
-    @commands.hybrid_command(name="like", help="Save the currently playing song to your Liked Songs.")
+    @commands.command(name="like", help="Save the currently playing song to your Liked Songs.")
     @blacklist_check()
     @ignore_check()
     async def like(self, ctx: commands.Context) -> None:
@@ -1342,7 +1342,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
                 view=CV2(f"{INFO} Already Liked", f"**{track.title}** is already in your Liked Songs!")
             )
 
-    @commands.hybrid_command(name="likeall", help="Save the current song and entire queue to your Liked Songs.")
+    @commands.command(name="likeall", help="Save the current song and entire queue to your Liked Songs.")
     @blacklist_check()
     @ignore_check()
     async def likeall(self, ctx: commands.Context) -> None:
@@ -1376,7 +1376,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             )
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="showliked",
         aliases=["liked", "favorites", "favs"],
         help="Browse your saved Liked Songs with interactive Play & Shuffle buttons.",
@@ -1395,12 +1395,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             return
         await ctx.send(view=LikedSongsView(self, ctx, tracks))
 
-    @commands.hybrid_command(
+    @commands.command(
         name="playliked",
         aliases=["pl"],
         help="Queue all of your Liked Songs (optionally shuffled).",
     )
-    @app_commands.describe(shuffle="Shuffle your liked songs before queuing")
     @blacklist_check()
     @ignore_check()
     async def playliked(self, ctx: commands.Context, shuffle: bool = False) -> None:
@@ -1408,7 +1407,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             await ctx.defer()
         await self._queue_liked_songs(ctx, shuffle=shuffle)
 
-    @commands.hybrid_command(name="unlike", help="Interactively remove songs from your Liked Songs.")
+    @commands.command(name="unlike", help="Interactively remove songs from your Liked Songs.")
     @blacklist_check()
     @ignore_check()
     async def unlike(self, ctx: commands.Context) -> None:
@@ -1422,12 +1421,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
     # CONFIG COMMANDS (247, source)
     # =======================================================================
 
-    @commands.hybrid_command(
+    @commands.command(
         name="247",
         aliases=["24/7", "alwayson"],
         help="Toggle 24/7 mode so the bot stays connected to your voice channel.",
     )
-    @app_commands.describe(mode="enable, disable, or leave blank to toggle")
     @commands.has_permissions(manage_guild=True)
     @blacklist_check()
     @ignore_check()
@@ -1471,17 +1469,10 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             )
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="source",
         aliases=["musicsource"],
         help="Set your preferred music search engine (YouTube Music, Spotify, SoundCloud, JioSaavn, etc.).",
-    )
-    @app_commands.describe(source="Preferred search engine")
-    @app_commands.choices(
-        source=[
-            app_commands.Choice(name=label, value=key)
-            for key, label in SOURCE_OPTIONS.items()
-        ]
     )
     @blacklist_check()
     @ignore_check()
@@ -1508,7 +1499,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
     # PRO PLAYBACK & QUEUE MANAGEMENT
     # =======================================================================
 
-    @commands.hybrid_command(
+    @commands.command(
         name="previous",
         aliases=["prev", "back"],
         help="Play the previously played track.",
@@ -1535,7 +1526,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             view=CV2(f"{MUSIC} Playing Previous Track", f"Now playing **[{prev_track.title}]({prev_track.uri})**.")
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="history",
         aliases=["mhistory"],
         help="Show the recently played tracks in this server.",
@@ -1561,12 +1552,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             )
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="forward",
         aliases=["fwd"],
         help="Fast-forward the current track by a number of seconds (default 10s).",
     )
-    @app_commands.describe(seconds="Seconds to fast-forward (default 10)")
     @blacklist_check()
     @ignore_check()
     async def forward(self, ctx: commands.Context, seconds: int = 10) -> None:
@@ -1587,12 +1577,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             )
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="rewind",
         aliases=["rwd"],
         help="Rewind the current track by a number of seconds (default 10s).",
     )
-    @app_commands.describe(seconds="Seconds to rewind (default 10)")
     @blacklist_check()
     @ignore_check()
     async def rewind(self, ctx: commands.Context, seconds: int = 10) -> None:
@@ -1613,7 +1602,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             )
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="forceskip",
         aliases=["fskip", "fs"],
         help="Force-skip the current track immediately.",
@@ -1629,12 +1618,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
         await player.skip(force=True)
         await ctx.send(view=CV2(f"{CHECK_MARK} Force Skipped", f"Skipped **{skipped.title}**."))
 
-    @commands.hybrid_command(
+    @commands.command(
         name="skipto",
         aliases=["jump"],
         help="Jump directly to a specific track position in the queue.",
     )
-    @app_commands.describe(position="1-based position in the queue")
     @blacklist_check()
     @ignore_check()
     async def skipto(self, ctx: commands.Context, position: int) -> None:
@@ -1654,12 +1642,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             view=CV2(f"{CHECK_MARK} Jumped to #{position}", f"Now playing **[{next_track.title}]({next_track.uri})**.")
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="move",
         aliases=["qmove", "mv"],
         help="Move a queued track from one position to another.",
     )
-    @app_commands.describe(from_pos="Current 1-based queue position", to_pos="Target 1-based queue position")
     @blacklist_check()
     @ignore_check()
     async def move_track(self, ctx: commands.Context, from_pos: int, to_pos: int) -> None:
@@ -1680,12 +1667,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             view=CV2(f"{CHECK_MARK} Track Moved", f"Moved **{track.title}** from `#{from_pos}` → `#{to_pos}`.")
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="remove",
         aliases=["qremove"],
         help="Remove a track at a specific position from the queue.",
     )
-    @app_commands.describe(position="1-based position of the track to remove")
     @blacklist_check()
     @ignore_check()
     async def remove_track(self, ctx: commands.Context, position: int) -> None:
@@ -1705,7 +1691,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             view=CV2(f"{CHECK_MARK} Track Removed", f"Removed `#{position}` **{removed.title}** from the queue.")
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="leavecleanup",
         aliases=["lc"],
         help="Remove queued tracks requested by users who have left the voice channel.",
@@ -1738,7 +1724,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             )
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="grab",
         aliases=["save"],
         help="Send the currently playing track details & link straight to your DMs.",
@@ -1791,12 +1777,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
                 ephemeral=bool(ctx.interaction),
             )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="sleep",
         aliases=["sleeptimer"],
         help="Set a sleep timer (e.g. 30m, 1h, 45m) or 'cancel' to disconnect automatically.",
     )
-    @app_commands.describe(duration="Duration like 30m, 1h, 45m (1-180 min) or 'cancel'")
     @blacklist_check()
     @ignore_check()
     async def sleep_timer(self, ctx: commands.Context, duration: str) -> None:
@@ -1861,12 +1846,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             )
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="speed",
         aliases=["tempo"],
         help="Adjust playback speed between 0.25x and 3.0x (leave empty to inspect).",
     )
-    @app_commands.describe(speed="Playback speed multiplier (0.25 - 3.0)")
     @blacklist_check()
     @ignore_check()
     async def speed(self, ctx: commands.Context, speed: Optional[float] = None) -> None:
@@ -1895,7 +1879,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
         self.playback_speeds[ctx.guild.id] = speed
         await ctx.send(view=CV2(f"{CHECK_MARK} Playback Speed Updated", f"Set playback speed to **`{speed:.2f}x`**."))
 
-    @commands.hybrid_command(
+    @commands.command(
         name="forcefix",
         aliases=["mfix"],
         help="Force-reset a stuck music player and reconnect cleanly to your voice channel.",
@@ -1942,12 +1926,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
     # DISCOVERY & LYRICS (lyrics, artistradio, mood, similar)
     # =======================================================================
 
-    @commands.hybrid_command(
+    @commands.command(
         name="lyrics",
         aliases=["ly"],
         help="Fetch paginated & live-synced lyrics for the current song or any search query.",
     )
-    @app_commands.describe(query="Optional song name (defaults to currently playing track)")
     @blacklist_check()
     @ignore_check()
     async def lyrics(self, ctx: commands.Context, *, query: Optional[str] = None) -> None:
@@ -1990,12 +1973,11 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
         msg = await ctx.send(view=view)
         view.message = msg
 
-    @commands.hybrid_command(
+    @commands.command(
         name="artistradio",
         aliases=["radio"],
         help="Start a radio station based on an artist and similar artists.",
     )
-    @app_commands.describe(artist="Artist name to build a radio station around")
     @blacklist_check()
     @ignore_check()
     async def artistradio(self, ctx: commands.Context, *, artist: str) -> None:
@@ -2044,7 +2026,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             )
         )
 
-    @commands.hybrid_command(
+    @commands.command(
         name="mood",
         aliases=["vibe", "genre"],
         help="Launch an interactive Region & Mood music station.",
@@ -2057,7 +2039,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             return
         await ctx.send(view=MoodStationView(self, ctx))
 
-    @commands.hybrid_command(
+    @commands.command(
         name="similar",
         aliases=["sim", "related"],
         help="Discover tracks similar to the currently playing song and add them to the queue.",
@@ -2081,6 +2063,191 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             await ctx.send(view=CV2(f"{CROSS} No similar tracks found right now."))
             return
         await ctx.send(view=SimilarTracksView(self, ctx, filtered))
+
+
+
+    # =======================================================================
+    # UNIFIED /groove SLASH COMMAND HUB (1 global slash slot, 24 subcommands)
+    # =======================================================================
+
+    @commands.hybrid_group(
+        name="groove",
+        invoke_without_command=True,
+        help="Groove Music Suite hub: liked songs, 24/7, source, lyrics, mood, radio & pro controls.",
+    )
+    @blacklist_check()
+    @ignore_check()
+    async def groove_hub(self, ctx: commands.Context) -> None:
+        await ctx.send(
+            view=CV2(
+                f"{MUSIC} {BRAND_NAME} Groove Music Suite",
+                f"{ZARROW} **Favourites:** `/groove like`, `/groove likeall`, `/groove liked`, `/groove playliked`, `/groove unlike`\n"
+                f"{ZARROW} **Config:** `/groove 247`, `/groove source`\n"
+                f"{ZARROW} **Discovery & Lyrics:** `/groove lyrics`, `/groove artistradio`, `/groove mood`, `/groove similar`\n"
+                f"{ZARROW} **Pro Controls:** `/groove previous`, `/groove history`, `/groove forward`, `/groove rewind`, `/groove forceskip`, `/groove skipto`, `/groove move`, `/groove remove`, `/groove leavecleanup`, `/groove grab`, `/groove sleep`, `/groove speed`, `/groove forcefix`\n"
+                f"-# All 24 commands also work directly with your server prefix (e.g. `lyrics`, `mood`, `247`, `like`).",
+            )
+        )
+
+    @groove_hub.command(name="like", help="Save the currently playing song to your Liked Songs.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_like(self, ctx: commands.Context) -> None:
+        await self.like.callback(self, ctx)
+
+    @groove_hub.command(name="likeall", help="Save the current song and entire queue to your Liked Songs.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_likeall(self, ctx: commands.Context) -> None:
+        await self.likeall.callback(self, ctx)
+
+    @groove_hub.command(name="liked", help="Browse your saved Liked Songs with Play & Shuffle buttons.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_liked(self, ctx: commands.Context) -> None:
+        await self.showliked.callback(self, ctx)
+
+    @groove_hub.command(name="playliked", help="Queue all of your Liked Songs (optionally shuffled).")
+    @app_commands.describe(shuffle="Shuffle your liked songs before queuing")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_playliked(self, ctx: commands.Context, shuffle: bool = False) -> None:
+        await self.playliked.callback(self, ctx, shuffle=shuffle)
+
+    @groove_hub.command(name="unlike", help="Interactively remove songs from your Liked Songs.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_unlike(self, ctx: commands.Context) -> None:
+        await self.unlike.callback(self, ctx)
+
+    @groove_hub.command(name="247", help="Toggle 24/7 mode so the bot stays connected to your voice channel.")
+    @app_commands.describe(mode="enable, disable, or leave blank to toggle")
+    @commands.has_permissions(manage_guild=True)
+    @blacklist_check()
+    @ignore_check()
+    async def groove_247(self, ctx: commands.Context, mode: Optional[str] = None) -> None:
+        await self.mode_247.callback(self, ctx, mode=mode)
+
+    @groove_hub.command(name="source", help="Set your preferred music search engine.")
+    @app_commands.describe(source="Preferred search engine")
+    @app_commands.choices(
+        source=[app_commands.Choice(name=label, value=key) for key, label in SOURCE_OPTIONS.items()]
+    )
+    @blacklist_check()
+    @ignore_check()
+    async def groove_source(self, ctx: commands.Context, source: Optional[str] = None) -> None:
+        await self.source.callback(self, ctx, source=source)
+
+    @groove_hub.command(name="previous", help="Play the previously played track.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_previous(self, ctx: commands.Context) -> None:
+        await self.previous.callback(self, ctx)
+
+    @groove_hub.command(name="history", help="Show the recently played tracks in this server.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_history(self, ctx: commands.Context) -> None:
+        await self.music_history.callback(self, ctx)
+
+    @groove_hub.command(name="forward", help="Fast-forward the current track by N seconds (default 10s).")
+    @app_commands.describe(seconds="Seconds to fast-forward (default 10)")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_forward(self, ctx: commands.Context, seconds: int = 10) -> None:
+        await self.forward.callback(self, ctx, seconds=seconds)
+
+    @groove_hub.command(name="rewind", help="Rewind the current track by N seconds (default 10s).")
+    @app_commands.describe(seconds="Seconds to rewind (default 10)")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_rewind(self, ctx: commands.Context, seconds: int = 10) -> None:
+        await self.rewind.callback(self, ctx, seconds=seconds)
+
+    @groove_hub.command(name="forceskip", help="Force-skip the current track immediately.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_forceskip(self, ctx: commands.Context) -> None:
+        await self.forceskip.callback(self, ctx)
+
+    @groove_hub.command(name="skipto", help="Jump directly to a specific track position in the queue.")
+    @app_commands.describe(position="1-based position in the queue")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_skipto(self, ctx: commands.Context, position: int) -> None:
+        await self.skipto.callback(self, ctx, position=position)
+
+    @groove_hub.command(name="move", help="Move a queued track from one position to another.")
+    @app_commands.describe(from_pos="Current 1-based queue position", to_pos="Target 1-based queue position")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_move(self, ctx: commands.Context, from_pos: int, to_pos: int) -> None:
+        await self.move_track.callback(self, ctx, from_pos=from_pos, to_pos=to_pos)
+
+    @groove_hub.command(name="remove", help="Remove a track at a specific position from the queue.")
+    @app_commands.describe(position="1-based position of the track to remove")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_remove(self, ctx: commands.Context, position: int) -> None:
+        await self.remove_track.callback(self, ctx, position=position)
+
+    @groove_hub.command(name="leavecleanup", help="Remove queued tracks requested by users who left the VC.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_leavecleanup(self, ctx: commands.Context) -> None:
+        await self.leavecleanup.callback(self, ctx)
+
+    @groove_hub.command(name="grab", help="Send the currently playing track details & link to your DMs.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_grab(self, ctx: commands.Context) -> None:
+        await self.grab.callback(self, ctx)
+
+    @groove_hub.command(name="sleep", help="Set a sleep timer (e.g. 30m, 1h) or cancel to disconnect automatically.")
+    @app_commands.describe(duration="Duration like 30m, 1h, 45m (1-180 min) or cancel")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_sleep(self, ctx: commands.Context, duration: str) -> None:
+        await self.sleep_timer.callback(self, ctx, duration=duration)
+
+    @groove_hub.command(name="speed", help="Adjust playback speed between 0.25x and 3.0x.")
+    @app_commands.describe(speed="Playback speed multiplier (0.25 - 3.0)")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_speed(self, ctx: commands.Context, speed: Optional[float] = None) -> None:
+        await self.speed.callback(self, ctx, speed=speed)
+
+    @groove_hub.command(name="forcefix", help="Force-reset a stuck music player and reconnect cleanly.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_forcefix(self, ctx: commands.Context) -> None:
+        await self.forcefix.callback(self, ctx)
+
+    @groove_hub.command(name="lyrics", help="Fetch paginated & live-synced lyrics for the current song or query.")
+    @app_commands.describe(query="Optional song name (defaults to currently playing track)")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_lyrics(self, ctx: commands.Context, *, query: Optional[str] = None) -> None:
+        await self.lyrics.callback(self, ctx, query=query)
+
+    @groove_hub.command(name="artistradio", help="Start a radio station based on an artist and similar artists.")
+    @app_commands.describe(artist="Artist name to build a radio station around")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_artistradio(self, ctx: commands.Context, *, artist: str) -> None:
+        await self.artistradio.callback(self, ctx, artist=artist)
+
+    @groove_hub.command(name="mood", help="Launch an interactive Region & Mood music station.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_mood(self, ctx: commands.Context) -> None:
+        await self.mood.callback(self, ctx)
+
+    @groove_hub.command(name="similar", help="Discover tracks similar to the currently playing song.")
+    @blacklist_check()
+    @ignore_check()
+    async def groove_similar(self, ctx: commands.Context) -> None:
+        await self.similar.callback(self, ctx)
 
 
 async def setup(bot: commands.Bot) -> None:

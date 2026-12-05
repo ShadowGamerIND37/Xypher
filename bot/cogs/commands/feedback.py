@@ -810,6 +810,7 @@ class FeedbackCog(commands.Cog, name="Feedback"):
     @commands.hybrid_group(
         name="feedback",
         aliases=["review", "reviews"],
+        fallback="submit",
         invoke_without_command=True,
         help="Leave a star-rated review or manage the server feedback system.",
     )
@@ -869,13 +870,12 @@ class FeedbackCog(commands.Cog, name="Feedback"):
     ) -> None:
         await self._lock_and_setup_channel(ctx, channel)
 
-    @commands.hybrid_command(
+    @commands.command(
         name="feedbacksetup",
         aliases=["fbsetup"],
-        help="Quickly set up the server feedback & review channel.",
+        help="Quickly set up the server feedback & review channel (prefix alias for /feedback setup).",
     )
     @commands.has_permissions(manage_guild=True)
-    @app_commands.describe(channel="Channel for reviews (leave empty to auto-create #xypher-reviews)")
     @blacklist_check()
     @ignore_check()
     async def feedbacksetup_alias(
