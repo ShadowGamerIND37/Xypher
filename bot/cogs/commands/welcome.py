@@ -353,6 +353,18 @@ class Welcomer(commands.Cog):
                         await ctx.send("Invalid color code. Please enter a valid hex color.")
 
                 elif selected_option in ["footer_text", "footer_icon", "author_name", "author_icon", "thumbnail", "image"]:
+                    if selected_option in ["thumbnail", "image"]:
+                        try:
+                            from utils.premium_db import get_limit
+                            from utils.premium_tasks import build_perk_limit_embed
+                            if not await get_limit(ctx.guild.id, "welcome_images"):
+                                await interaction.followup.send(
+                                    embed=build_perk_limit_embed("Welcome Custom Images", "Disabled", "Enabled"),
+                                    ephemeral=True,
+                                )
+                                return
+                        except Exception:
+                            pass
                     await ctx.send(f"Enter the URL or text for {selected_option.replace('_', ' ')}:")
                     msg = await self.bot.wait_for("message", check=lambda m: m.author == ctx.author and m.channel == ctx.channel)
                     url_or_text = msg.content

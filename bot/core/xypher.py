@@ -154,23 +154,31 @@ class xypher(commands.AutoShardedBot):
         return cache
 
     async def has_no_prefix(self, user_id: int) -> bool:
-        """Return True iff user has active, non-expired Global No-Prefix."""
+        """Return True iff user has active, non-expired Global No-Prefix OR User Premium no-prefix."""
         if not self._np_cache_loaded:
             await self.refresh_np_cache()
-        if user_id not in self._np_cache:
-            return False
-        exp_dt = self._np_cache[user_id]
-        if exp_dt is not None and exp_dt <= datetime.now(timezone.utc):
-            # Immediately revoke expired NP without waiting for background loop
-            self._np_cache.pop(user_id, None)
-            try:
-                async with aiosqlite.connect(self._np_db_path) as db:
-                    await db.execute("DELETE FROM np WHERE id = ?", (user_id,))
-                    await db.commit()
-            except Exception:
-                pass
-            return False
-        return True
+        if user_id in self._np_cache:
+            exp_dt = self._np_cache[user_id]
+            if exp_dt is not None and exp_dt <= datetime.now(timezone.utc):
+                # Immediately revoke expired NP without waiting for background loop
+                self._np_cache.pop(user_id, None)
+                try:
+                    async with aiosqlite.connect(self._np_db_path) as db:
+                        await db.execute("DELETE FROM np WHERE id = ?", (user_id,))
+                        await db.commit()
+                except Exception:
+                    pass
+            else:
+                return True
+
+        # Check personal User Premium no-prefix toggle
+        try:
+            from utils.premium_db import is_user_noprefix_enabled
+            if await is_user_noprefix_enabled(user_id):
+                return True
+        except Exception:
+            pass
+        return False
 
     async def get_prefix(self, message: discord.Message):
         is_np = await self.has_no_prefix(message.author.id)

@@ -51,3 +51,32 @@ BOT_OWNER_IDS     = OWNER_IDS
 BOT_OWNER_IDS_STR = OWNER_IDS_STR
 STAFF_IDS         = OWNER_IDS
 STAFF_IDS_STR     = OWNER_IDS_STR
+
+# ── Premium System Configuration ──────────────────────────────────────────────
+EMOJI_LOGO   = "<:zSafe:1448951403434479626>"
+EMOJI_ARROW  = "<:zArrow:1448951532837015643>"
+BRAND_COLOR  = 0x5865F2
+VERSION      = BOT_VERSION.lstrip("v")
+SUPPORT_URL  = SUPPORT_SERVER_URL
+LOG_CHANNEL_ID: int = int(os.getenv("PREMIUM_LOG_CHANNEL_ID", "0") or 0)
+CODE_PEPPER: str = os.getenv("PREMIUM_CODE_PEPPER", "xypher-premium-pepper-v2")
+
+# Free -> Premium feature limits: key -> (free_value, premium_value)
+PERKS = {
+    "ticket_panel_chars": (2000, 4000),
+    "ticket_categories": (10, 25),
+    "staff_pings": (3, 5),
+    "ticket_channel_names": (False, True),
+    "ticket_claim": (False, True),
+    "ticket_close_dm": (False, True),
+    "reminders_per_user": (5, 25),
+    "reminder_days": (30, 365),
+    "ai_requests_per_day": (100, 1000),
+    "ai_bulk_members": (200, 2000),
+    "review_chars": (525, 1050),
+    "welcome_images": (False, True),
+    "bot_profile": (False, True),
+    "music_queue_size": (50, 250),
+    "music_filters": (False, True),
+    "music_playlists": (False, True),
+}

@@ -812,6 +812,56 @@ class NoPrefix(commands.Cog):
         embed.set_thumbnail(url=target.display_avatar.url)
         await ctx.reply(embed=embed, mention_author=False)
 
+    @_np.command(name="on", help="Enable personal No-Prefix mode (User Premium).")
+    async def np_user_on(self, ctx: commands.Context):
+        from utils.premium_db import get_premium_db
+        from utils.premium_tasks import build_premium_embed
+        from utils.config import EMOJI_ARROW, SUPPORT_URL
+
+        db = get_premium_db()
+        if not await db.is_user_premium(ctx.author.id):
+            embed = build_premium_embed(
+                "User Premium Required",
+                f"Personal **No-Prefix Mode** requires **User [Premium]({SUPPORT_URL})**.\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} Ask a Bot Owner or join our Support Server to unlock User Premium.",
+                color=0xED4245,
+            )
+            await ctx.reply(embed=embed, mention_author=False)
+            return
+        await db.set_user_noprefix(ctx.author.id, True)
+        embed = build_premium_embed(
+            "No-Prefix Enabled",
+            f"{TICK} Your personal No-Prefix mode is now **ON** across all servers!",
+            color=0x57F287,
+        )
+        await ctx.reply(embed=embed, mention_author=False)
+
+    @_np.command(name="off", help="Disable personal No-Prefix mode (User Premium).")
+    async def np_user_off(self, ctx: commands.Context):
+        from utils.premium_db import get_premium_db
+        from utils.premium_tasks import build_premium_embed
+        from utils.config import EMOJI_ARROW, SUPPORT_URL
+
+        db = get_premium_db()
+        if not await db.is_user_premium(ctx.author.id):
+            embed = build_premium_embed(
+                "User Premium Required",
+                f"Personal **No-Prefix Mode** requires **User [Premium]({SUPPORT_URL})**.\n"
+                "────────────────────────\n"
+                f"{EMOJI_ARROW} You do not currently have User Premium active.",
+                color=0xED4245,
+            )
+            await ctx.reply(embed=embed, mention_author=False)
+            return
+        await db.set_user_noprefix(ctx.author.id, False)
+        embed = build_premium_embed(
+            "No-Prefix Disabled",
+            f"{TICK} Your personal No-Prefix mode is now **OFF**. Use the server prefix or @mention.",
+            color=0x57F287,
+        )
+        await ctx.reply(embed=embed, mention_author=False)
+
     @_np.command(name="reset", help="Reset/clear all users from the No-Prefix list (Owner only).")
     @commands.is_owner()
     async def np_reset(self, ctx: commands.Context):

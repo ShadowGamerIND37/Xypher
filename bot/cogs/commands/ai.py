@@ -749,6 +749,18 @@ class AI (commands .Cog ):
     async def _run_agent_for_message (self ,message :discord .Message ,instruction :str ):
         guild_id =message .guild .id 
         user_id =message .author .id 
+        try :
+            from utils .premium_db import get_premium_db 
+            from utils .premium_tasks import build_perk_limit_embed 
+            allowed ,used ,limit =await get_premium_db ().increment_and_check_ai_daily_usage (guild_id )
+            if not allowed :
+                await message .reply (
+                    embed =build_perk_limit_embed ("AI Assistant Requests / Day","100 / day","1,000 / day"),
+                    mention_author =False ,
+                )
+                return 
+        except Exception :
+            pass 
         await self ._cleanup_old_conversations ()
         att_context =await self ._extract_message_attachments_context (message )
         full_instruction =f"{instruction}\n\n{att_context}"if att_context else instruction 

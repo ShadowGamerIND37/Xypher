@@ -1425,6 +1425,16 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
     async def playliked(self, ctx: commands.Context, shuffle: bool = False) -> None:
         if ctx.interaction:
             await ctx.defer()
+        # Premium perk: personal music playlists (Server or User Premium)
+        try:
+            from utils.premium_db import get_limit
+            from utils.premium_tasks import build_perk_limit_embed
+            gid = ctx.guild.id if ctx.guild else None
+            if not await get_limit(gid, "music_playlists", user_id=ctx.author.id):
+                await ctx.send(embed=build_perk_limit_embed("Personal Music Playlists", "Disabled", "Enabled (Server or User Premium)"))
+                return
+        except Exception:
+            pass
         await self._queue_liked_songs(ctx, shuffle=shuffle)
 
     @commands.command(name="unlike", help="Interactively remove songs from your Liked Songs.")

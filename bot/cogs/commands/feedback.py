@@ -453,6 +453,20 @@ class FeedbackModal(ui.Modal, title="Submit Your Feedback"):
         review = self.review_input.value.strip()
         raw_url = (self.image_url_input.value or "").strip()
 
+        # Enforce review length perk (525 free -> 1,050 Server or User Premium)
+        try:
+            from utils.premium_db import get_limit
+            from utils.premium_tasks import build_perk_limit_embed
+            max_review_chars = await get_limit(self.guild_id, "review_chars", user_id=interaction.user.id)
+            if len(review) > max_review_chars:
+                await interaction.response.send_message(
+                    embed=build_perk_limit_embed("Review Character Limit", "525 chars", "1,050 chars"),
+                    ephemeral=True,
+                )
+                return
+        except Exception:
+            pass
+
         if raw_url and not is_valid_image_url(raw_url):
             await interaction.response.send_message(
                 view=CV2(
