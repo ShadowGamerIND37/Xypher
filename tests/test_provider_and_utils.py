@@ -476,4 +476,40 @@ async def test_transient_tool_use_failed_preserves_native_tools_and_prunes_dead_
     assert tried_models == ["dead-model-1", "qwen/qwen3.8-27b"]
 
 
+@pytest.mark.asyncio
+async def test_groq_provider_handles_413_with_compaction_and_fallback():
+    """HTTP 413 (Request too large on TPM) compacts prompt & retries, then falls back cleanly to next model."""
+    cfg = AgentGlobalConfig(
+        api_key="gsk_test_dummy_key_123456789012345",
+        model="qwen/qwen3.8-27b",
+        fallback_models=["llama-3.3-70b-versatile"],
+        max_retries=0,
+    )
+    provider = GroqProvider(cfg)
+    calls = []
+
+    async def fake_post(url, headers, payload, timeout):
+        calls.append((payload["model"], len(payload["messages"]), payload.get("max_tokens")))
+        # Model 1 always rejects with HTTP 413 TPM too large (even compacted)
+        if payload["model"] == "qwen/qwen3.8-27b":
+            return 413, '{"error":{"message":"Request too large for model `qwen/qwen3.8-27b` on input tokens per minute"}}', {}
+        # Fallback model succeeds!
+        return 200, json.dumps({"choices": [{"message": {"content": "Fallback handled it!"}}]}), {}
+
+    provider._post_json = fake_post
+
+    huge_messages = [{"role": "system", "content": "S" * 5000}] + [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"turn {i} " + ("x" * 2000)}
+        for i in range(10)
+    ]
+    res = await provider.chat_completion(messages=huge_messages, max_tokens=2048)
+    assert res.content == "Fallback handled it!"
+    assert res.model == "llama-3.3-70b-versatile"
+    # First call was full, second was compacted on qwen (max 5 msgs: 1 sys + 4 recent), third routed to fallback
+    assert calls[0][0] == "qwen/qwen3.8-27b" and calls[0][1] == 11
+    assert calls[1][0] == "qwen/qwen3.8-27b" and calls[1][1] <= 5 and calls[1][2] <= 1024
+    assert calls[2][0] == "llama-3.3-70b-versatile"
+
+
+
 

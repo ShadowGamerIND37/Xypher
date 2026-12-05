@@ -146,3 +146,44 @@ def test_requirements_files_clean_of_stdlib_duplicates_and_discord_ui():
         for bad in forbidden:
             assert bad not in normalized, f"Invalid/stdlib package '{bad}' found in {rel}"
         assert len(normalized) == len(set(normalized)), f"Duplicate entries found in {rel}: {normalized}"
+
+
+def test_birthdays_json_utf8_valid_and_read_db_handles_utf16_bom(tmp_path):
+    """Verify bot/jsondb/birthdays.json is clean UTF-8 and Birthday.read_db survives UTF-16 BOM / corrupt files."""
+    import json
+
+    bday_json = REPO_ROOT / "bot/jsondb/birthdays.json"
+    parsed = json.loads(bday_json.read_text(encoding="utf-8"))
+    assert isinstance(parsed, dict)
+
+    # Extract read_db & write_db from Birthday.py without loading discord runtime
+    src = (REPO_ROOT / "bot/cogs/commands/Birthday.py").read_text(encoding="utf-8")
+    tree = ast.parse(src)
+    ns = {"os": __import__("os"), "json": json}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in ("read_db", "write_db"):
+            exec(compile(ast.Module(body=[node], type_ignores=[]), "<Birthday>", "exec"), ns)
+
+    # 1) Empty UTF-16 LE BOM file (exact bytes from production crash: b'\xff\xfe\r\x00\n\x00')
+    bom_empty = tmp_path / "birthdays_empty.json"
+    bom_empty.write_bytes(b"\xff\xfe\r\x00\n\x00")
+    assert ns["read_db"](str(bom_empty)) == {}
+    assert bom_empty.read_text(encoding="utf-8").strip() == "{}"
+
+    # 2) Valid UTF-16 LE JSON file gets decoded AND auto-healed to clean UTF-8
+    bom_data = tmp_path / "birthdays_data.json"
+    bom_data.write_bytes('{"123": "05-20-2000"}'.encode("utf-16"))
+    assert ns["read_db"](str(bom_data)) == {"123": "05-20-2000"}
+    assert not bom_data.read_bytes().startswith(b"\xff\xfe")
+
+
+def test_giveaway_and_media_never_pass_content_with_components_v2():
+    """Discord forbids passing `content` alongside LayoutView (IS_COMPONENTS_V2 / error 50035)."""
+    import re
+
+    for rel in ("bot/cogs/commands/giveaway.py", "bot/cogs/commands/Media.py"):
+        src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        for lineno, line in enumerate(src.splitlines(), 1):
+            if re.search(r"\.(send|edit|reply)\s*\(\s*(content\s*=|f?[\"\'])", line) and "view=" in line:
+                pytest.fail(f"IS_COMPONENTS_V2 violation (content + view) in {rel}:{lineno}: {line.strip()}")
+

@@ -517,6 +517,58 @@ class GroqProvider(LLMProvider):
                         )
                     except ProviderError as fb_exc:
                         last_error = fb_exc
+                        if fb_exc.status_code == 429:
+                            wait_s = fb_exc.retry_after or 15.0
+                            self._set_model_cooldown(current_model, wait_s)
+                            last_rate_limit_error = ProviderError(
+                                f"Groq rate limit reached on `{current_model}`. Please try again in ~{int(wait_s) + 1}s.",
+                                status_code=429,
+                                retryable=True,
+                                retry_after=wait_s,
+                            )
+                        continue
+
+                # 1b) Payload / TPM too large (HTTP 413) -> retry ONCE with compacted messages/tools, then failover!
+                if exc.status_code == 413 or "request too large" in low_msg or "payload too large" in low_msg:
+                    self._log_throttled(
+                        logging.INFO,
+                        f"413:{current_model}",
+                        "Model '%s' hit Groq HTTP 413 (input too large for model TPM); compacting prompt and retrying / routing to fallback.",
+                        current_model,
+                    )
+                    compact_msgs = self._compact_messages_for_token_limit(messages)
+                    compact_tools = tools[:8] if (tools and len(tools) > 8) else tools
+                    try:
+                        return await self._call_single_model(
+                            url=url,
+                            headers=headers,
+                            model=current_model,
+                            messages=compact_msgs,
+                            tools=compact_tools if use_native_tools else None,
+                            fallback_tools=compact_tools if (compact_tools and not use_native_tools) else None,
+                            temperature=temperature,
+                            max_tokens=min(max_tokens, 1024),
+                            timeout=timeout,
+                            used_fallback=True,
+                        )
+                    except ProviderError as compact_exc:
+                        last_error = compact_exc
+                        if compact_exc.status_code == 429:
+                            wait_s = compact_exc.retry_after or 15.0
+                            self._set_model_cooldown(current_model, wait_s)
+                            last_rate_limit_error = ProviderError(
+                                f"Groq rate limit reached on `{current_model}`. Please try again in ~{int(wait_s) + 1}s.",
+                                status_code=429,
+                                retryable=True,
+                                retry_after=wait_s,
+                            )
+                        elif not did_discover:
+                            did_discover = True
+                            discovered = await self._discover_org_models(base, headers)
+                            for dm in discovered:
+                                if dm not in attempted_models and dm not in queue and not self._is_model_unavailable(dm):
+                                    if self._get_model_cooldown_remaining(dm) <= 0:
+                                        queue.append(dm)
                         continue
 
                 # 2) Model does not exist / decommissioned -> circuit-break it & prune dead models from queue
@@ -650,10 +702,47 @@ class GroqProvider(LLMProvider):
             raise ProviderError(
                 f"Groq API returned HTTP {status}: {body[:240]}",
                 status_code=status,
-                retryable=status in (429, 500, 502, 503, 504),
+                retryable=status in (413, 429, 500, 502, 503, 504),
             )
 
         raise ProviderError("Groq API retries exhausted.", retryable=True)
+
+    @staticmethod
+    def _compact_messages_for_token_limit(
+        messages: List[Dict[str, Any]],
+        max_system_chars: int = 2400,
+        max_msg_chars: int = 1200,
+        keep_recent: int = 4,
+    ) -> List[Dict[str, Any]]:
+        """Shrink oversized system prompts, old history, and tool payloads to fit tight per-model TPM limits (HTTP 413)."""
+        if not messages:
+            return []
+
+        system_msgs = [dict(m) for m in messages if m.get("role") == "system"]
+        non_system = [dict(m) for m in messages if m.get("role") != "system"]
+
+        # Keep first system message trimmed, and only the most recent conversational turns
+        compacted: List[Dict[str, Any]] = []
+        if system_msgs:
+            sys_m = system_msgs[0]
+            sc = str(sys_m.get("content") or "")
+            if len(sc) > max_system_chars:
+                sys_m["content"] = sc[:max_system_chars] + "\n...[trimmed for token limit]"
+            compacted.append(sys_m)
+
+        tail = non_system[-keep_recent:] if len(non_system) > keep_recent else non_system
+        # Ensure we don't start with an orphaned tool message
+        while tail and tail[0].get("role") == "tool":
+            tail = tail[1:]
+        if not tail and non_system:
+            tail = [non_system[-1]]
+
+        for m in tail:
+            content = m.get("content")
+            if isinstance(content, str) and len(content) > max_msg_chars:
+                m["content"] = content[:max_msg_chars] + "\n...[trimmed]"
+            compacted.append(m)
+        return compacted
 
     @staticmethod
     def _flatten_messages_for_json_tools(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

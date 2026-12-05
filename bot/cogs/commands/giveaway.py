@@ -134,9 +134,9 @@ class Giveaway(commands.Cog):
                     winner = ', '.join(f'<@!{i}>' for i in random.sample(users, k=winners_count))
 
                     desc = f"Ended at <t:{int(current_time)}:R>\nHosted by <@{int(giveaway[3])}>\nWinner(s): {winner}"
-                    view = CV2(f"{giveaway[5]}", desc)
+                    view = CV2(f"{TADAA} GIVEAWAY ENDED — {giveaway[5]} {TADAA}", desc)
 
-                    await message.edit(content=f"{TADAA} **GIVEAWAY ENDED** {TADAA}", view=view)
+                    await message.edit(view=view)
                     await message.reply(f"{TADAA} Congrats {winner}, you won **{giveaway[5]}!**, Hosted by <@{int(giveaway[3])}>")
                     await self.cursor.execute("DELETE FROM Giveaway WHERE message_id = ? AND guild_id = ?", (message.id, message.guild.id))
                     await self.connection.commit()
@@ -213,9 +213,9 @@ class Giveaway(commands.Cog):
             f"{ARROWRED} React with {TADAA} to participate!"
         )
         
-        view = CV2(f"{TADAA} {prize}", desc)
+        view = CV2(f"{TADAA} GIVEAWAY — {prize} {TADAA}", desc)
 
-        message = await ctx.send(f"{TADAA} **GIVEAWAY** {TADAA}", view=view)
+        message = await ctx.send(view=view)
         try:
            await ctx.message.delete()
         except:
@@ -282,12 +282,13 @@ class Giveaway(commands.Cog):
                 await self.cursor.execute("DELETE FROM Giveaway WHERE message_id = ? AND guild_id = ?", (message.id, message.guild.id))
                 return
 
-            winner = ', '.join(f'<@!{i}>' for i in random.sample(users, k=int(re[4])))
+            winners_count = min(len(users), max(1, int(re[4])))
+            winner = ', '.join(f'<@!{i}>' for i in random.sample(users, k=winners_count))
 
             desc = f"Ended at <t:{int(current_time)}:R>\nHosted by <@{int(re[3])}>\nWinner(s): {winner}"
-            view = CV2(f"🎁 {re[5]}", desc)
+            view = CV2(f"🎁 GIVEAWAY ENDED — {re[5]} 🎁", desc)
 
-            await message.edit(content="🎁 **GIVEAWAY ENDED** 🎁", view=view)
+            await message.edit(view=view)
 
             if int(ctx.channel.id) != int(re[6]):
                 await ctx.send(f"{TADAA} Successfully ended the giveaway in <#{int(re[6])}>")
@@ -315,12 +316,13 @@ class Giveaway(commands.Cog):
                 await self.cursor.execute("DELETE FROM Giveaway WHERE message_id = ? AND guild_id = ?", (message.id, message.guild.id))
                 return
 
-            winner = ', '.join(f'<@!{i}>' for i in random.sample(users, k=int(re[4])))
+            winners_count = min(len(users), max(1, int(re[4])))
+            winner = ', '.join(f'<@!{i}>' for i in random.sample(users, k=winners_count))
 
             desc = f"Ended <t:{int(current_time)}:R>\nHosted by <@{int(re[3])}>\nWinner(s): {winner}"
-            view = CV2(f"🎁 {re[5]}", desc)
+            view = CV2(f"🎁 GIVEAWAY ENDED — {re[5]} 🎁", desc)
 
-            await message.edit(content="🎁 **GIVEAWAY ENDED** 🎁", view=view)
+            await message.edit(view=view)
 
             await message.reply(f"💐 Congrats {winner}, you won **{re[5]}!**, Hosted by <@{int(re[3])}>")
             await self.cursor.execute("DELETE FROM Giveaway WHERE message_id = ? AND guild_id = ?", (message.id, message.guild.id))
@@ -366,7 +368,7 @@ class Giveaway(commands.Cog):
         users.remove(self.bot.user.id)
 
         if len(users) < 1:
-            await message.reply(f"No one won the **{re[5]}** giveaway, due to not enough participants.")
+            await message.reply("No one won this giveaway, due to not enough participants.")
             return
 
         winners = random.sample(users, k=1)
