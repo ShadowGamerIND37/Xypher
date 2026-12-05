@@ -44,16 +44,32 @@ from utils.Tools import blacklist_check, ignore_check
 from utils.config import BRAND_NAME
 from utils.cv2 import CV2, build_container
 from utils.emoji import (
+    CHANNEL,
     CHECKMARK as CHECK_MARK,
     CROSS,
+    DELETE_ALT1,
+    FORWARD,
+    HEART3,
     HEART_EM,
     INFO,
     MUSIC,
-    SPARKLE as SPARKLES,
+    MUSIC_ALT1,
+    NEXT_ALT1,
+    REWIND,
+    SHUFFLE,
+    SKIP,
+    TADAA as SPARKLES,
+    THUNDER,
+    TIMER,
     WARNING,
     ZARROW,
+    ZBACK,
+    ZCIRCLE,
+    ZPLAY,
     ZPLUS,
     ZSAFE,
+    ZSETTINGS,
+    ZWRENCH,
 )
 
 logger = logging.getLogger("xypher.groove_music")
@@ -169,7 +185,7 @@ def format_duration(ms: Optional[int]) -> str:
 
 def build_progress_bar(position_ms: int, duration_ms: int, size: int = 15) -> str:
     line = "▬"
-    slider = "🔘"
+    slider = ZCIRCLE
     if not duration_ms or duration_ms <= 0:
         return f"{slider}{line * (size - 1)}"
     ratio = max(0.0, min(1.0, position_ms / duration_ms))
@@ -554,7 +570,7 @@ class SourceSelectView(ui.LayoutView):
         self.menu.callback = self._on_select
 
         container = build_container(
-            ui.TextDisplay(f"### {MUSIC} Default Music Source"),
+            ui.TextDisplay(f"### {ZSETTINGS} Default Music Source"),
             ui.TextDisplay(
                 f"{ZARROW} **Current Source:** `{SOURCE_OPTIONS.get(current, 'YouTube Music')}`\n"
                 f"{ZARROW} Pick your preferred search engine for music commands:"
@@ -613,14 +629,15 @@ class LikedSongsView(ui.LayoutView):
             author = clean_author_name(t.get("author"))[:25]
             lines.append(f"`{idx}.` [{title}]({t['uri']}) — *{author}* (`{dur}`)")
 
-        prev_btn = ui.Button(label="Prev", style=discord.ButtonStyle.secondary, disabled=(self.page == 0))
+        prev_btn = ui.Button(label="Prev", style=discord.ButtonStyle.secondary, emoji=ZBACK, disabled=(self.page == 0))
         next_btn = ui.Button(
             label="Next",
             style=discord.ButtonStyle.secondary,
+            emoji=NEXT_ALT1,
             disabled=(self.page >= self.total_pages - 1),
         )
-        play_btn = ui.Button(label="Play All", style=discord.ButtonStyle.success, emoji="▶️")
-        shuffle_btn = ui.Button(label="Shuffle Play", style=discord.ButtonStyle.primary, emoji="🔀")
+        play_btn = ui.Button(label="Play All", style=discord.ButtonStyle.success, emoji=ZPLAY)
+        shuffle_btn = ui.Button(label="Shuffle Play", style=discord.ButtonStyle.primary, emoji=SHUFFLE)
 
         prev_btn.callback = self._on_prev
         next_btn.callback = self._on_next
@@ -721,13 +738,14 @@ class UnlikeManagerView(ui.LayoutView):
         )
         self.select.callback = self._on_remove_selected
 
-        prev_btn = ui.Button(label="Prev", style=discord.ButtonStyle.secondary, disabled=(self.page == 0))
+        prev_btn = ui.Button(label="Prev", style=discord.ButtonStyle.secondary, emoji=ZBACK, disabled=(self.page == 0))
         next_btn = ui.Button(
             label="Next",
             style=discord.ButtonStyle.secondary,
+            emoji=NEXT_ALT1,
             disabled=(self.page >= total_pages - 1),
         )
-        clear_btn = ui.Button(label="Clear All", style=discord.ButtonStyle.danger)
+        clear_btn = ui.Button(label="Clear All", style=discord.ButtonStyle.danger, emoji=DELETE_ALT1)
 
         prev_btn.callback = self._on_prev
         next_btn.callback = self._on_next
@@ -924,18 +942,20 @@ class LyricsInteractiveView(ui.LayoutView):
 
     def _build_static(self) -> None:
         self.clear_items()
-        prev_btn = ui.Button(label="Prev", style=discord.ButtonStyle.secondary, disabled=(self.page == 0))
+        prev_btn = ui.Button(label="Prev", style=discord.ButtonStyle.secondary, emoji=ZBACK, disabled=(self.page == 0))
         next_btn = ui.Button(
             label="Next",
             style=discord.ButtonStyle.secondary,
+            emoji=NEXT_ALT1,
             disabled=(self.page >= len(self.pages) - 1),
         )
         sync_btn = ui.Button(
             label="Live Sync",
             style=discord.ButtonStyle.primary,
+            emoji=MUSIC_ALT1,
             disabled=(not self.synced_lines or self.player is None),
         )
-        close_btn = ui.Button(label="Close", style=discord.ButtonStyle.danger)
+        close_btn = ui.Button(label="Close", style=discord.ButtonStyle.danger, emoji=DELETE_ALT1)
 
         prev_btn.callback = self._on_prev
         next_btn.callback = self._on_next
@@ -968,8 +988,8 @@ class LyricsInteractiveView(ui.LayoutView):
             lines.append(f"**► {text}**" if i == idx else f"*{text}*")
 
         bar = build_progress_bar(position_ms, duration_ms, size=18)
-        static_btn = ui.Button(label="Static View", style=discord.ButtonStyle.secondary)
-        close_btn = ui.Button(label="Close", style=discord.ButtonStyle.danger)
+        static_btn = ui.Button(label="Static View", style=discord.ButtonStyle.secondary, emoji=ZBACK)
+        close_btn = ui.Button(label="Close", style=discord.ButtonStyle.danger, emoji=DELETE_ALT1)
         static_btn.callback = self._on_back_static
         close_btn.callback = self._on_close
 
@@ -1101,7 +1121,7 @@ class SimilarTracksView(ui.LayoutView):
         )
         self.select.callback = self._on_pick
 
-        add_all_btn = ui.Button(label="Queue All 5", style=discord.ButtonStyle.success, emoji="➕")
+        add_all_btn = ui.Button(label="Queue All 5", style=discord.ButtonStyle.success, emoji=ZPLUS)
         add_all_btn.callback = self._on_add_all
 
         container = build_container(
@@ -1463,8 +1483,8 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
         await ctx.send(
             view=CV2(
                 f"{ZSAFE} 24/7 Mode Enabled",
-                f"{ZARROW} **Voice Channel:** {vc.mention}\n"
-                f"{ZARROW} **Text Channel:** {ctx.channel.mention}\n"
+                f"{CHANNEL} **Voice Channel:** {vc.mention}\n"
+                f"{CHANNEL} **Text Channel:** {ctx.channel.mention}\n"
                 f"{ZARROW} {BRAND_NAME} will stay connected 24/7 until disabled!",
             )
         )
@@ -1523,7 +1543,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             player.queue.put_at(0, player.current)
         await player.play(prev_track)
         await ctx.send(
-            view=CV2(f"{MUSIC} Playing Previous Track", f"Now playing **[{prev_track.title}]({prev_track.uri})**.")
+            view=CV2(f"{ZBACK} Playing Previous Track", f"Now playing **[{prev_track.title}]({prev_track.uri})**.")
         )
 
     @commands.command(
@@ -1572,7 +1592,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
         await player.seek(max(0, target))
         await ctx.send(
             view=CV2(
-                f"{CHECK_MARK} Fast-Forwarded +{seconds}s",
+                f"{FORWARD} Fast-Forwarded +{seconds}s",
                 f"Position: `{format_duration(target)}` / `{format_duration(duration)}`\n{build_progress_bar(target, duration)}",
             )
         )
@@ -1597,7 +1617,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
         await player.seek(target)
         await ctx.send(
             view=CV2(
-                f"{CHECK_MARK} Rewound -{seconds}s",
+                f"{REWIND} Rewound -{seconds}s",
                 f"Position: `{format_duration(target)}` / `{format_duration(duration)}`\n{build_progress_bar(target, duration)}",
             )
         )
@@ -1616,7 +1636,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
             return
         skipped = player.current
         await player.skip(force=True)
-        await ctx.send(view=CV2(f"{CHECK_MARK} Force Skipped", f"Skipped **{skipped.title}**."))
+        await ctx.send(view=CV2(f"{SKIP} Force Skipped", f"Skipped **{skipped.title}**."))
 
     @commands.command(
         name="skipto",
@@ -1839,10 +1859,10 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
         self.sleep_tasks[guild_id] = (task, end_ts, ctx.author.id)
         await ctx.send(
             view=CV2(
-                f"{CHECK_MARK} Sleep Timer Set",
+                f"{TIMER} Sleep Timer Set",
                 f"{ZARROW} **Duration:** `{mins}m`\n"
                 f"{ZARROW} **Ends:** <t:{end_ts}:R> (<t:{end_ts}:t>)\n"
-                f"{ZARROW} Use `/sleep cancel` anytime to abort.",
+                f"{ZARROW} Use `/groove sleep cancel` anytime to abort.",
             )
         )
 
@@ -1877,7 +1897,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
         filters.timescale.set(speed=speed, pitch=1.0, rate=1.0)
         await player.set_filters(filters)
         self.playback_speeds[ctx.guild.id] = speed
-        await ctx.send(view=CV2(f"{CHECK_MARK} Playback Speed Updated", f"Set playback speed to **`{speed:.2f}x`**."))
+        await ctx.send(view=CV2(f"{THUNDER} Playback Speed Updated", f"Set playback speed to **`{speed:.2f}x`**."))
 
     @commands.command(
         name="forcefix",
@@ -1915,7 +1935,7 @@ class GrooveMusic(commands.Cog, name="GrooveMusic"):
                 await new_player.queue.put_wait(t)
             await ctx.send(
                 view=CV2(
-                    f"{ZSAFE} Player Force-Fixed!",
+                    f"{ZWRENCH} Player Force-Fixed!",
                     f"Reconnected to {vc.mention} and restored `{len(saved_queue) + (1 if current_track else 0)}` track(s).",
                 )
             )
