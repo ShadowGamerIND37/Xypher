@@ -511,5 +511,79 @@ async def test_groq_provider_handles_413_with_compaction_and_fallback():
     assert calls[2][0] == "llama-3.3-70b-versatile"
 
 
+@pytest.mark.asyncio
+async def test_multi_provider_auto_discovery_and_automatic_failover(monkeypatch):
+    """Verify ALL configured .env AI API keys are discovered and failed over automatically with native model isolation."""
+    from ai_agent.provider import MultiProviderRouter, create_provider
+
+    # Clear unrelated AI env keys first
+    for k in (
+        "AI_PROVIDER", "AI_PROVIDER_ORDER", "AI_API_KEY", "AI_API_BASE_URL", "AI_MODEL",
+        "GROQ_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "MISTRAL_API_KEY", "OLLAMA_BASE_URL",
+    ):
+        monkeypatch.delenv(k, raising=False)
+
+    monkeypatch.setenv("AI_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_groq_key_1234567890")
+    monkeypatch.setenv("GOOGLE_API_KEY", "AIzaSyTestGeminiKey1234567890")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-testopenrouterkey12345")
+    monkeypatch.setenv("OPENAI_API_KEY", "YOUR_PLACEHOLDER_KEY")  # must be ignored!
+
+    cfg = AgentGlobalConfig.load()
+    assert cfg.provider == "groq"
+    assert [ep.name for ep in cfg.secondary_providers] == ["gemini", "openrouter"]
+
+    router = create_provider(cfg)
+    assert isinstance(router, MultiProviderRouter)
+    assert router.active_provider_names == ["groq", "gemini", "openrouter"]
+
+    # Wire mock HTTP handlers on each sub-provider
+    called = []
+    groq_prov = router._providers[0][1]
+    gemini_prov = router._providers[1][1]
+    openrouter_prov = router._providers[2][1]
+    groq_prov.config.max_retries = 0
+    gemini_prov.config.max_retries = 0
+    openrouter_prov.config.max_retries = 0
+
+    async def groq_post(url, headers, payload, timeout):
+        called.append(("groq", url, payload["model"], headers["Authorization"]))
+        return 429, '{"error":{"message":"Rate limit reached; try again in 45s"}}', {"Retry-After": "45"}
+
+    async def gemini_post(url, headers, payload, timeout):
+        called.append(("gemini", url, payload["model"], headers["Authorization"]))
+        return 200, json.dumps({"choices": [{"message": {"content": "Served by Gemini failover!"}}], "model": payload["model"]}), {}
+
+    async def or_post(url, headers, payload, timeout):
+        called.append(("openrouter", url, payload["model"], headers["Authorization"]))
+        return 200, json.dumps({"choices": [{"message": {"content": "Served by OpenRouter!"}}]}), {}
+
+    groq_prov._post_json = groq_post
+    gemini_prov._post_json = gemini_post
+    openrouter_prov._post_json = or_post
+
+    # Pass an explicit Groq model ID; when Groq 429s, Gemini MUST use its OWN model (`gemini-2.5-flash`), NOT Groq's!
+    res = await router.chat_completion(
+        messages=[{"role": "user", "content": "hello"}],
+        model="openai/gpt-oss-120b",
+    )
+    assert res.content == "Served by Gemini failover!"
+    assert res.used_fallback is True
+    assert router.failover_count == 1
+    assert any(c[0] == "groq" and "gsk_test_groq" in c[3] for c in called)
+    gemini_calls = [c for c in called if c[0] == "gemini"]
+    assert len(gemini_calls) == 1
+    assert gemini_calls[0][2] == "gemini-2.5-flash"
+    assert "generativelanguage.googleapis.com" in gemini_calls[0][1]
+    assert "AIzaSyTestGeminiKey" in gemini_calls[0][3]
+
+    # Status telemetry shows Groq cooling down and Gemini healthy with 1 success
+    st = {s["name"]: s for s in router.get_provider_status()}
+    assert st["groq"]["cooldown_remaining"] > 0
+    assert st["gemini"]["successes"] == 1
+
+
+
 
 

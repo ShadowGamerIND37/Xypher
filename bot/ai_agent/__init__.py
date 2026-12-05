@@ -6,7 +6,7 @@
 from .agent import XypherAgent
 from .approvals import ApprovalManager, ApprovalView, requires_confirmation
 from .audit import AuditLogger, OperationHistoryManager
-from .config import AgentGlobalConfig
+from .config import AgentGlobalConfig, ProviderEndpointConfig
 from .context import ServerContextBuilder
 from .database import AgentDatabase
 from .execution import ToolExecutor
@@ -77,6 +77,7 @@ from .planner import PlanValidator
 from .provider import (
     GroqProvider,
     LLMProvider,
+    MultiProviderRouter,
     OpenAICompatibleProvider,
     ProviderError,
     create_provider,
@@ -137,6 +138,7 @@ __all__ = [
     "AuditLogger",
     "OperationHistoryManager",
     "AgentGlobalConfig",
+    "ProviderEndpointConfig",
     "ServerContextBuilder",
     "AgentDatabase",
     "ToolExecutor",
