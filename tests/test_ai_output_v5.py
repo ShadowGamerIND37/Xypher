@@ -137,7 +137,8 @@ async def test_output_embeds_themes_and_interactive_chat_output_view():
         on_regenerate=dummy_regen,
     )
     labels = [getattr(c, "label", "") for c in view.children]
-    assert "Prev" in labels and "Next" in labels
+    assert any("Prev" in lb for lb in labels) and any("Next" in lb for lb in labels)
+    assert "Read All" in labels
     assert "Export Code (.zip)" in labels
     assert "TL;DR" in labels and "Deep Dive" in labels
     assert "Save .md" in labels and "Plain Text" in labels
@@ -155,3 +156,145 @@ async def test_output_embeds_themes_and_interactive_chat_output_view():
     assert "Download ZIP" in rlabels
     assert "Save .md" in rlabels
     assert "Export JSON" in rlabels
+
+
+@pytest.mark.asyncio
+async def test_zero_truncation_long_output_pagination_page_jump_and_report_embeds():
+    """Verify ultra-long (12,000+ char) responses NEVER cut off in embeds, reports, or plain-text splits."""
+    import discord
+    from ai_agent.models import AgentResponse, ToolResult
+    from ai_agent.output_engine import (
+        AIChatOutputView,
+        build_output_embeds,
+        split_plain_markdown,
+    )
+    from ai_agent.report_ui import AgentReportView, build_result_embeds
+
+    sections = []
+    for i in range(1, 9):
+        sections.append(
+            f"## Section {i}: Deep Architecture Guide\n"
+            + (f"Sentence number {i}.1 explains how Xypher handles long responses cleanly without dropping words. " * 22)
+            + f"\n```python\ndef section_{i}_handler(x):\n    return x * {i}\n```\n"
+        )
+    sentinel_end = "FINAL_SENTINEL_MARKER_NEVER_CUT_OFF_999"
+    huge_text = "\n\n".join(sections) + f"\n\n### Closing\n{sentinel_end}"
+    assert len(huge_text) > 10_000
+
+    # 1. Embed pagination preserves 100% of text, obeys Discord limits, and adds continuation banners
+    embeds, _theme, blocks = build_output_embeds(huge_text, prompt_preview="Write a complete deep guide")
+    assert len(embeds) >= 4
+    assert len(blocks) == 8
+    for idx, emb in enumerate(embeds):
+        assert len(emb.description or "") <= 4096
+        assert len(emb) <= 6000
+        if idx < len(embeds) - 1:
+            assert "Continued on next page" in (emb.description or "")
+        else:
+            assert sentinel_end in (emb.description or "")
+            assert "End of response" in (emb.description or "")
+    assert "words" in (embeds[0].footer.text or "")
+
+    # 2. AIChatOutputView on 3+ pages has First/Prev/Next/Last, Page Jump select, Read All, and valid Discord row counts
+    view = AIChatOutputView(embeds=embeds, full_text=huge_text, requester_id=42, code_blocks=blocks)
+    has_select = any(isinstance(c, discord.ui.Select) for c in view.children)
+    labels = [getattr(c, "label", "") for c in view.children if isinstance(c, discord.ui.Button)]
+    assert has_select is True
+    assert "⏮" in labels and "⏭" in labels
+    assert "Read All" in labels
+    # Verify Discord's 5-items-per-row constraint
+    row_counts = {}
+    for item in view.children:
+        r = item.row if item.row is not None else 0
+        row_counts[r] = row_counts.get(r, 0) + (5 if isinstance(item, discord.ui.Select) else 1)
+    assert all(cnt <= 5 for cnt in row_counts.values())
+
+    # 3. Plain-text splitter preserves sentinel & balances fences within 2000 chars
+    plain_chunks = split_plain_markdown(huge_text, limit=1900)
+    assert len(plain_chunks) >= 6
+    assert all(len(ch) <= 2000 for ch in plain_chunks)
+    assert all(ch.count("```") % 2 == 0 for ch in plain_chunks)
+    assert sentinel_end in plain_chunks[-1]
+
+    # 4. Execution Reports (build_result_embeds) NEVER truncate long summaries at 2200 chars!
+    long_report_resp = AgentResponse(
+        text=huge_text,
+        request_id="req_long_report",
+        results=[ToolResult(tool_name="create_text_channel", success=True, summary="Created #guide", verified=True)],
+    )
+    rep_embeds = build_result_embeds(long_report_resp)
+    assert len(rep_embeds) >= 4
+    assert all(len(e) <= 6000 for e in rep_embeds)
+    assert sentinel_end in (rep_embeds[-1].description or "")
+    rview = AgentReportView(response=long_report_resp, requester_id=42, embeds=rep_embeds)
+    rlabels = [getattr(c, "label", "") for c in rview.children]
+    assert "Read All" in rlabels and any("Next" in lb for lb in rlabels)
+
+
+@pytest.mark.asyncio
+async def test_agent_auto_continues_when_llm_hits_length_limit(tmp_path):
+    """Verify XypherAgent automatically continues seamlessly when finish_reason == 'length' so replies never cut off mid-sentence."""
+    from types import SimpleNamespace
+    from ai_agent.agent import XypherAgent
+    from ai_agent.config import AgentGlobalConfig
+    from ai_agent.models import ProviderMessage
+    from ai_agent.provider import LLMProvider
+
+    class TruncatingThenFinishingProvider(LLMProvider):
+        def __init__(self):
+            self.calls = 0
+
+        async def resolve_model(self, requested_model=None):
+            return "test-model"
+
+        async def supports_tool_calling(self, model):
+            return True
+
+        async def chat_completion(self, messages, tools=None, model=None, temperature=0.3, max_tokens=4096, timeout=45.0):
+            self.calls += 1
+            if self.calls == 1:
+                assert max_tokens >= 4096
+                return ProviderMessage(
+                    content="Part one of a very long explanation that was about to get cut",
+                    model="test-model",
+                    finish_reason="length",
+                    usage={"total_tokens": 500},
+                )
+            return ProviderMessage(
+                content=" off, but seamlessly completed by Xypher Auto-Continue!",
+                model="test-model",
+                finish_reason="stop",
+                usage={"total_tokens": 120},
+            )
+
+    cfg = AgentGlobalConfig(enabled=True, provider="groq", api_key="gsk_test", db_path=str(tmp_path / "agent.db"))
+    prov = TruncatingThenFinishingProvider()
+    agent = XypherAgent(bot=SimpleNamespace(user=SimpleNamespace(id=1)), global_config=cfg, provider=prov)
+    await agent.initialize()
+    try:
+        guild = SimpleNamespace(
+            id=101,
+            name="TestGuild",
+            owner_id=55,
+            channels=[],
+            categories=[],
+            roles=[],
+            members=[],
+            me=SimpleNamespace(id=1, guild_permissions=SimpleNamespace(administrator=True)),
+        )
+        channel = SimpleNamespace(id=202, name="general")
+        author = SimpleNamespace(id=55, name="tester", display_name="tester", guild_permissions=SimpleNamespace(administrator=True))
+
+        resp = await agent.handle_instruction(
+            instruction="Write an exhaustive multi-part guide",
+            guild=guild,
+            channel=channel,
+            author=author,
+        )
+        assert prov.calls == 2
+        assert "Part one of a very long explanation" in resp.text
+        assert "seamlessly completed by Xypher Auto-Continue!" in resp.text
+        assert resp.tokens_used == 620
+    finally:
+        await agent.close()
+

@@ -111,6 +111,7 @@ from ai_agent import (
     render_histogram_chart,
     render_line_chart,
     should_use_rich_embed,
+    split_plain_markdown,
     text_crypto_utility,
 )
 from ai_agent.permissions import format_permission_list, format_permission_name
@@ -944,7 +945,7 @@ class AI (commands .Cog ):
             "model":await self ._resolve_groq_model (),
             "messages":api_messages ,
             "temperature":0.8 ,
-            "max_tokens":1000 ,
+            "max_tokens":3072 ,
             "top_p":0.9 
             }
 
@@ -1066,21 +1067,26 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             if res .extraction .metadata :
                 for mk ,mv in list (res .extraction .metadata .items ())[:4 ]:
                     meta_bits .append (f"{mk}: `{mv}`")
-            embed =discord .Embed (
-                title =f"{XYPHER_SEARCH} Xypher AI V3 Analysis — `{res.filename}`",
-                description =res .analysis [:3900 ],
-                color =0x5865F2 ,
-                timestamp =discord .utils .utcnow (),
+            full_analysis =format_ai_output (res .analysis or "No analysis returned.")
+            embeds ,_theme ,code_blocks =build_output_embeds (
+                full_analysis ,
+                title_override =f"Analysis — {res.filename}"[:90 ],
             )
-            embed .add_field (name =f"{INDEX} Metadata",value =" • ".join (meta_bits )[:1024 ],inline =False )
+            embeds [0 ].add_field (name =f"{INDEX} Metadata",value =" • ".join (meta_bits )[:1024 ],inline =False )
             if res .extraction .warnings :
-                embed .add_field (
+                embeds [0 ].add_field (
                     name =f"{ZWARNING} Notes",
                     value ="\n".join (f"{ARROWRED} {w}"for w in res .extraction .warnings [:5 ])[:1024 ],
                     inline =False ,
                 )
-            embed .set_footer (text =f"Analyzed for {ctx.author} • Model: {res.model_used or 'auto'}")
-            await ctx .send (embed =embed )
+            view =self ._build_chat_output_view (
+                embeds =embeds ,
+                full_text =full_analysis ,
+                requester_id =ctx .author .id ,
+                code_blocks =code_blocks ,
+            )
+            sent =await ctx .send (embed =embeds [0 ],view =view )
+            view .message =sent 
             return 
 
         # Text-only fallback
@@ -1270,7 +1276,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 ],
                 tools =None ,
                 temperature =0.35 ,
-                max_tokens =1800 ,
+                max_tokens =3584 ,
             )
             formatted =format_ai_output (resp .content or "No explanation generated.")
             agent_resp =AgentResponse (
@@ -1491,7 +1497,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 ],
                 tools =None ,
                 temperature =0.25 ,
-                max_tokens =1200 ,
+                max_tokens =2560 ,
             )
             formatted =format_ai_output (resp .content or "No summary generated.")
             agent_resp =AgentResponse (
@@ -1553,7 +1559,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                     messages =[{"role":"user","content":question }],
                     tools =None ,
                     temperature =0.35 ,
-                    max_tokens =1600 ,
+                    max_tokens =3584 ,
                 )
                 formatted =format_ai_output (resp .content or "Done!")
                 embeds ,_theme ,code_blocks =build_output_embeds (formatted ,prompt_preview =question )
@@ -2248,8 +2254,8 @@ Support server: https://discord.gg/hp3Z8GZeef"""
 
     # ── Xypher AI Agent V2 Dispatch & Commands ─────────────────────
 
-    def _build_report_view (self ,response :AgentResponse ,requester_id :int ):
-        """Attach interactive Inspect / Undo / Export JSON / Re-run / Dismiss buttons to execution reports."""
+    def _build_report_view (self ,response :AgentResponse ,requester_id :int ,embeds :Optional [list ]=None ):
+        """Attach interactive Pagination / Read All / Inspect / Undo / Export JSON / Re-run / Dismiss buttons to execution reports."""
 
         async def _handle_undo (interaction :discord .Interaction ,op_ids :list ):
             ok_count =0 
@@ -2287,6 +2293,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             requester_id =requester_id ,
             on_undo =_handle_undo ,
             on_rerun =_handle_rerun ,
+            embeds =embeds ,
         )
 
     def _build_chat_output_view (
@@ -2305,25 +2312,28 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             await interaction .response .defer (ephemeral =True )
             if kind =="tldr":
                 sys_msg ="You are Xypher AI V5. Condense the provided answer into 3–5 ultra-crisp bullet points (<= 600 chars)."
-                user_msg =f"Give a super crisp TL;DR of this response:\n\n{full_text[:4000]}"
-                title =f"{THUNDER} Quick TL;DR"
-                color =0x0EA5E9 
+                user_msg =f"Give a super crisp TL;DR of this response:\n\n{full_text[:6000]}"
+                title ="Quick TL;DR"
             else :
                 sys_msg ="You are Xypher AI V5. Provide a deeper technical dive with concrete examples, edge cases, and next steps."
-                user_msg =f"Expand on this answer with deeper insight, examples, and edge cases:\n\n{full_text[:4000]}"
-                title =f"{STAR} Deep Dive"
-                color =0x6366F1 
+                user_msg =f"Expand on this answer with deeper insight, examples, and edge cases:\n\n{full_text[:6000]}"
+                title ="Deep Dive"
             try :
                 res =await self .agent .provider .chat_completion (
                     messages =[{"role":"system","content":sys_msg },{"role":"user","content":user_msg }],
                     tools =None ,
                     temperature =0.3 ,
-                    max_tokens =1400 ,
+                    max_tokens =3072 ,
                 )
                 body =format_ai_output (res .content or "No output generated.")
-                emb =discord .Embed (title =title ,description =body [:4000 ],color =color ,timestamp =discord .utils .utcnow ())
-                emb .set_footer (text =f"{(res.model or 'auto').split('/')[-1]} • Xypher AI V5")
-                await interaction .followup .send (embed =emb ,ephemeral =True )
+                t_embeds ,_t_theme ,t_code =build_output_embeds (body ,title_override =title )
+                t_view =AIChatOutputView (
+                    embeds =t_embeds ,
+                    full_text =body ,
+                    requester_id =interaction .user .id ,
+                    code_blocks =t_code ,
+                )
+                await interaction .followup .send (embed =t_embeds [0 ],view =t_view ,ephemeral =True )
             except Exception as exc :
                 await interaction .followup .send (f"{CROSS} Could not transform response: `{redact_secrets(str(exc))[:200]}`",ephemeral =True )
 
@@ -2388,27 +2398,25 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                     policy_used =response .policy_used ,
                     requester_id =interaction .user .id ,
                 )
-                result_embed =self .agent .build_result_embed (
+                result_embeds =self .agent .build_result_embeds (
                     approved_response ,
                     guild =interaction .guild ,
                     bot =self .bot ,
                     title_override =f"{ZSAFE} Xypher AI Agent • Approved Plan Report"if ok else f"{ZWARNING} Xypher AI Agent • Approved Plan Issues",
                     approved_by =interaction .user ,
                 )
-                if result_embed is None :
-                    result_embed =discord .Embed (
-                        title =f"{TICK} Approved Plan Executed"if ok else f"{ZWARNING} Approved Plan Completed with Issues",
-                        description =report [:3900 ],
-                        color =0x10B981 if ok else 0xF59E0B ,
-                        timestamp =discord .utils .utcnow (),
+                if not result_embeds :
+                    fb_embeds ,_ ,_ =build_output_embeds (
+                        report or "Done!",
+                        title_override ="Approved Plan Executed"if ok else "Approved Plan Completed with Issues",
                     )
-                    result_embed .set_footer (text =f"Approved by {interaction.user} • {approval_id}")
+                    result_embeds =fb_embeds 
                 try :
                     await interaction .message .edit (view =view )
                 except Exception :
                     pass
-                report_view =self ._build_report_view (approved_response ,requester_id =interaction .user .id )
-                sent_report =await interaction .followup .send (embed =result_embed ,view =report_view )
+                report_view =self ._build_report_view (approved_response ,requester_id =interaction .user .id ,embeds =result_embeds )
+                sent_report =await interaction .followup .send (embed =result_embeds [0 ],view =report_view )
                 report_view .message =sent_report 
                 if getattr (sent_report ,"id",None ):
                     self ._ai_message_ids .append (sent_report .id )
@@ -2449,10 +2457,10 @@ Support server: https://discord.gg/hp3Z8GZeef"""
 
         # If mutating tools were executed, files generated, or errors occurred, show rich interactive Execution Report
         discord_files =attachments_to_discord_files (response .attachments )if getattr (response ,"attachments",None )else []
-        report_embed =self .agent .build_result_embed (response ,guild =guild ,bot =self .bot )
-        if report_embed is not None :
-            report_view =self ._build_report_view (response ,requester_id =requester_id )
-            send_kwargs ={"embed":report_embed ,"view":report_view ,"allowed_mentions":mentions }
+        report_embeds =self .agent .build_result_embeds (response ,guild =guild ,bot =self .bot )
+        if report_embeds :
+            report_view =self ._build_report_view (response ,requester_id =requester_id ,embeds =report_embeds )
+            send_kwargs ={"embed":report_embeds [0 ],"view":report_view ,"allowed_mentions":mentions }
             if discord_files :
                 send_kwargs ["files"]=discord_files [:10 ]
             if reply_to :
@@ -2494,15 +2502,19 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 self ._ai_message_ids .append (sent .id )
             return 
 
-        # Short casual chat or explicit plain/compact mode — crisp natural message feel
+        # Short casual chat or explicit plain/compact mode — zero-truncation multi-chunk delivery!
         if discord_files :
-            text_preview =formatted_text [:1950 ]or "Here are your generated files!"
+            parts =split_plain_markdown (formatted_text or "Here are your generated files!",limit =1950 )
             if reply_to :
-                sent =await reply_to .reply (text_preview ,files =discord_files [:10 ],allowed_mentions =mentions )
+                sent =await reply_to .reply (parts [0 ],files =discord_files [:10 ],allowed_mentions =mentions )
             else :
-                sent =await channel .send (text_preview ,files =discord_files [:10 ],allowed_mentions =mentions )
+                sent =await channel .send (parts [0 ],files =discord_files [:10 ],allowed_mentions =mentions )
             if getattr (sent ,"id",None ):
                 self ._ai_message_ids .append (sent .id )
+            for extra_part in parts [1 :]:
+                extra_msg =await channel .send (extra_part ,allowed_mentions =mentions )
+                if getattr (extra_msg ,"id",None ):
+                    self ._ai_message_ids .append (extra_msg .id )
             return 
         await self .split_and_send (channel ,formatted_text or "Done!",reply_to =reply_to ,allowed_mentions =mentions )
 
@@ -2962,14 +2974,19 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             if not res .success :
                 await ctx .send (f"{CROSS} ZIP inspection failed: {res.error}")
                 return 
-            embed =discord .Embed (
-                title =f"{CODEBASE} ZIP Archive Analysis — `{uploaded_zip.filename}`",
-                description =res .analysis [:3900 ],
-                color =0x5865F2 ,
-                timestamp =discord .utils .utcnow (),
+            full_zip_analysis =format_ai_output (res .analysis or "No analysis returned.")
+            embeds ,_theme ,code_blocks =build_output_embeds (
+                full_zip_analysis ,
+                title_override =f"ZIP Archive Analysis — {uploaded_zip.filename}"[:90 ],
             )
-            embed .set_footer (text =f"Files: {res.extraction.metadata.get('total_files', 0)} • Safe Zip-Slip & Bomb Checked")
-            await ctx .send (embed =embed )
+            view =self ._build_chat_output_view (
+                embeds =embeds ,
+                full_text =full_zip_analysis ,
+                requester_id =ctx .author .id ,
+                code_blocks =code_blocks ,
+            )
+            sent =await ctx .send (embed =embeds [0 ],view =view )
+            view .message =sent 
             return 
 
         if not request or not request .strip ():
@@ -3023,27 +3040,33 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             await ctx .send (f"{CROSS} Debugging failed: `{redact_secrets(str(exc))[:240]}`")
             return 
 
-        embed =discord .Embed (
-            title =f"{ZWRENCH} Xypher AI V3 Debug Report",
-            description =f"> {ZWARNING} **Root Cause:** {res.root_cause}\n\n{res.explanation[:3000]}",
-            color =0x10B981 ,
-            timestamp =discord .utils .utcnow (),
+        full_debug =format_ai_output (f"> {ZWARNING} **Root Cause:** {res.root_cause}\n\n{res.explanation or ''}")
+        embeds ,_theme ,code_blocks =build_output_embeds (
+            full_debug ,
+            title_override ="Xypher AI V5 Debug Report",
         )
         if res .fixed_files :
-            embed .add_field (
+            embeds [0 ].add_field (
                 name =f"{TICK} Fixed Files ({len(res.fixed_files)})",
                 value =", ".join (f"`{f.path}`"for f in res .fixed_files [:10 ]),
                 inline =False ,
             )
         if res .unified_diff :
-            embed .add_field (
+            embeds [0 ].add_field (
                 name =f"{CODEBASE} Patch Preview",
                 value =f"```diff\n{res.unified_diff[:950]}\n```",
                 inline =False ,
             )
-        embed .set_footer (text =f"Task: {rec.task_id} • Model: {res.model_used or 'auto'}")
         files =attachments_to_discord_files (res .attachments )
-        await ctx .send (embed =embed ,files =files [:10 ])
+        view =self ._build_chat_output_view (
+            embeds =embeds ,
+            full_text =full_debug ,
+            requester_id =ctx .author .id ,
+            attachments =res .attachments ,
+            code_blocks =code_blocks ,
+        )
+        sent =await ctx .send (embed =embeds [0 ],files =files [:10 ],view =view )
+        view .message =sent 
 
     @ai .command (name ="research",aliases =["web","docs"],description ="Search the internet, documentation, and GitHub with cited sources")
     @app_commands .describe (query ="Topic, error message, API doc query, or public URL to research")
@@ -3141,21 +3164,27 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 f"> {XYPHERLINKS} **[{meta.full_name}]({meta.html_url})** • `{meta.language}` • "
                 f"`★ {meta.stars:,}` • `Forks: {meta.forks:,}` • `Branch: {meta.default_branch}`\n\n"
             )
-        embed =discord .Embed (
-            title =f"{CODEBASE} GitHub Analysis ({res.mode}) — `{res.repo_full_name}`",
-            description =(header +res .summary )[:3950 ],
-            color =0x5865F2 ,
-            timestamp =discord .utils .utcnow (),
+        full_gh =format_ai_output (header +(res .summary or ""))
+        embeds ,_theme ,code_blocks =build_output_embeds (
+            full_gh ,
+            title_override =f"GitHub Analysis ({res.mode}) — {res.repo_full_name}"[:90 ],
         )
         if res .files_inspected :
-            embed .add_field (
+            embeds [0 ].add_field (
                 name =f"{INDEX} Files Inspected ({len(res.files_inspected)} / {len(res.tree_paths)} total)",
                 value =", ".join (f"`{p}`"for p in res .files_inspected [:10 ])[:1024 ],
                 inline =False ,
             )
-        embed .set_footer (text =f"Read-only analysis (never pushes remotely) • Task: {rec.task_id}")
         files =attachments_to_discord_files (res .attachments )
-        await ctx .send (embed =embed ,files =files [:10 ])
+        view =self ._build_chat_output_view (
+            embeds =embeds ,
+            full_text =full_gh ,
+            requester_id =ctx .author .id ,
+            attachments =res .attachments ,
+            code_blocks =code_blocks ,
+        )
+        sent =await ctx .send (embed =embeds [0 ],files =files [:10 ],view =view )
+        view .message =sent 
 
     @ai .command (name ="run",aliases =["sandbox","exec"],description ="Run Python or Node.js code safely inside an isolated Docker sandbox")
     @app_commands .describe (language ="python or node/javascript",code ="Code to execute inside Docker sandbox")
@@ -3358,17 +3387,23 @@ Support server: https://discord.gg/hp3Z8GZeef"""
         if not res .success :
             await ctx .send (f"{CROSS} {res.error or f'No Wikipedia article found for `{topic}`.'}")
             return 
-        embed =discord .Embed (
-            title =f"{INFO} Wikipedia — {res.title}",
-            url =res .url or None ,
-            description =(f"*{res.description}*\n\n"if res .description else "")+res .summary [:3600 ],
-            color =0x5865F2 ,
-            timestamp =discord .utils .utcnow (),
+        full_wiki =format_ai_output ((f"*{res.description}*\n\n"if res .description else "")+(res .summary or ""))
+        embeds ,_theme ,code_blocks =build_output_embeds (
+            full_wiki ,
+            title_override =f"Wikipedia — {res.title}"[:90 ],
         )
+        if res .url :
+            embeds [0 ].url =res .url 
         if res .thumbnail_url :
-            embed .set_thumbnail (url =res .thumbnail_url )
-        embed .set_footer (text ="Xypher AI V4 • Wikipedia REST API")
-        await ctx .send (embed =embed )
+            embeds [0 ].set_thumbnail (url =res .thumbnail_url )
+        view =self ._build_chat_output_view (
+            embeds =embeds ,
+            full_text =full_wiki ,
+            requester_id =ctx .author .id ,
+            code_blocks =code_blocks ,
+        )
+        sent =await ctx .send (embed =embeds [0 ],view =view )
+        view .message =sent 
 
     @ai .command (name ="data",aliases =["dataset","csv","stats"],description ="Analyze CSV/TSV/JSON data with exact statistics, outliers, correlations & PNG chart")
     @app_commands .describe (query ="Optional question OR inline CSV / `Label: Value` dataset")
@@ -3409,21 +3444,26 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             await ctx .send (f"{CROSS} Data analysis failed: `{res.error}`")
             return 
 
-        embed =discord .Embed (
-            title =f"{INDEX} Xypher AI V4 Data Analysis — `{res.source_name}`",
-            description =res .summary_markdown [:3900 ],
-            color =0x5865F2 ,
-            timestamp =discord .utils .utcnow (),
-        )
+        full_data_md =format_ai_output (res .summary_markdown or "")
         if res .ai_insights :
-            embed .add_field (name =f"{ZAI} AI Executive Insights",value =res .ai_insights [:1024 ],inline =False )
-
+            full_data_md =f"{full_data_md}\n\n### AI Executive Insights\n{format_ai_output(res.ai_insights)}"
+        embeds ,_theme ,code_blocks =build_output_embeds (
+            full_data_md ,
+            title_override =f"Data Analysis — {res.source_name}"[:90 ],
+        )
         png_att =next ((a for a in res .attachments if a .filename .endswith (".png")),None )
         if png_att is not None :
-            embed .set_image (url =f"attachment://{png_att.filename}")
-        embed .set_footer (text =f"Xypher AI V4 • {res.row_count:,} rows × {res.column_count} cols • Exact Statistical Engine")
+            embeds [0 ].set_image (url =f"attachment://{png_att.filename}")
         files =attachments_to_discord_files (res .attachments )
-        await ctx .send (embed =embed ,files =files [:5 ])
+        view =self ._build_chat_output_view (
+            embeds =embeds ,
+            full_text =full_data_md ,
+            requester_id =ctx .author .id ,
+            attachments =res .attachments ,
+            code_blocks =code_blocks ,
+        )
+        sent =await ctx .send (embed =embeds [0 ],files =files [:5 ],view =view )
+        view .message =sent 
 
     @ai .command (name ="chart",aliases =["plot","graph"],description ="Generate a dark-mode PNG bar, line, or histogram chart")
     @app_commands .describe (chart_type ="bar | line | histogram",spec ="Title | Label1:Value1, Label2:Value2, ...")
@@ -3654,7 +3694,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 ],
                 tools =None ,
                 temperature =0.4 ,
-                max_tokens =1400 ,
+                max_tokens =3072 ,
             )
             formatted =format_ai_output (resp .content or "Could not rewrite text.")
             agent_resp =AgentResponse (
@@ -3701,7 +3741,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 ],
                 tools =None ,
                 temperature =0.3 ,
-                max_tokens =1800 ,
+                max_tokens =3584 ,
             )
             formatted =format_ai_output (resp .content or "No comparison generated.")
             agent_resp =AgentResponse (
