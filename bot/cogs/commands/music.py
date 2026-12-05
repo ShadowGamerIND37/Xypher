@@ -349,9 +349,20 @@ class Music(commands.Cog):
                 await self.check_inactivity(guild.id) 
             await asyncio.sleep(60) 
 
+    async def _is_247_guild(self, guild_id: int) -> bool:
+        groove = self.client.get_cog("GrooveMusic")
+        if groove and hasattr(groove, "is_247"):
+            try:
+                return bool(await groove.is_247(guild_id))
+            except Exception:
+                return False
+        return False
+
     async def check_inactivity(self, guild_id):
         guild = self.client.get_guild(guild_id)
         if not guild:
+            return
+        if await self._is_247_guild(guild_id):
             return
 
         player = None
@@ -365,6 +376,8 @@ class Music(commands.Cog):
 
     async def inactivity_timer(self, guild):
         await asyncio.sleep(self.inactivity_timeout)
+        if await self._is_247_guild(guild.id):
+            return
         if len(guild.voice_channels[0].members) == 1:
             player = None
             for vc in self.client.voice_clients:
@@ -422,6 +435,8 @@ class Music(commands.Cog):
                 else:
                     await player.ctx.send(view=CV2("No suitable track found for autoplay."))
             else:
+                if player.guild and await self._is_247_guild(player.guild.id):
+                    return
                 await player.disconnect()
                 support = Button(label='Support', style=discord.ButtonStyle.link, url='https://discord.gg/hp3Z8GZeef')
                 vote = Button(label='Vote', style=discord.ButtonStyle.link, url='https://top.gg/bot//vote')
@@ -466,12 +481,22 @@ class Music(commands.Cog):
         
             return"""
             
-        tracks = await wavelink.Playable.search(query)
+        groove = self.client.get_cog("GrooveMusic")
+        tracks = None
+        if groove and hasattr(groove, "_search_with_user_source"):
+            try:
+                tracks = await groove._search_with_user_source(ctx.author.id, query)
+            except Exception:
+                tracks = None
+        if not tracks:
+            tracks = await wavelink.Playable.search(query)
         if not tracks:
             await ctx.send(view=CV2("No results found."))
             return
 
         if isinstance(tracks, wavelink.Playlist):
+            for t in tracks.tracks:
+                t.extras = {"requester_id": ctx.author.id}
             await vc.queue.put_wait(tracks.tracks)
             await ctx.send(view=CV2(f"{ZPLUS} Added playlist [{tracks.name}](https://discord.gg/hp3Z8GZeef) with **{len(tracks.tracks)} songs** to the queue."))
             if not vc.playing:
@@ -480,6 +505,7 @@ class Music(commands.Cog):
                 await self.display_player_embed(vc, track, ctx)
         else:
             track = tracks[0]
+            track.extras = {"requester_id": ctx.author.id}
             await vc.queue.put_wait(track)
             await ctx.send(view=CV2(f"{ZPLUS}   Added [{track.title}](https://discord.gg/hp3Z8GZeef) to the queue."))
             if not vc.playing:

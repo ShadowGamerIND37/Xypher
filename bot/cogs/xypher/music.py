@@ -31,4 +31,4 @@ class _music(commands.Cog):
 
     @commands.group()
     async def __Music__(self, ctx: commands.Context):
-        """`play` , `search` , `loop` , `autoplay` , `nowplaying` , `shuffle` , `stop` , `skip` , `seek` , `join` , `disconnect` , `replay` , `queue` , `clearqueue` , `pause` , `resume` , `volume` , `filter` , `filter enable` , `filter disable`"""
+        """`play` , `search` , `loop` , `autoplay` , `nowplaying` , `shuffle` , `stop` , `skip` , `forceskip` , `skipto` , `previous` , `seek` , `forward` , `rewind` , `move` , `remove` , `leavecleanup` , `history` , `grab` , `lyrics` , `artistradio` , `mood` , `similar` , `sleep` , `speed` , `forcefix` , `like` , `likeall` , `showliked` , `playliked` , `unlike` , `247` , `source` , `join` , `disconnect` , `replay` , `queue` , `clearqueue` , `pause` , `resume` , `volume` , `filter` , `filter enable` , `filter disable`"""
