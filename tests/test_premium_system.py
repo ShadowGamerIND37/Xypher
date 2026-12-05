@@ -326,6 +326,28 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         assert "Examples" in embed.description
         assert "Premium category" in embed.footer.text
 
+        # Verify ALL Premium files use custom Discord emojis (zero plain Unicode emojis)
+        import re
+        unicode_emoji_re = re.compile(
+            r"[\U0001F300-\U0001FAFF\u2600-\u26FF\u2700-\u27BF]"
+        )
+        for rel in [
+            BOT_DIR / "cogs" / "commands" / "premium.py",
+            BOT_DIR / "cogs" / "xypher" / "premium.py",
+            BOT_DIR / "utils" / "premium_tasks.py",
+        ]:
+            text = rel.read_text(encoding="utf-8")
+            assert not unicode_emoji_re.findall(text), f"Plain Unicode emoji found in {rel}"
+
+        # Every button and select option in Premium views uses a custom Discord emoji
+        for opt in help_view.children[1].options:
+            assert opt.emoji is not None and opt.emoji.is_custom_emoji()
+        assert help_view.categories_btn.emoji is not None and help_view.categories_btn.emoji.is_custom_emoji()
+
+        perks_view = pmod.PerksPaginationView(author_id=12345)
+        assert perks_view.prev_btn.emoji.is_custom_emoji()
+        assert perks_view.next_btn.emoji.is_custom_emoji()
+
         await bot.close()
 
     asyncio.run(_run())

@@ -60,16 +60,38 @@ from utils.config import (
     VERSION,
 )
 from utils.emoji import (
+    BLACKCROWN,
+    CAST,
     CHECKMARK,
     CROSS,
+    DELETE_ALT1,
+    DISABLE,
+    EMOTE,
+    ENABLE,
+    HOME,
     INFO,
     LOCK,
+    MESSAGE,
+    MUSIC,
     NEXT_ALT1,
+    NITRO_BOOST,
     PREMIUM as EMOJI_PREMIUM,
     STAR,
+    TADAA,
+    THUNDER,
+    TICKET,
+    TIMER,
     WARNING,
+    XYPHER_CODE,
+    XYPHER_GLOBAL,
+    ZAI,
     ZBACK,
+    ZBOT,
+    ZPEOPLE,
+    ZPLUS,
+    ZROCKET,
     ZSETTINGS,
+    ZWRENCH,
 )
 from utils.premium_db import (
     PremiumDatabase,
@@ -366,21 +388,21 @@ class PerksPaginationView(AuthorLockedView):
             desc = (
                 f"Upgrade your server with [Premium]({SUPPORT_URL}) to unlock higher limits & exclusive customization.\n"
                 "────────────────────────\n"
-                f"**Tickets & Support**\n"
+                f"{TICKET} **Tickets & Support**\n"
                 f"{EMOJI_ARROW} **Ticket Panel Description:** `{p['ticket_panel_chars'][0]:,}` → **`{p['ticket_panel_chars'][1]:,}`** chars\n"
                 f"{EMOJI_ARROW} **Ticket Categories:** `{p['ticket_categories'][0]}` → **`{p['ticket_categories'][1]}`**\n"
                 f"{EMOJI_ARROW} **Staff Ping Roles:** `{p['staff_pings'][0]}` → **`{p['staff_pings'][1]}`**\n"
-                f"{EMOJI_ARROW} **Custom Ticket Channel Names:** Free `No` → **`Yes`**\n"
-                f"{EMOJI_ARROW} **Claim / Unclaim Tickets:** Free `No` → **`Yes`**\n"
-                f"{EMOJI_ARROW} **Close Ticket DM Summary:** Free `No` → **`Yes`**\n\n"
-                f"**Reminders, AI, Reviews & Customization**\n"
-                f"{EMOJI_ARROW} **Reminders per User:** `{p['reminders_per_user'][0]}` → **`{p['reminders_per_user'][1]}`**\n"
-                f"{EMOJI_ARROW} **Reminder Horizon:** `{p['reminder_days'][0]}` days → **`{p['reminder_days'][1]}`** days\n"
-                f"{EMOJI_ARROW} **AI Assistant Requests/Day:** `{p['ai_requests_per_day'][0]}` → **`{p['ai_requests_per_day'][1]:,}`**\n"
-                f"{EMOJI_ARROW} **AI Bulk Member Actions:** `{p['ai_bulk_members'][0]}` → **`{p['ai_bulk_members'][1]:,}`**\n"
-                f"{EMOJI_ARROW} **Review / Feedback Length:** `{p['review_chars'][0]}` → **`{p['review_chars'][1]:,}`** chars\n"
-                f"{EMOJI_ARROW} **Welcome / Leave Custom Images:** Free `No` → **`Yes`**\n"
-                f"{EMOJI_ARROW} **Custom Bot Profile (Nick/Avatar/Banner):** Free `No` → **`Yes`**"
+                f"{EMOJI_ARROW} **Custom Ticket Channel Names:** {DISABLE} Free → {ENABLE} **Premium**\n"
+                f"{EMOJI_ARROW} **Claim / Unclaim Tickets:** {DISABLE} Free → {ENABLE} **Premium**\n"
+                f"{EMOJI_ARROW} **Close Ticket DM Summary:** {DISABLE} Free → {ENABLE} **Premium**\n\n"
+                f"{ZSETTINGS} **Reminders, AI, Reviews & Customization**\n"
+                f"{EMOJI_ARROW} {TIMER} **Reminders per User:** `{p['reminders_per_user'][0]}` → **`{p['reminders_per_user'][1]}`**\n"
+                f"{EMOJI_ARROW} {TIMER} **Reminder Horizon:** `{p['reminder_days'][0]}` days → **`{p['reminder_days'][1]}`** days\n"
+                f"{EMOJI_ARROW} {ZAI} **AI Assistant Requests/Day:** `{p['ai_requests_per_day'][0]}` → **`{p['ai_requests_per_day'][1]:,}`**\n"
+                f"{EMOJI_ARROW} {ZAI} **AI Bulk Member Actions:** `{p['ai_bulk_members'][0]}` → **`{p['ai_bulk_members'][1]:,}`**\n"
+                f"{EMOJI_ARROW} {MESSAGE} **Review / Feedback Length:** `{p['review_chars'][0]}` → **`{p['review_chars'][1]:,}`** chars\n"
+                f"{EMOJI_ARROW} {EMOTE} **Welcome / Leave Custom Images:** {DISABLE} Free → {ENABLE} **Premium**\n"
+                f"{EMOJI_ARROW} {ZBOT} **Custom Bot Profile (Nick/Avatar/Banner):** {DISABLE} Free → {ENABLE} **Premium**"
             )
             return build_premium_embed(
                 "Premium Perks",
@@ -392,14 +414,14 @@ class PerksPaginationView(AuthorLockedView):
             f"Xypher offers **two separate [Premium]({SUPPORT_URL}) tiers** designed for communities and power users.\n"
             "────────────────────────\n"
             f"{EMOJI_PREMIUM} **Server Premium (16-digit Codes & Slots)**\n"
-            f"{EMOJI_ARROW} **How it works:** 1 slot powers 1 server. Duration starts when activated (`>premium activate`).\n"
-            f"{EMOJI_ARROW} **Stacking:** Activate another slot anytime — new plans queue right after the current end date.\n"
-            f"{EMOJI_ARROW} **Unlocks:** All server limits above + custom bot nickname, avatar & banner (`>premium profile`).\n\n"
-            f"{STAR} **User Premium (Personal — All Servers)**\n"
-            f"{EMOJI_ARROW} **How it works:** Follows *you* across every server you share with Xypher (never upgrades a server or creates a slot).\n"
-            f"{EMOJI_ARROW} **No-Prefix Mode:** Toggle `>premium noprefix on/off` or `>noprefix on/off`.\n"
-            f"{EMOJI_ARROW} **Music Perks:** Personal playlists, advanced audio filters & **250**-track queue anywhere.\n"
-            f"{EMOJI_ARROW} **Longer Reviews:** Up to **1,050**-character feedback reviews in any server."
+            f"{EMOJI_ARROW} {ZROCKET} **How it works:** 1 slot powers 1 server. Duration starts when activated (`>premium activate`).\n"
+            f"{EMOJI_ARROW} {NITRO_BOOST} **Stacking:** Activate another slot anytime — new plans queue right after the current end date.\n"
+            f"{EMOJI_ARROW} {ZBOT} **Unlocks:** All server limits above + custom bot nickname, avatar & banner (`>premium profile`).\n\n"
+            f"{BLACKCROWN} **User Premium (Personal — All Servers)**\n"
+            f"{EMOJI_ARROW} {STAR} **How it works:** Follows *you* across every server you share with Xypher (never upgrades a server or creates a slot).\n"
+            f"{EMOJI_ARROW} {THUNDER} **No-Prefix Mode:** Toggle `>premium noprefix on/off` or `>noprefix on/off`.\n"
+            f"{EMOJI_ARROW} {MUSIC} **Music Perks:** Personal playlists, advanced audio filters & **250**-track queue anywhere.\n"
+            f"{EMOJI_ARROW} {MESSAGE} **Longer Reviews:** Up to **1,050**-character feedback reviews in any server."
         )
         return build_premium_embed(
             "Server vs User Premium",
@@ -684,11 +706,11 @@ class BotProfileView(AuthorLockedView):
         banner_display = "`custom image`" if prof["banner_set"] else "`default`"
 
         desc = (
-            "Customize how **Xypher** looks in this server.\n"
+            f"{ZBOT} Customize how **Xypher** looks in this server.\n"
             "────────────────────────\n"
-            f"{EMOJI_ARROW} **Nickname:** {nick_display}\n"
-            f"{EMOJI_ARROW} **Avatar:** {avatar_display}\n"
-            f"{EMOJI_ARROW} **Banner:** {banner_display}"
+            f"{EMOJI_ARROW} {ZWRENCH} **Nickname:** {nick_display}\n"
+            f"{EMOJI_ARROW} {EMOTE} **Avatar:** {avatar_display}\n"
+            f"{EMOJI_ARROW} {CAST} **Banner:** {banner_display}"
         )
         embed = build_premium_embed(
             "Bot Profile",
@@ -763,7 +785,7 @@ class BotProfileView(AuthorLockedView):
         finally:
             self._busy = False
 
-    @discord.ui.button(label="Nickname", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="Nickname", style=discord.ButtonStyle.primary, emoji=ZWRENCH, row=0)
     async def nick_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self._require_server_premium(interaction):
             return
@@ -794,7 +816,7 @@ class BotProfileView(AuthorLockedView):
             ephemeral=True,
         )
 
-    @discord.ui.button(label="Avatar", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="Avatar", style=discord.ButtonStyle.primary, emoji=EMOTE, row=0)
     async def avatar_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self._require_server_premium(interaction):
             return
@@ -823,7 +845,7 @@ class BotProfileView(AuthorLockedView):
             ephemeral=True,
         )
 
-    @discord.ui.button(label="Banner", style=discord.ButtonStyle.primary, row=0)
+    @discord.ui.button(label="Banner", style=discord.ButtonStyle.primary, emoji=CAST, row=0)
     async def banner_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self._require_server_premium(interaction):
             return
@@ -858,10 +880,10 @@ class BotProfileView(AuthorLockedView):
         max_values=1,
         row=1,
         options=[
-            discord.SelectOption(label="Reset Nickname", value="nickname", description="Restore default bot nickname"),
-            discord.SelectOption(label="Reset Avatar", value="avatar", description="Restore default bot avatar"),
-            discord.SelectOption(label="Reset Banner", value="banner", description="Restore default bot banner"),
-            discord.SelectOption(label="Reset Everything", value="everything", description="Restore nickname, avatar, and banner"),
+            discord.SelectOption(label="Reset Nickname", value="nickname", description="Restore default bot nickname", emoji=ZWRENCH),
+            discord.SelectOption(label="Reset Avatar", value="avatar", description="Restore default bot avatar", emoji=EMOTE),
+            discord.SelectOption(label="Reset Banner", value="banner", description="Restore default bot banner", emoji=CAST),
+            discord.SelectOption(label="Reset Everything", value="everything", description="Restore nickname, avatar, and banner", emoji=DELETE_ALT1),
         ],
     )
     async def reset_select(self, interaction: discord.Interaction, select: discord.ui.Select) -> None:
@@ -902,6 +924,21 @@ class BotProfileView(AuthorLockedView):
         )
 
 
+PREMIUM_HELP_EMOJIS: Dict[str, str] = {
+    "premium": EMOJI_PREMIUM,
+    "perks": STAR,
+    "profile": ZBOT,
+    "activate": ZROCKET,
+    "redeem": XYPHER_CODE,
+    "add": ZPLUS,
+    "create": TADAA,
+    "grant": NITRO_BOOST,
+    "guilds": XYPHER_GLOBAL,
+    "users": ZPEOPLE,
+    "remove": DELETE_ALT1,
+}
+
+
 class PremiumHelpSelect(discord.ui.Select):
     def __init__(self) -> None:
         options = [
@@ -909,6 +946,7 @@ class PremiumHelpSelect(discord.ui.Select):
                 label=PREMIUM_HELP_DOCS[key]["title"],
                 value=key,
                 description=PREMIUM_HELP_DOCS[key]["short"][:100],
+                emoji=PREMIUM_HELP_EMOJIS[key],
             )
             for key in PREMIUM_HELP_ORDER
         ]
@@ -929,7 +967,7 @@ class PremiumHelpView(AuthorLockedView):
 
     def build_overview_embed(self) -> discord.Embed:
         lines = [
-            f"{EMOJI_ARROW} **`{PREMIUM_HELP_DOCS[k]['title']}`** — {PREMIUM_HELP_DOCS[k]['short']}"
+            f"{EMOJI_ARROW} {PREMIUM_HELP_EMOJIS[k]} **`{PREMIUM_HELP_DOCS[k]['title']}`** — {PREMIUM_HELP_DOCS[k]['short']}"
             for k in PREMIUM_HELP_ORDER
         ]
         desc = (
@@ -960,7 +998,7 @@ class PremiumHelpView(AuthorLockedView):
             footer_extra=f"Xypher v{VERSION} • Premium category",
         )
 
-    @discord.ui.button(label="Categories", style=discord.ButtonStyle.secondary, emoji=ZSETTINGS, row=1)
+    @discord.ui.button(label="Categories", style=discord.ButtonStyle.secondary, emoji=HOME, row=1)
     async def categories_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         await interaction.response.edit_message(embed=self.build_overview_embed(), view=self)
 

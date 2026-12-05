@@ -34,6 +34,17 @@ from utils.config import (
     SUPPORT_URL,
     VERSION,
 )
+from utils.emoji import (
+    DISABLE,
+    ENABLE,
+    INFO,
+    PREMIUM as EMOJI_PREMIUM,
+    STAR,
+    TICK,
+    WARNING,
+    ZBOT,
+    ZROCKET,
+)
 from utils.premium_db import PremiumDatabase, get_premium_db
 
 logger = logging.getLogger("xypher.premium.tasks")
@@ -66,11 +77,11 @@ def build_premium_embed(
 def build_perk_limit_embed(feature_label: str, free_limit: Any, premium_limit: Any) -> discord.Embed:
     """Friendly limit-reached embed shown when a free-tier cap is hit."""
     desc = (
-        f"This server has reached the free limit for **{feature_label}**.\n"
+        f"{WARNING} This server has reached the free limit for **{feature_label}**.\n"
         "────────────────────────\n"
-        f"{EMOJI_ARROW} **Free Limit:** `{free_limit}`\n"
-        f"{EMOJI_ARROW} **[Premium]({SUPPORT_URL}) Limit:** `{premium_limit}`\n"
-        f"{EMOJI_ARROW} Upgrade with [Premium]({SUPPORT_URL}) in the [Support Server]({SUPPORT_URL}) for more room!"
+        f"{EMOJI_ARROW} **Free Limit:** {DISABLE} `{free_limit}`\n"
+        f"{EMOJI_ARROW} **[Premium]({SUPPORT_URL}) Limit:** {ENABLE} `{premium_limit}`\n"
+        f"{EMOJI_ARROW} {ZROCKET} Upgrade with [Premium]({SUPPORT_URL}) in the [Support Server]({SUPPORT_URL}) for more room!"
     )
     return build_premium_embed("Premium Required", desc, color=0xFEE75C)
 
@@ -188,10 +199,10 @@ class PremiumExpiryRunner:
                 try:
                     dm_embed = build_premium_embed(
                         "Your Premium Expired",
-                        f"Server [Premium]({SUPPORT_URL}) for **{gname}** has expired.\n"
+                        f"{WARNING} Server [Premium]({SUPPORT_URL}) for **{gname}** has expired.\n"
                         "────────────────────────\n"
-                        f"{EMOJI_ARROW} Your data is safe; limits have returned to the free tier and the bot's custom server profile was reset.\n"
-                        f"{EMOJI_ARROW} Activate another slot anytime with `/premium activate`.",
+                        f"{EMOJI_ARROW} {ZBOT} Your data is safe; limits have returned to the free tier and the bot's custom server profile was reset.\n"
+                        f"{EMOJI_ARROW} {ZROCKET} Activate another slot anytime with `/premium activate`.",
                         color=0xED4245,
                     )
                     await guild.owner.send(embed=dm_embed)
@@ -202,7 +213,7 @@ class PremiumExpiryRunner:
                 "Server Premium Expired",
                 [
                     f"{EMOJI_ARROW} **Server:** `{gname}` (`{gid}`)",
-                    f"{EMOJI_ARROW} **Action:** Reverted to free limits & reset bot server profile.",
+                    f"{EMOJI_ARROW} **Action:** {ZBOT} Reverted to free limits & reset bot server profile.",
                 ],
                 color=0xED4245,
             )
@@ -218,7 +229,7 @@ class PremiumExpiryRunner:
                 "Stacked Premium Plan Promoted",
                 [
                     f"{EMOJI_ARROW} **Server:** `{gname}` (`{gid}`)",
-                    f"{EMOJI_ARROW} **Active Until:** {end_str}",
+                    f"{EMOJI_ARROW} **Active Until:** {TICK} {end_str}",
                     f"{EMOJI_ARROW} **Remaining Plans:** `{promo['remaining_plans']}`",
                 ],
                 color=0x57F287,
@@ -236,9 +247,9 @@ class PremiumExpiryRunner:
                 try:
                     dm_embed = build_premium_embed(
                         "Your Premium Expired",
-                        f"Your personal [Premium]({SUPPORT_URL}) has expired.\n"
+                        f"{WARNING} Your personal [Premium]({SUPPORT_URL}) has expired.\n"
                         "────────────────────────\n"
-                        f"{EMOJI_ARROW} Personal perks (no-prefix mode, music playlists/filters, larger queue & review length) have returned to standard limits.",
+                        f"{EMOJI_ARROW} {INFO} Personal perks (no-prefix mode, music playlists/filters, larger queue & review length) have returned to standard limits.",
                         color=0xED4245,
                     )
                     await user.send(embed=dm_embed)
@@ -249,7 +260,7 @@ class PremiumExpiryRunner:
                 "User Premium Expired",
                 [
                     f"{EMOJI_ARROW} **User:** `{user}` (`{uid}`)",
-                    f"{EMOJI_ARROW} **Scope:** Personal User Premium",
+                    f"{EMOJI_ARROW} **Scope:** {STAR} Personal User Premium",
                 ],
                 color=0xED4245,
             )
