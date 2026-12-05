@@ -80,6 +80,9 @@ except Exception :
     get_ignore_data =None 
 from ai_agent import (
     AIChatOutputView,
+    BOT_FULL_VERSION,
+    BOT_VERSION,
+    ChangelogBrowserView,
     XypherAgent,
     XypherV3Orchestrator,
     AgentResponse,
@@ -95,9 +98,15 @@ from ai_agent import (
     V3CodeActionView,
     V3PaginatedEmbedView,
     attachments_to_discord_files,
+    build_changelog_embed,
     build_output_embeds,
+    build_version_embed,
     convert_units,
     format_ai_output,
+    generate_banner,
+    generate_gif,
+    generate_image,
+    generate_logo,
     render_bar_chart,
     render_histogram_chart,
     render_line_chart,
@@ -490,30 +499,29 @@ class AI (commands .Cog ):
         if ctx .invoked_subcommand is None :
             mode =self ._output_modes .get (ctx .guild .id if ctx .guild else 0 ,"auto")
             embed =discord .Embed (
-                title =f"{THUNDER} Xypher AI V5 Command Hub",
+                title =f"{THUNDER} {BOT_FULL_VERSION} • AI V5 Command Hub",
                 description =(
                     f"> {ZAI} Mention me with any request in **any channel**, or use the commands below:\n"
-                    f"> {STAR} **Output Engine V5** (`{mode}` mode): Auto-formatted tables & Unicode math, paginated rich cards, 1-click **Export Code (.zip)**, **TL;DR**, **Deep Dive**, **Save .md**, **Plain Text** & **Regenerate**!\n\n"
+                    f"> {STAR} **Output Engine V5** (`{mode}` mode) • **Version:** `{BOT_FULL_VERSION}` (`changelog` / `version`)\n\n"
+                    f"**{ZROCKET} AI Media Generation Studio (NEW in {BOT_VERSION})**\n"
+                    f"{ARROWRED} `ai banner <Title | Subtitle | color | WxH>` — Instant studio PNG banners\n"
+                    f"{ARROWRED} `ai logo <Brand | Tagline | shape | color>` — High-res 512×512 PNG logos\n"
+                    f"{ARROWRED} `ai gif <Text | style | color>` — Looping animated GIFs (`neon_pulse`, `wave`, `typing`, `matrix`, `rainbow`, `sparkle`)\n"
+                    f"{ARROWRED} `ai image <prompt>` — AI / Studio PNG images, posters & thumbnails\n\n"
                     f"**{STAR} Output Studio & Smart Writing (V5)**\n"
-                    f"{ARROWRED} `ai output <auto|embed|compact|plain>` — Switch how Xypher AI renders replies\n"
-                    f"{ARROWRED} `ai ask <question>` • `ai explain <topic>` • `ai summarize [text|reply]`\n"
-                    f"{ARROWRED} `ai rewrite <style> <text>` • `ai compare <A> vs <B>` — Styled rewrites & side-by-side comparisons\n\n"
-                    f"**{ZROCKET} Live World Data & Real-Time Intelligence (V4)**\n"
-                    f"{ARROWRED} `ai weather <city>` • `ai time <city/tz>` • `ai convert <amt> <from> <to>`\n"
-                    f"{ARROWRED} `ai crypto <coin> [usd|inr|eur]` • `ai news <topic>` • `ai wiki <topic>`\n\n"
-                    f"**{INDEX} Data Analysis, PNG Charts & Dev Utilities (V4)**\n"
-                    f"{ARROWRED} `ai data [question]` *(attach CSV/TSV/JSON)* • `ai chart <bar|line|histogram> <title> | <Label:Value, ...>`\n"
-                    f"{ARROWRED} `ai encode <mode> <text>` • `ai poll <Q> | <opt1, opt2>` • `ai perms [member]`\n\n"
-                    f"**{CODEBASE} Coding, Files, Research & Sandbox (V3)**\n"
-                    f"{ARROWRED} `ai code` • `ai create` • `ai zip` • `ai debug` • `ai run <python|node>`\n"
-                    f"{ARROWRED} `ai research <query/URL>` • `ai github <owner/repo>` • `ai analyze` *(attach file)*\n\n"
-                    f"**{ZSAFE} Autonomous Server Agent & Memory (V2+)**\n"
-                    f"{ARROWRED} `ai agent <instruction>` • `ai memory` • `ai policy` • `ai history` • `ai undo` • `ai status`"
+                    f"{ARROWRED} `ai output <auto|embed|compact|plain>` • `ai rewrite <style> <text>` • `ai compare <A> vs <B>`\n"
+                    f"{ARROWRED} `ai ask <question>` • `ai explain <topic>` • `ai summarize [text|reply]`\n\n"
+                    f"**{THUNDER} Live World Data, Analytics & Charts (V4)**\n"
+                    f"{ARROWRED} `ai weather` • `ai time` • `ai convert` • `ai crypto` • `ai news` • `ai wiki`\n"
+                    f"{ARROWRED} `ai data` *(CSV/JSON)* • `ai chart` • `ai encode` • `ai poll` • `ai perms`\n\n"
+                    f"**{CODEBASE} Coding, ZIP Projects, Research & Server Agent (V2–V3)**\n"
+                    f"{ARROWRED} `ai code` • `ai create` • `ai zip` • `ai debug` • `ai run` • `ai research` • `ai github`\n"
+                    f"{ARROWRED} `ai agent <instruction>` • `ai memory` • `ai policy` • `ai history` • `ai undo` • `ai status` • `ai changelog` • `ai version`"
                 ),
                 color =0x5865F2 ,
                 timestamp =discord .utils .utcnow (),
             )
-            embed .set_footer (text ="Xypher AI V5 • Output Studio • Live Data • Analytics & Charts • Coding Sandbox • Server Agent")
+            embed .set_footer (text =f"{BOT_FULL_VERSION} • Media Studio • Output V5 • Live Data • Coding Sandbox • Server Agent")
             await ctx .send (embed =embed )
 
     async def _create_tables (self ):
@@ -3700,6 +3708,116 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             view .message =sent 
         except Exception as exc :
             await ctx .send (f"{CROSS} Comparison failed: `{redact_secrets(str(exc))[:240]}`")
+
+    # ── Xypher v2.3B Version & Interactive Changelogs ─────────────────
+
+    @commands .hybrid_command (name ="changelog",aliases =["changelogs","updates","whatsnew","releases"],description ="View Xypher v2.3B latest changelogs, upgrades & release history")
+    @app_commands .describe (version ="Optional release version to inspect (e.g. v2.3B, v2.2, v2.1, v2.0)")
+    async def changelog_command (self ,ctx :commands .Context ,version :Optional [str ]=None ):
+        """Show Xypher's custom-emoji changelogs with an interactive version switcher."""
+        embed =build_changelog_embed (version ,bot =self .bot )
+        view =ChangelogBrowserView (current_version =version or BOT_VERSION ,requester_id =ctx .author .id ,bot =self .bot )
+        await ctx .send (embed =embed ,view =view )
+
+    @commands .hybrid_command (name ="version",aliases =["ver","botversion"],description ="Check Xypher's current bot version and AI capabilities")
+    async def version_command (self ,ctx :commands .Context ):
+        """Show Xypher's official version (Xypher v2.3B) and live capabilities."""
+        tool_count =len (self .agent .registry .list_tools ())if getattr (self ,"agent",None )else 89 
+        embed =build_version_embed (bot =self .bot ,tool_count =tool_count )
+        await ctx .send (embed =embed )
+
+    @ai .command (name ="changelog",aliases =["updates","whatsnew"],description ="View Xypher v2.3B latest changelogs & release notes")
+    @app_commands .describe (version ="Optional release version (e.g. v2.3B, v2.2)")
+    async def ai_changelog (self ,ctx :commands .Context ,version :Optional [str ]=None ):
+        """Show Xypher's interactive changelogs from the /ai hub."""
+        embed =build_changelog_embed (version ,bot =self .bot )
+        view =ChangelogBrowserView (current_version =version or BOT_VERSION ,requester_id =ctx .author .id ,bot =self .bot )
+        await ctx .send (embed =embed ,view =view )
+
+    @ai .command (name ="version",aliases =["ver"],description ="Check Xypher's official bot version (Xypher v2.3B)")
+    async def ai_version (self ,ctx :commands .Context ):
+        """Show Xypher's official version card."""
+        tool_count =len (self .agent .registry .list_tools ())if getattr (self ,"agent",None )else 89 
+        await ctx .send (embed =build_version_embed (bot =self .bot ,tool_count =tool_count ))
+
+    # ── Xypher AI Media Generation Studio (PNG Banner, Logo, GIF, Image) ─
+
+    async def _send_media_result (self ,ctx :commands .Context ,result ,title :str ):
+        att =result .to_attachment ()
+        dfiles =attachments_to_discord_files ([att ])
+        embed =discord .Embed (
+            title =f"{ZROCKET} {title}",
+            description =(
+                f"{TICK} {result.summary}\n"
+                f"{ZARROW} **Dimensions:** `{result.width}×{result.height}` • **Engine:** `{result.engine}`"
+            ),
+            color =0xEC4899 ,
+            timestamp =discord .utils .utcnow (),
+        )
+        embed .set_image (url =f"attachment://{att.filename}")
+        embed .set_footer (text =f"{BOT_FULL_VERSION} • Xypher Media Studio")
+        view =AIChatOutputView (
+            embeds =[embed ],
+            full_text =result .summary ,
+            requester_id =ctx .author .id ,
+            attachments =[att ],
+        )
+        sent =await ctx .send (embed =embed ,files =dfiles ,view =view )
+        view .message =sent 
+
+    @ai .command (name ="banner",description ="Generate a studio PNG banner: ai banner Title | Subtitle | red | 960x540")
+    @app_commands .describe (spec ="Title | optional Subtitle | optional color (red/cyber/gold/#ff0033) | optional WxH (960x540)")
+    async def ai_banner (self ,ctx :commands .Context ,*,spec :str ):
+        """Generate a custom high-resolution PNG banner right in Discord."""
+        await ctx .defer ()
+        parts =[p .strip ()for p in spec .split ("|")]
+        title =parts [0 ]if parts and parts [0 ]else "Xypher"
+        subtitle =parts [1 ]if len (parts )>1 else ""
+        color =parts [2 ]if len (parts )>2 and parts [2 ]else "cyber"
+        width ,height =960 ,540 
+        if len (parts )>3 :
+            dim_m =re .match (r"^(\d{3,4})\s*[xX×]\s*(\d{3,4})$",parts [3 ])
+            if dim_m :
+                width ,height =int (dim_m .group (1 )),int (dim_m .group (2 ))
+        res =await generate_banner (title =title ,subtitle =subtitle ,color =color ,width =width ,height =height )
+        await self ._send_media_result (ctx ,res ,f"Banner Generated — {title[:50]}")
+
+    @ai .command (name ="logo",description ="Generate a 512x512 PNG logo: ai logo Brand | Tagline | hexagon | cyber")
+    @app_commands .describe (spec ="Brand | optional Tagline | optional shape (hexagon/shield/circle/diamond/star) | optional color")
+    async def ai_logo (self ,ctx :commands .Context ,*,spec :str ):
+        """Generate a crisp 512×512 PNG emblem logo."""
+        await ctx .defer ()
+        parts =[p .strip ()for p in spec .split ("|")]
+        brand =parts [0 ]if parts and parts [0 ]else "Xypher"
+        tagline =parts [1 ]if len (parts )>1 else ""
+        shape =parts [2 ]if len (parts )>2 and parts [2 ]else "hexagon"
+        color =parts [3 ]if len (parts )>3 and parts [3 ]else "cyber"
+        res =await generate_logo (brand =brand ,tagline =tagline ,shape =shape ,color =color )
+        await self ._send_media_result (ctx ,res ,f"Logo Generated — {brand[:50]}")
+
+    @ai .command (name ="gif",description ="Generate an animated GIF: ai gif Text | neon_pulse/wave/typing/matrix/rainbow/sparkle | color")
+    @app_commands .describe (spec ="Text | optional style (neon_pulse, wave, typing, matrix, rainbow, sparkle) | optional color")
+    async def ai_gif (self ,ctx :commands .Context ,*,spec :str ):
+        """Generate a real looping multi-frame animated GIF."""
+        await ctx .defer ()
+        parts =[p .strip ()for p in spec .split ("|")]
+        text =parts [0 ]if parts and parts [0 ]else "XYPHER"
+        style =parts [1 ]if len (parts )>1 and parts [1 ]else "neon_pulse"
+        color =parts [2 ]if len (parts )>2 and parts [2 ]else "cyber"
+        subtitle =parts [3 ]if len (parts )>3 else ""
+        res =await generate_gif (text =text ,subtitle =subtitle ,style =style ,color =color )
+        await self ._send_media_result (ctx ,res ,f"Animated GIF — {text[:50]}")
+
+    @ai .command (name ="image",aliases =["img","draw","imagine"],description ="Generate a PNG image, poster, card, or AI visual from any prompt")
+    @app_commands .describe (prompt ="Describe the image, banner, poster, or artwork to generate")
+    async def ai_image (self ,ctx :commands .Context ,*,prompt :str ):
+        """Generate an AI or Studio PNG image and attach it directly to Discord."""
+        await ctx .defer ()
+        dim_m =re .search (r"\b(\d{3,4})\s*[xX×]\s*(\d{3,4})\b",prompt )
+        width =int (dim_m .group (1 ))if dim_m else 960 
+        height =int (dim_m .group (2 ))if dim_m else 540 
+        res =await generate_image (prompt =prompt ,width =width ,height =height ,prefer_ai =True )
+        await self ._send_media_result (ctx ,res ,f"Image Generated")
 
 
 

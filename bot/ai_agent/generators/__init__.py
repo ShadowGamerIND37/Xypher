@@ -24,6 +24,13 @@ from .project_generator import (
     ProjectGenerationResult,
     ProjectGenerator,
 )
+from .media_generator import (
+    MediaGenerationResult,
+    generate_banner,
+    generate_gif,
+    generate_image,
+    generate_logo,
+)
 
 __all__ = [
     "SUPPORTED_EXTENSIONS",
@@ -41,4 +48,9 @@ __all__ = [
     "CodeDebugResult",
     "ProjectGenerationResult",
     "ProjectGenerator",
+    "MediaGenerationResult",
+    "generate_banner",
+    "generate_gif",
+    "generate_image",
+    "generate_logo",
 ]

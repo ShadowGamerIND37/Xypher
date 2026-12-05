@@ -327,7 +327,7 @@ def test_scientific_calculator_units_and_format_converter():
 @pytest.mark.asyncio
 async def test_v4_registry_routing_and_tool_execution():
     reg = register_all_tools(ToolRegistry())
-    assert len(reg.list_names()) == 84
+    assert len(reg.list_names()) == 89
 
     cats_w, _ = reg.select_categories_for_instruction("What is the weather and AQI in Kolkata right now?")
     assert "v4_live_data" in cats_w

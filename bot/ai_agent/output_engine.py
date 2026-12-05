@@ -348,7 +348,11 @@ def classify_response(
         if any(a.filename.lower().endswith(".zip") for a in (response.attachments or [])):
             return OutputTheme("project", title_override or "Xypher AI • Project Archive", ZROCKET, 0x6366F1)
 
-    if tool_names & {"get_weather", "get_world_time", "convert_currency", "get_crypto_price", "get_news_headlines", "wikipedia_lookup"}:
+    if tool_names & {"generate_banner", "generate_logo", "generate_gif", "generate_image"}:
+        return OutputTheme("media", title_override or "Xypher AI • Media Studio", ZROCKET, 0xEC4899)
+    if tool_names & {"get_bot_version_and_changelog"}:
+        return OutputTheme("release", title_override or "Xypher v2.3B • Release Notes", STAR, 0x5865F2)
+    if tool_names & {"get_weather", "get_live_weather", "get_world_time", "convert_currency", "get_crypto_price", "get_live_news", "get_news_headlines", "get_wikipedia_summary", "wikipedia_lookup"}:
         return OutputTheme("live_data", title_override or "Xypher AI • Live Intelligence", THUNDER, 0x0EA5E9)
     if tool_names & {"analyze_data_table", "generate_chart_image", "scientific_calculate", "convert_units", "convert_data_format"}:
         return OutputTheme("data", title_override or "Xypher AI • Data & Analytics", STAR, 0xF59E0B)
@@ -504,18 +508,29 @@ def build_output_embeds(
                 clean_prompt = clean_prompt[:117] + "..."
             embed.set_author(name=f"Prompt: {clean_prompt}")
 
-        # Show attachment highlight on the first (or only) page
+        # Show inline image/GIF preview & attachment highlight on the first page
         if idx == 0 and attachments:
             has_zip = any(a.filename.lower().endswith(".zip") for a in attachments)
+            img_att = next(
+                (a for a in attachments if a.filename.lower().endswith((".png", ".gif", ".jpg", ".jpeg", ".webp"))),
+                None,
+            )
+            if img_att is not None:
+                embed.set_image(url=f"attachment://{img_att.filename}")
             att_lines = [
-                f"{ZROCKET if a.filename.lower().endswith('.zip') else CODEBASE} **`{a.filename}`** (`{a.size_bytes / 1024:.1f} KB`)"
+                f"{ZROCKET if a.filename.lower().endswith(('.zip', '.png', '.gif')) else CODEBASE} **`{a.filename}`** (`{a.size_bytes / 1024:.1f} KB`)"
                 for a in attachments[:6]
             ]
+            btn_name = (
+                "Download ZIP"
+                if has_zip
+                else ("Download GIF" if (img_att and img_att.filename.lower().endswith(".gif")) else ("Download PNG" if img_att else "Download Files"))
+            )
             att_lines.append(
-                f"{ZARROW} *Click the attached file or press **`{'Download ZIP' if has_zip else 'Download Files'}`** below!*"
+                f"{ZARROW} *Click the attached file or press **`{btn_name}`** below!*"
             )
             embed.add_field(
-                name=f"{ZROCKET if has_zip else CODEBASE} {'Downloadable ZIP Ready' if has_zip else 'Attached Files'} ({len(attachments)})",
+                name=f"{ZROCKET if (has_zip or img_att) else CODEBASE} {'Downloadable ZIP Ready' if has_zip else ('Generated Media Ready' if img_att else 'Attached Files')} ({len(attachments)})",
                 value="\n".join(att_lines)[:1024],
                 inline=False,
             )
@@ -579,8 +594,20 @@ class AIChatOutputView(discord.ui.View):
         # Download / Export Code button
         if self.attachments:
             has_zip = any(a.filename.lower().endswith(".zip") for a in self.attachments)
-            self.export_code_button.label = "Download ZIP" if has_zip else f"Download ({len(self.attachments)})"
-            self.export_code_button.emoji = _partial_emoji(ZROCKET if has_zip else CODEBASE)
+            has_gif = any(a.filename.lower().endswith(".gif") for a in self.attachments)
+            has_img = any(a.filename.lower().endswith((".png", ".jpg", ".jpeg", ".webp")) for a in self.attachments)
+            if has_zip:
+                self.export_code_button.label = "Download ZIP"
+                self.export_code_button.emoji = _partial_emoji(ZROCKET)
+            elif has_gif:
+                self.export_code_button.label = "Download GIF"
+                self.export_code_button.emoji = _partial_emoji(ZROCKET)
+            elif has_img:
+                self.export_code_button.label = "Download PNG"
+                self.export_code_button.emoji = _partial_emoji(ZROCKET)
+            else:
+                self.export_code_button.label = f"Download ({len(self.attachments)})"
+                self.export_code_button.emoji = _partial_emoji(CODEBASE)
         elif self.code_blocks:
             n = len(self.code_blocks)
             self.export_code_button.label = "Export Code (.zip)" if n > 1 else f"Download {self.code_blocks[0].filename}"[:80]

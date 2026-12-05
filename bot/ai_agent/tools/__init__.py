@@ -14,10 +14,11 @@ from .roles import register_role_tools
 from .server import register_server_tools
 from .v3_tools import register_v3_tools
 from .v4_tools import register_v4_tools
+from .media_and_release_tools import register_media_and_release_tools
 
 
 def register_all_tools(registry: ToolRegistry) -> ToolRegistry:
-    """Register all validated Xypher Discord management, inspection, AI V3, and AI V4 tools."""
+    """Register all validated Xypher Discord management, inspection, AI V3, V4, and V5 Media/Release tools."""
     register_inspection_tools(registry)
     register_channel_tools(registry)
     register_category_tools(registry)
@@ -28,4 +29,5 @@ def register_all_tools(registry: ToolRegistry) -> ToolRegistry:
     register_server_tools(registry)
     register_v3_tools(registry)
     register_v4_tools(registry)
+    register_media_and_release_tools(registry)
     return registry

@@ -21,6 +21,8 @@ TOKEN      = os.environ.get("TOKEN")
 BRAND_NAME = os.environ.get("brand_name", "Xypher™")
 NAME       = BRAND_NAME
 BotName    = BRAND_NAME
+BOT_VERSION      = os.environ.get("BOT_VERSION", "v2.3B")
+BOT_FULL_VERSION = f"Xypher {BOT_VERSION}"
 
 server     = "https://discord.gg/hp3Z8GZeef"
 serverLink = "https://discord.gg/hp3Z8GZeef"
