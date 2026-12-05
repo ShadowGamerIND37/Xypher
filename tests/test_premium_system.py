@@ -304,19 +304,33 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         assert [p.name for p in slash_by_name["add"].parameters] == ["user", "duration"]
         assert "check" in slash_by_name
 
-        # `premium profile` MUST be PREFIX ONLY (not in slash subcommands!)
+        # `premium profile` is available as BOTH `/premium profile` AND `>premium profile`!
         slash_sub_names = set(slash_by_name.keys())
-        assert "profile" not in slash_sub_names
+        assert "profile" in slash_sub_names
         assert "status" in slash_sub_names  # fallback="status"
         assert "perks" in slash_sub_names
         assert "redeem" in slash_sub_names
         assert "activate" in slash_sub_names
+        assert "check" in slash_sub_names
         assert "add" in slash_sub_names
         assert "create" in slash_sub_names
         assert "grant" in slash_sub_names
         assert "guilds" in slash_sub_names
         assert "users" in slash_sub_names
         assert "remove" in slash_sub_names
+
+        # BotProfileView & its modals instantiate cleanly with custom emojis
+        fake_guild_prof = MagicMock(id=999, name="Profile Guild")
+        fake_guild_prof.me = MagicMock(nick=None, display_avatar=None)
+        prof_view = pmod.BotProfileView(bot, db, author_id=42, guild=fake_guild_prof)
+        prof_embed = await prof_view.build_embed()
+        assert "Bot Profile" in (prof_embed.title or "")
+        assert prof_view.nick_btn.emoji.is_custom_emoji()
+        assert prof_view.avatar_btn.emoji.is_custom_emoji()
+        assert prof_view.banner_btn.emoji.is_custom_emoji()
+        assert isinstance(pmod.BotNicknameModal(prof_view), discord.ui.Modal)
+        assert isinstance(pmod.BotImageModal(prof_view, "avatar"), discord.ui.Modal)
+        assert isinstance(pmod.BotImageModal(prof_view, "banner"), discord.ui.Modal)
 
         # Verify broken :zArrow: ID is completely gone and replaced by working ARROWRED custom emoji
         cfg, _, _, _ = _ensure_bot_imports()
