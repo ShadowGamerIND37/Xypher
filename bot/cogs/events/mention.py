@@ -32,6 +32,7 @@ from utils.config import (
 )
 from utils.cv2 import build_container
 from utils.emoji import HANDSHAKE, INFO, KING, MENTION, XYPHERLINKS, ZARROW, ZBOT, ZSETTINGS
+from utils.prefixes import DEFAULT_PREFIXES
 
 
 def _owner_label(bot, guild) -> str:
@@ -88,9 +89,8 @@ class MentionWelcomeView(LayoutView):
             or BotName
         )
         owner_name = _owner_label(bot, message.guild)
-        default_prefix = _inline_code(">")
+        default_prefixes = ", ".join(_inline_code(value) for value in DEFAULT_PREFIXES)
         server_prefix = _inline_code(self.prefix)
-        dm_prefixes = f"{_inline_code('>')} or {_inline_code('?')}"
 
         self.add_item(
             build_container(
@@ -102,7 +102,7 @@ class MentionWelcomeView(LayoutView):
                 TextDisplay(
                     f"{KING} **Owner:** {owner_name}\n"
                     f"{ZSETTINGS} **Server Prefix:** {server_prefix}\n"
-                    f"{INFO} **Default Prefix:** {default_prefix} *(DMs also accept {dm_prefixes})*\n"
+                    f"{INFO} **Default Prefixes:** {default_prefixes} *(accepted in servers and DMs)*\n"
                     f"{MENTION} **Mention Prefix:** `@{display_name}` works too."
                 ),
                 Separator(visible=True),

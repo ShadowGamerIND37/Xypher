@@ -76,7 +76,7 @@ class StickyMessage(commands.Cog):
             prefixes = await self.bot.get_prefix(message)
             if isinstance(prefixes, str):
                 prefixes = [prefixes]
-            if any(message.content.startswith(p) for p in prefixes):
+            if any(message.content.startswith(p) for p in prefixes if p):
                 return
 
         new_count = sticky_data['current_count'] + 1

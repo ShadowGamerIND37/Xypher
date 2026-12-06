@@ -28,6 +28,8 @@ from utils import help as vhelp
 from utils import Paginator, DescriptionEmbedPaginator, FieldPagePaginator, TextPaginator
 import asyncio
 from utils.config import serverLink
+from utils.help_formatting import format_command_title, format_command_usage
+from utils.prefixes import DEFAULT_PREFIXES
 from utils.Tools import *
 from utils.cv2 import CV2, CV2Embed
 from utils.config import *
@@ -36,6 +38,7 @@ color = 0xFF0000
 client = xypher()
 
 from utils.config import BotName
+
 
 class HelpCommand(commands.HelpCommand):
 
@@ -114,15 +117,23 @@ class HelpCommand(commands.HelpCommand):
     with suppress(discord.NotFound):
       await loading_msg.delete()
 
-    data = await getConfig(self.context.guild.id)
-    prefix = data["prefix"]
+    if self.context.guild is not None:
+      data = await getConfig(self.context.guild.id)
+      prefix = data.get("prefix", ">")
+      prefix_label = "Server Prefix"
+    else:
+      prefix = self.context.prefix or ">"
+      prefix_label = "Prefix Used"
     filtered = await self.filter_commands(self.context.bot.walk_commands(), sort=True)
+    default_prefixes = ", ".join(f"`{item}`" for item in DEFAULT_PREFIXES)
 
     embed = CV2Embed(
         description=(
          f"**{ARROWRED} __Start {BotName} Today__**\n"        
          f"**{ZARROW} Antinuke status:** `{prefix}antinuke` · **setup:** `{prefix}antinuke enable`\n"
-         f"**{ZARROW} Server Prefix:** `{prefix}`\n"
+         f"**{ZARROW} {prefix_label}:** `{prefix}`\n"
+         f"**Default Prefixes:** {default_prefixes} (also accepted in servers and DMs).\n"
+         f"**Custom Prefix:** `setprefix <prefix>` (Administrator required).\n"
          f"**{ZARROW} Total Commands:** `{len(set(self.context.bot.walk_commands()))}`\n"),         
         color=0xFF0000)
     
@@ -198,18 +209,20 @@ class HelpCommand(commands.HelpCommand):
       )
       return
 
-    xypher = f">>> {command.help}" if command.help else '>>> No Help Provided...'
+    help_text = (command.help or "").strip() or (command.description or "").strip()
+    xypher = f">>> {help_text or 'No help found for this command.'}"
     embed = CV2Embed(
-        description=f"""{xypher}""",
+        title=format_command_title(command),
+        description=xypher,
         color=color)
     alias = ' & '.join(command.aliases)
 
     embed.add_field(name="**Alt cmd**",
                       value=f"```{alias}```" if command.aliases else "No Alt cmd",
                       inline=False)
+    usage = format_command_usage(command, getattr(self.context, "prefix", None))
     embed.add_field(name="**Usage**",
-                      value=f"```{self.context.prefix}{command.signature}```\n")
-    embed.set_author(name=f"{command.qualified_name.title()} Command")
+                      value=f"```{usage}```\n")
     embed.set_footer(text="<[] = optional | < > = required • Use Prefix Before Commands.")
     await self.context.reply(view=embed, mention_author=False)
 

@@ -19,6 +19,7 @@ from colorama import Fore, Style, init
 
 from .commands.help import Help
 from .commands.general import General
+from .commands.setprefix import SetPrefix
 from .commands.music import Music
 from .commands.groove_music import GrooveMusic
 from .commands.feedback import FeedbackCog
@@ -196,7 +197,7 @@ from utils.config import BotName
 
 async def setup(bot: xypher):
   cogs_to_load = [
-        Help, General, Moderation, Automod, Welcomer, Fun, Games, Extra,
+        Help, General, SetPrefix, Moderation, Automod, Welcomer, Fun, Games, Extra,
         Voice, Owner, Customrole, afk, Embed, Media, Ignore, TicketCog, Logging,
         Invcrole, Steal, Timer,
         Blacklist, Block, Nightmode, Badges, Antinuke, Whitelist, 
@@ -211,6 +212,7 @@ async def setup(bot: xypher):
 
   await bot.add_cog(Help(bot))
   await bot.add_cog(General(bot))
+  await bot.add_cog(SetPrefix(bot))
   await bot.add_cog(Music(bot))
   await bot.add_cog(GrooveMusic(bot))
   await bot.add_cog(FeedbackCog(bot))

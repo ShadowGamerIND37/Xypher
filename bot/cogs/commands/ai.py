@@ -19,6 +19,7 @@ import aiosqlite
 from discord .ext import commands ,tasks 
 from discord.ui import LayoutView, TextDisplay, Separator, Container
 from utils.config import BRAND_NAME
+from utils.prefixes import get_prefixes
 from utils.cv2 import CV2, build_container
 from utils.emoji import (
     ARROWRED,
@@ -667,14 +668,15 @@ class AI (commands .Cog ):
                 pass 
         return False 
 
-    async def _get_guild_prefix (self ,guild_id :int )->str :
+    async def _get_guild_prefix (self ,guild_id :int )->tuple[str, ...] :
+        primary = ">"
         if getConfig is not None :
             try :
                 data =await getConfig (guild_id )
-                return str (data .get ("prefix",">")or ">")
+                primary =str (data .get ("prefix",">")or ">")
             except Exception :
                 pass 
-        return ">"
+        return get_prefixes (primary)
 
     async def _resolve_replied_message (self ,message :discord .Message )->Optional [discord .Message ]:
         ref =getattr (message ,"reference",None )
@@ -809,8 +811,8 @@ class AI (commands .Cog ):
         #    - Explicit @Xypher <instruction> (at start, middle, or end of message)
         #    - OR direct reply to a Xypher AI Agent response/report (even with reply-ping OFF)
         if self .bot .user and channel_id not in self .roleplay_channels :
-            prefix =await self ._get_guild_prefix (guild_id )
-            starts_with_prefix =bool (prefix and raw_content .startswith (prefix ))
+            prefixes =await self ._get_guild_prefix (guild_id )
+            starts_with_prefix =any (raw_content .startswith (prefix )for prefix in prefixes )
 
             if not starts_with_prefix :
                 mentioned_bot =self .bot .user in message .mentions 

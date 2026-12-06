@@ -525,7 +525,7 @@ class Moderation(commands.Cog):
 
   @commands.hybrid_command(
         name="prefix",
-        aliases=["setprefix", "prefixset"],
+        aliases=["prefixset"],
         help="Allows you to change the prefix of the bot for this server"
     )
   @blacklist_check()

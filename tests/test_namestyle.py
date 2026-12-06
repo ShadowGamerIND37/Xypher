@@ -307,6 +307,9 @@ def test_owner_help_routes_supported_commands_and_uses_discord_select_limits():
     assert owner_help_mod.owner_help_key("namestyle font") == "namestyle_font"
     assert owner_help_mod.owner_help_key("np status") == "np_status"
     assert owner_help_mod.owner_help_key("dmallstop") == "dmallstop"
+    assert "np add guild" in owner_help_mod.OWNER_HELP_DOCS["np_add"]["usage"]
+    assert "only in the server" in owner_help_mod.OWNER_HELP_DOCS["np_add"]["description"]
+    assert "Guild-scoped grants are unchanged" in owner_help_mod.OWNER_HELP_DOCS["np_reset"]["description"]
     assert len(owner_help_mod.OWNER_HELP_ORDER) >= 26
 
     view = owner_help_mod.OwnerHelpView(123, prefix="!", initial_command="namestyle")

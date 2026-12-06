@@ -95,7 +95,17 @@ class Extraowner(commands.Cog):
         ''')
         await self.db.commit()
 
-    @commands.hybrid_command(name='extraowner', aliases=["owner"], help="Adds Extraowner to the server")
+    @commands.hybrid_command(
+        name="extraowner",
+        aliases=["owner"],
+        description="Set, view, or reset this server's legacy Extraowner.",
+        help=(
+            "Manage this server's Extraowner assignment. Use `extraowner set @user` to assign one, "
+            "`extraowner view` to check it, or `extraowner reset` to clear it. Only the server owner "
+            "or a configured Xypher bot owner can change the assignment. For delegated Antinuke configuration without event immunity, "
+            "use `/antinuke extraos` instead."
+        ),
+    )
     @blacklist_check()
     @ignore_check()
     @commands.cooldown(1, 10, commands.BucketType.user)
