@@ -466,7 +466,8 @@ class AntinukeExtended(commands.Cog):
 
         if not missing_manage_messages:
             try:
-                await message.delete(reason=f"Antinuke: {reason}")
+                # Discord's message-delete endpoint does not accept an audit-log reason.
+                await message.delete()
             except discord.NotFound:
                 deletion_result = "message no longer exists (already removed)"
             except discord.Forbidden as exc:

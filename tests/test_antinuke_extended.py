@@ -303,6 +303,7 @@ async def test_filter_message_alert_reports_actual_delete_result(
         protection="anti_links",
     )
 
+    message.delete.assert_awaited_once_with()
     alert.assert_awaited_once()
     reported_reason = alert.await_args.args[4]
     assert expected_outcome in reported_reason
