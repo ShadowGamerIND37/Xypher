@@ -20,6 +20,7 @@ from discord .ext import commands ,tasks
 from discord.ui import LayoutView, TextDisplay, Separator, Container
 from utils.config import BRAND_NAME
 from utils.prefixes import get_prefixes
+from utils.safe_message_send import send_reply_with_fallback
 from utils.cv2 import CV2, build_container
 from utils.emoji import (
     ARROWRED,
@@ -1842,7 +1843,12 @@ Support server: https://discord.gg/hp3Z8GZeef"""
         parts =self ._smart_split_markdown (content ,limit =1950 )
         for i ,part in enumerate (parts ):
             if i ==0 and reply_to :
-                m =await reply_to .reply (part ,allowed_mentions =allowed_mentions )
+                m =await send_reply_with_fallback (
+                    channel ,
+                    reply_to =reply_to ,
+                    content =part ,
+                    allowed_mentions =allowed_mentions ,
+                )
             else :
                 m =await channel .send (part ,allowed_mentions =allowed_mentions )
             if m is not None :
@@ -2496,10 +2502,14 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                 on_cancel =_handle_cancel ,
                 timeout =ttl ,
             )
-            if reply_to :
-                sent =await reply_to .reply (embed =embed ,view =view ,mention_author =True ,allowed_mentions =mentions )
-            else :
-                sent =await channel .send (embed =embed ,view =view ,allowed_mentions =mentions )
+            sent =await send_reply_with_fallback (
+                channel ,
+                reply_to =reply_to ,
+                embed =embed ,
+                view =view ,
+                mention_author =True ,
+                allowed_mentions =mentions ,
+            )
             view .message =sent 
             if getattr (sent ,"id",None ):
                 self ._ai_message_ids .append (sent .id )
@@ -2513,10 +2523,12 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             send_kwargs ={"embed":report_embeds [0 ],"view":report_view ,"allowed_mentions":mentions }
             if discord_files :
                 send_kwargs ["files"]=discord_files [:10 ]
-            if reply_to :
-                sent =await reply_to .reply (mention_author =True ,**send_kwargs )
-            else :
-                sent =await channel .send (**send_kwargs )
+            sent =await send_reply_with_fallback (
+                channel ,
+                reply_to =reply_to ,
+                mention_author =True ,
+                **send_kwargs ,
+            )
             report_view .message =sent 
             if getattr (sent ,"id",None ):
                 self ._ai_message_ids .append (sent .id )
@@ -2543,10 +2555,12 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             send_kwargs ={"embed":embeds [0 ],"view":chat_view ,"allowed_mentions":mentions }
             if discord_files :
                 send_kwargs ["files"]=discord_files [:10 ]
-            if reply_to :
-                sent =await reply_to .reply (mention_author =True ,**send_kwargs )
-            else :
-                sent =await channel .send (**send_kwargs )
+            sent =await send_reply_with_fallback (
+                channel ,
+                reply_to =reply_to ,
+                mention_author =True ,
+                **send_kwargs ,
+            )
             chat_view .message =sent 
             if getattr (sent ,"id",None ):
                 self ._ai_message_ids .append (sent .id )
@@ -2555,10 +2569,14 @@ Support server: https://discord.gg/hp3Z8GZeef"""
         # Short casual chat or explicit plain/compact mode — zero-truncation multi-chunk delivery!
         if discord_files :
             parts =split_plain_markdown (formatted_text or "Here are your generated files!",limit =1950 )
-            if reply_to :
-                sent =await reply_to .reply (parts [0 ],files =discord_files [:10 ],allowed_mentions =mentions )
-            else :
-                sent =await channel .send (parts [0 ],files =discord_files [:10 ],allowed_mentions =mentions )
+            sent =await send_reply_with_fallback (
+                channel ,
+                reply_to =reply_to ,
+                content =parts [0 ],
+                mention_author =True ,
+                files =discord_files [:10 ],
+                allowed_mentions =mentions ,
+            )
             if getattr (sent ,"id",None ):
                 self ._ai_message_ids .append (sent .id )
             for extra_part in parts [1 :]:

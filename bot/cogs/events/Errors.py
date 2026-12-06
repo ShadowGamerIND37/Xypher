@@ -116,7 +116,15 @@ class Errors(Cog):
       return
 
     if isinstance(error, commands.CommandInvokeError):
+      original = error.original
+      if (
+        getattr(ctx.command, "qualified_name", "") == "help"
+        and isinstance(original, discord.HTTPException)
+        and original.code == 50006
+      ):
+        # HelpCommand sends a plain-text recovery message for this rendered-card failure.
+        return
       print(f"[ERROR] CommandInvokeError in {ctx.command}: {error}")
-      print(f"  Original: {error.original}")
+      print(f"  Original: {original}")
       return
 

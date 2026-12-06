@@ -88,7 +88,7 @@ ANTINUKE_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     "protection": {
         "title": "antinuke protection",
         "short": "Turn one of 51 Core or Advanced protections on or off.",
-        "description": "Customizes one protection using autocomplete for the full 51-item catalog. Saved overrides are suspended while the guild's Server Premium is inactive; protections return to the free default-on behavior.",
+        "description": "Customizes one protection using searchable autocomplete. Discord shows at most 25 suggestions at once, so type part of a name to filter the full 51-item catalog; `/antinuke protections` lists every switch. Saved overrides are suspended while the guild's Server Premium is inactive.",
         "usage": "`{prefix}antinuke protection <protection> <true|false>` or `/antinuke protection`",
         "aliases": "None",
         "permission": "Active Server Premium and Antinuke operator access",
