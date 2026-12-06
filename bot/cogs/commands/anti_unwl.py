@@ -18,7 +18,7 @@ from discord.ext import commands
 from discord.ui import LayoutView, TextDisplay, Separator, Container
 import aiosqlite
 from utils.Tools import *
-from utils.antinuke_config import AntinukeAccess
+from utils.antinuke_config import get_antinuke_access
 from utils.cv2 import CV2, build_container
 
 
@@ -28,8 +28,10 @@ from utils.cv2 import CV2, build_container
 class Unwhitelist(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        self.access = AntinukeAccess()
-        self.bot.loop.create_task(self.initialize_db())
+        self.access = get_antinuke_access()
+
+    async def cog_load(self):
+        await self.initialize_db()
 
     async def _require_config_access(self, ctx):
         allowed = await self.access.has_config_access(
@@ -49,6 +51,12 @@ class Unwhitelist(commands.Cog):
     #@commands.Cog.listener()
     async def initialize_db(self):
         self.db = await aiosqlite.connect('db/anti.db')
+
+    async def cog_unload(self):
+        db = getattr(self, "db", None)
+        if db is not None:
+            await db.close()
+            self.db = None
 
     @commands.hybrid_command(
         name='unwhitelist',

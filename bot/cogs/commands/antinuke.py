@@ -23,9 +23,12 @@ from discord.ui import ActionRow, Button, LayoutView, Separator, TextDisplay
 
 from utils.Tools import blacklist_check, ignore_check
 from utils.antinuke_config import (
+    ANTINUKE_ADVANCED_PROTECTIONS,
+    ANTINUKE_CORE_PROTECTIONS,
     ANTINUKE_PROTECTIONS,
     AntinukeAccess,
     ServerPremiumRequired,
+    get_antinuke_access,
 )
 from utils.config import BRAND_NAME
 from utils.cv2 import CV2, build_container
@@ -42,18 +45,26 @@ from utils.emoji import (
 )
 
 
-_PROTECTION_CHOICES = [
-    app_commands.Choice(name=label, value=key)
-    for key, label in ANTINUKE_PROTECTIONS.items()
-]
+async def _protection_autocomplete(
+    interaction: discord.Interaction,
+    current: str,
+) -> list[app_commands.Choice[str]]:
+    """Offer up to Discord's 25-choice limit while supporting all 51 controls."""
+    query = current.strip().casefold()
+    matches = [
+        (key, label)
+        for key, label in ANTINUKE_PROTECTIONS.items()
+        if not query or query in key.casefold() or query in label.casefold()
+    ]
+    return [app_commands.Choice(name=label, value=key) for key, label in matches[:25]]
 
 
 class Antinuke(commands.Cog):
-    """Core Antinuke controls plus Server-Premium advanced protection settings."""
+    """Core Antinuke controls and Server-Premium per-protection settings."""
 
     def __init__(self, bot: commands.Bot, access: AntinukeAccess | None = None) -> None:
         self.bot = bot
-        self.access = access or AntinukeAccess()
+        self.access = access or get_antinuke_access()
         self.db: aiosqlite.Connection | None = None
         self._db_lock = asyncio.Lock()
 
@@ -128,7 +139,7 @@ class Antinuke(commands.Cog):
         await ctx.send(
             view=CV2(
                 f"{CROSS} Server Premium Required",
-                "Advanced per-protection controls are available with **active Server Premium** "
+                "Per-protection controls are available with **active Server Premium** "
                 "for this guild. User Premium does not unlock server features.\n\n"
                 "The free core Antinuke controls remain available to every guild; Server Premium "
                 "adds customization without removing the core features. Activate a Server Premium "
@@ -137,9 +148,20 @@ class Antinuke(commands.Cog):
         )
         return False
 
+    @staticmethod
+    def _protection_lines(
+        protections: dict[str, str],
+        states: dict[str, bool],
+    ) -> str:
+        return "\n".join(
+            f"{ENABLE if states[key] else DISABLE} **{label}:** {'On' if states[key] else 'Off'}"
+            for key, label in protections.items()
+        )
+
     async def _send_status(self, ctx: commands.Context) -> None:
         enabled = await self._status_enabled(ctx.guild.id)
         premium = await self.access.is_server_premium(ctx.guild.id)
+        states = await self.access.protection_states(ctx.guild.id)
         access_users = await self.access.list_extraos(ctx.guild.id)
         owner_or_delegate = await self.access.has_config_access(
             ctx.guild.id,
@@ -149,29 +171,32 @@ class Antinuke(commands.Cog):
 
         core_status = f"{TICK} **Enabled**" if enabled else f"{CROSS} **Disabled**"
         premium_status = f"{TICK} Active" if premium else f"{CROSS} Inactive"
+        enabled_count = sum(states.values())
         advanced_line = (
-            "This guild's Server Premium keeps the free core protections and unlocks per-protection customization. Use `/antinuke protections` to review the controls."
+            "Server Premium keeps the free core protections and unlocks per-protection customization."
             if premium
-            else "Free core protections remain available. Per-protection customization is locked and uses the free default-on behavior until this guild has active Server Premium."
+            else "Per-protection customization is locked; free guilds retain the default-on protection behavior."
         )
-        delegation_line = (
-            (", ".join(f"<@{user_id}>" for user_id in access_users) if access_users else "No ExtraOS delegates")
-            if owner_or_delegate
-            else "Visible to the server owner and authorized Antinuke operators only"
-        )
+        if owner_or_delegate:
+            visible_delegates = access_users[:5]
+            delegation_line = ", ".join(f"<@{user_id}>" for user_id in visible_delegates) or "No ExtraOS delegates"
+            if len(access_users) > len(visible_delegates):
+                delegation_line += f", and {len(access_users) - len(visible_delegates)} more"
+        else:
+            delegation_line = "Visible to the server owner and authorized Antinuke operators only"
 
         description = (
-            f"**Core Protection (free for every guild)**\n{core_status}\n"
-            "Enable or disable the complete Antinuke protection set with `/antinuke enable` or `/antinuke disable`.\n\n"
-            f"**Advanced Controls**\n{advanced_line}\n"
-            f"**Server Premium:** {premium_status}\n\n"
+            f"**Status:** {core_status}\n"
+            f"**{enabled_count} of {len(ANTINUKE_PROTECTIONS)} protections are on**\n\n"
+            f"**Core**\n{self._protection_lines(ANTINUKE_CORE_PROTECTIONS, states)}\n\n"
+            f"**Advanced**\n{self._protection_lines(ANTINUKE_ADVANCED_PROTECTIONS, states)}\n\n"
+            f"**Server Premium:** {premium_status} · {advanced_line}\n\n"
             f"**ExtraOS Delegates**\n{delegation_line}\n"
             "Delegates can configure Antinuke and whitelist controls, but ExtraOS does not grant "
             "immunity from event protections. Only the server owner can change the delegate list.\n\n"
             "**Commands**\n"
-            "`/antinuke help` · `/antinuke status` · `/antinuke enable` · `/antinuke disable` · `/antinuke protections`\n"
-            "`/antinuke protection <protection> <enabled>`\n"
-            "`/antinuke extraos add <user>` · `/antinuke extraos remove <user>`"
+            "`/antinuke help` · `/antinuke enable` · `/antinuke disable` · `/antinuke protections`\n"
+            "`/antinuke protection <protection> <enabled>` · `/antinuke extraos add/remove <user>`"
         )
         if not owner_or_delegate:
             description += "\n\nOnly the server owner or a delegated Antinuke operator can change these settings."
@@ -183,7 +208,7 @@ class Antinuke(commands.Cog):
         aliases=["antiwizz", "anti"],
         fallback="status",
         invoke_without_command=True,
-        help="Show Antinuke status with `antinuke` or `/antinuke status`. Core protection is free; advanced controls require Server Premium.",
+        help="Show Antinuke status and all 51 protection switches; per-protection controls require Server Premium.",
         description="View Antinuke status and manage core or premium protection controls.",
     )
     @blacklist_check()
@@ -225,7 +250,7 @@ class Antinuke(commands.Cog):
                 view=CV2(
                     f"{ZSETTINGS} Security Settings · {ctx.guild.name}",
                     "Antinuke is already enabled. Core protections remain active.\n"
-                    "Use `/antinuke protections` to review advanced controls, or `/antinuke disable` to turn protection off.",
+                    "Use `/antinuke protections` to review all 51 controls, or `/antinuke disable` to turn protection off.",
                 )
             )
             return
@@ -282,9 +307,13 @@ class Antinuke(commands.Cog):
         )
         await self.db.commit()
 
-        modules = "\n".join(
-            f"{TICK} **{label}**"
-            for label in ANTINUKE_PROTECTIONS.values()
+        protection_states = await self.access.protection_states(ctx.guild.id)
+        enabled_count = sum(protection_states.values())
+        modules = (
+            "**Core**\n"
+            + self._protection_lines(ANTINUKE_CORE_PROTECTIONS, protection_states)
+            + "\n\n**Advanced**\n"
+            + self._protection_lines(ANTINUKE_ADVANCED_PROTECTIONS, protection_states)
         )
         punishment_button = Button(
             label="Show Punishment Types",
@@ -297,8 +326,7 @@ class Antinuke(commands.Cog):
                 TextDisplay(f"**{TICK} Antinuke Enabled · {ctx.guild.name}**"),
                 Separator(visible=True),
                 TextDisplay(
-                    "**Core Protection:** Enabled\n"
-                    "All available protections start in their default-on state."
+                    f"**Core Protection:** Enabled\n{enabled_count} of {len(ANTINUKE_PROTECTIONS)} protection switches are on for this guild."
                 ),
                 Separator(visible=True),
                 TextDisplay(f"**Protection Modules**\n{modules}"),
@@ -341,46 +369,48 @@ class Antinuke(commands.Cog):
             )
         )
 
-    @antinuke.command(name="protections", help="View core protection status and advanced per-protection controls.")
+    @antinuke.command(name="protections", help="View Core and Advanced groups for all 51 protections.")
     @commands.guild_only()
     @blacklist_check()
     @ignore_check()
     async def protections(self, ctx: commands.Context) -> None:
-        """Show each advanced protection switch and the core Antinuke status."""
+        """Show all 51 protection switches in the screenshot's Core/Advanced groups."""
         if not await self._require_config_access(ctx):
             return
 
         states = await self.access.protection_states(ctx.guild.id)
         premium = await self.access.is_server_premium(ctx.guild.id)
         enabled = await self._status_enabled(ctx.guild.id)
-        lines = [
-            f"{ENABLE if states[key] else DISABLE} **{label}:** {'On' if states[key] else 'Off'}"
-            for key, label in ANTINUKE_PROTECTIONS.items()
+        enabled_count = sum(states.values())
+        sections = [
+            f"**{enabled_count} of {len(ANTINUKE_PROTECTIONS)} protections are on**",
+            f"**Core**\n{self._protection_lines(ANTINUKE_CORE_PROTECTIONS, states)}",
+            f"**Advanced**\n{self._protection_lines(ANTINUKE_ADVANCED_PROTECTIONS, states)}",
         ]
         if not premium:
-            lines.append(
-                f"\n{LOCK} **Premium controls locked.** Protection switches use their default-on state without active Server Premium; saved overrides resume if the guild's Server Premium becomes active again."
+            sections.append(
+                f"{LOCK} **Premium controls locked.** Protection switches use their default-on state without active Server Premium; saved overrides resume if the guild's Server Premium becomes active again."
             )
         if not enabled:
-            lines.insert(0, f"{CROSS} **Core Antinuke is disabled.** Enable it with `/antinuke enable`.\n")
+            sections.insert(0, f"{CROSS} **Core Antinuke is disabled.** Enable it with `/antinuke enable`.")
         await ctx.send(
             view=CV2(
                 f"{ZBAN} Antinuke Protection Controls · {ctx.guild.name}",
-                "\n".join(lines),
+                *sections,
                 "Set one switch with `/antinuke protection <protection> <enabled>`. "
-                "Active Server Premium adds customization while retaining free core controls; free guilds keep core enable/disable and default-on protection behavior.",
+                "Active Server Premium adds per-protection customization while retaining free core controls; free guilds keep core enable/disable and default-on protection behavior.",
             )
         )
 
     @antinuke.command(
         name="protection",
-        help="Set one advanced Antinuke protection switch (Server Premium).",
+        help="Set one Core or Advanced Antinuke protection switch (Server Premium).",
     )
     @app_commands.describe(
         protection="Choose the event protection to customize.",
         enabled="Turn this protection on or off.",
     )
-    @app_commands.choices(protection=_PROTECTION_CHOICES)
+    @app_commands.autocomplete(protection=_protection_autocomplete)
     @commands.guild_only()
     @blacklist_check()
     @ignore_check()
@@ -521,8 +551,16 @@ class Antinuke(commands.Cog):
             "**Anti Guild Update:** Ban\n"
             "**Anti Integration:** Ban\n"
             "**Anti Webhook Create/Delete/Update:** Ban\n"
-            "**Anti Prune:** Ban\n"
-            "**Auto Recovery:** Restore damaged channels, roles, and settings",
-            "ExtraOS delegates can configure Antinuke but are not skipped by event enforcement. Advanced per-protection settings require active Server Premium.",
+            "**Anti Prune / Mass Delete:** Ban\n"
+            "**Anti Raid / Alt:** Kick suspicious arrivals\n"
+            "**Anti Message / Mention / Role Ping:** Delete the violating message and timeout spam\n"
+            "**Anti Links / Invites:** Delete the message or unauthorized invite\n"
+            "**Anti Voice Move / Disconnect:** Ban the actor and move the member back\n"
+            "**Emoji / Sticker / Soundboard / Thread / Stage / Event / AutoMod tampering:** Ban; restore or remove the change when supported\n"
+            "**Invite Create/Delete / Vanity / Onboarding / External App / Webhook Spam / Log Tamper:** Ban and recover supported settings\n"
+            "**Dangerous Role Grant / Permission Escalation / Permission Overwrite:** Ban and revert the change\n"
+            "**Anti Unban:** Ban the actor and re-ban the target\n"
+            "**Auto Recovery:** Restore supported deleted resources and settings",
+            "ExtraOS delegates can configure Antinuke but are not skipped by event enforcement. Per-protection switches require active Server Premium.",
         )
         await interaction.response.send_message(view=view, ephemeral=True)

@@ -18,7 +18,7 @@ from discord.ext import commands
 from discord.ui import LayoutView, TextDisplay, Separator, Container
 import aiosqlite
 from utils.Tools import *
-from utils.antinuke_config import AntinukeAccess
+from utils.antinuke_config import get_antinuke_access
 from utils.cv2 import CV2, build_container
 
 
@@ -28,8 +28,10 @@ from utils.cv2 import CV2, build_container
 class Whitelist(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
-        self.access = AntinukeAccess()
-        self.bot.loop.create_task(self.initialize_db())
+        self.access = get_antinuke_access()
+
+    async def cog_load(self):
+        await self.initialize_db()
 
     async def _require_config_access(self, ctx):
         allowed = await self.access.has_config_access(
@@ -68,10 +70,41 @@ class Whitelist(commands.Cog):
                 meneve BOOLEAN DEFAULT FALSE,
                 mngweb BOOLEAN DEFAULT FALSE,
                 mngstemo BOOLEAN DEFAULT FALSE,
+                msgfilter BOOLEAN DEFAULT FALSE,
+                voice BOOLEAN DEFAULT FALSE,
                 PRIMARY KEY (guild_id, user_id)
             )
         ''')
+        async with self.db.execute("PRAGMA table_info(whitelisted_users)") as cursor:
+            existing_columns = {row[1] for row in await cursor.fetchall()}
+        missing_columns = [
+            column for column in ("msgfilter", "voice") if column not in existing_columns
+        ]
+        for column in missing_columns:
+            try:
+                await self.db.execute(
+                    f"ALTER TABLE whitelisted_users ADD COLUMN {column} BOOLEAN DEFAULT FALSE"
+                )
+            except aiosqlite.OperationalError as exc:
+                if "duplicate column" not in str(exc).lower():
+                    raise
+        # Preserve the previous "all categories" exemption only while adding a
+        # new column; never reset users' later, explicit filter selections.
+        if missing_columns:
+            assignments = ", ".join(f"{column} = TRUE" for column in missing_columns)
+            await self.db.execute(
+                f"UPDATE whitelisted_users SET {assignments} "
+                "WHERE ban AND kick AND prune AND botadd AND serverup AND memup "
+                "AND chcr AND chdl AND chup AND rlcr AND rldl "
+                "AND meneve AND mngweb AND mngstemo"
+            )
         await self.db.commit()
+
+    async def cog_unload(self):
+        db = getattr(self, "db", None)
+        if db is not None:
+            await db.close()
+            self.db = None
 
     @commands.hybrid_command(
         name='whitelist',
@@ -153,8 +186,11 @@ class Whitelist(commands.Cog):
             discord.SelectOption(label="Role Create", description="Whitelist a member with role create permission", value="rlcr"),
             discord.SelectOption(label="Role Update", description="Whitelist a member with role update permission", value="rlup"),
             discord.SelectOption(label="Role Delete", description="Whitelist a member with role delete permission", value="rldl"),
-            discord.SelectOption(label="Mention Everyone", description="Whitelist a member with mention everyone permission", value="meneve"),
-            discord.SelectOption(label="Manage Webhook", description="Whitelist a member with manage webhook permission", value="mngweb")
+            discord.SelectOption(label="Mention Everyone / Role Ping", description="Whitelist a member from everyone and role-ping protections", value="meneve"),
+            discord.SelectOption(label="Manage Webhook", description="Whitelist a member with manage webhook permission", value="mngweb"),
+            discord.SelectOption(label="Emoji / Sticker / Soundboard", description="Whitelist a member from emoji, sticker, and soundboard protections", value="mngstemo"),
+            discord.SelectOption(label="Message Filters", description="Whitelist a member from spam, mention, link, and invite filters", value="msgfilter"),
+            discord.SelectOption(label="Voice Move / Disconnect", description="Whitelist a member from Antinuke voice move and disconnect actions", value="voice")
         ]
 
         select = discord.ui.Select(placeholder="Choose Your Options", min_values=1, max_values=len(options), options=options, custom_id="wl")
@@ -178,7 +214,10 @@ class Whitelist(commands.Cog):
             f"{DISABLE} : **Role Delete**\n"
             f"{DISABLE} : **Role Update**\n"
             f"{DISABLE} : **Mention** @everyone\n"
-            f"{DISABLE} : **Webhook Management**"
+            f"{DISABLE} : **Webhook Management**\n"
+            f"{DISABLE} : **Emoji / Sticker / Soundboard**\n"
+            f"{DISABLE} : **Message Filters**\n"
+            f"{DISABLE} : **Voice Move / Disconnect**"
         )
 
         wl_view = CV2(
@@ -197,8 +236,8 @@ class Whitelist(commands.Cog):
             if interaction.data["custom_id"] == "catWl":
                 
                 await self.db.execute(
-                    "UPDATE whitelisted_users SET ban = ?, kick = ?, prune = ?, botadd = ?, serverup = ?, memup = ?, chcr = ?, chdl = ?, chup = ?, rlcr = ?, rldl = ?, rlup = ?, meneve = ?, mngweb = ?, mngstemo = ? WHERE guild_id = ? AND user_id = ?",
-                    (True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, ctx.guild.id, member.id)
+                    "UPDATE whitelisted_users SET ban = ?, kick = ?, prune = ?, botadd = ?, serverup = ?, memup = ?, chcr = ?, chdl = ?, chup = ?, rlcr = ?, rldl = ?, rlup = ?, meneve = ?, mngweb = ?, mngstemo = ?, msgfilter = ?, voice = ? WHERE guild_id = ? AND user_id = ?",
+                    (True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, ctx.guild.id, member.id)
                 )
                 await self.db.commit()
 
@@ -216,7 +255,10 @@ class Whitelist(commands.Cog):
                     f"{ENABLE} : **Role Delete**\n"
                     f"{ENABLE} : **Role Update**\n"
                     f"{ENABLE} : **Mention** @everyone\n"
-                    f"{ENABLE} : **Webhook Management**"
+                    f"{ENABLE} : **Webhook Management**\n"
+                    f"{ENABLE} : **Emoji / Sticker / Soundboard**\n"
+                    f"{ENABLE} : **Message Filters**\n"
+                    f"{ENABLE} : **Voice Move / Disconnect**"
                 )
 
                 result = CV2(
@@ -241,7 +283,10 @@ class Whitelist(commands.Cog):
                     'rldl': 'Role Delete',
                     'rlup': 'Role Update',
                     'meneve': 'Mention Everyone',
-                    'mngweb': 'Manage Webhooks'
+                    'mngweb': 'Manage Webhooks',
+                    'mngstemo': 'Emoji / Sticker / Soundboard',
+                    'msgfilter': 'Message Filters',
+                    'voice': 'Voice Move / Disconnect'
                 }
 
                 

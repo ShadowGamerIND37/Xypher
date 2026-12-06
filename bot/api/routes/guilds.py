@@ -507,12 +507,35 @@ async def patch_guild_antinuke(guild_id: int, data: AntiNukeUpdate):
             # Only add if table exists to avoid errors
             cursor = await db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='whitelisted_users'")
             if await cursor.fetchone():
+                # These grouped flags cover message and voice protections added
+                # after the original whitelist schema was deployed.
+                async with db.execute("PRAGMA table_info(whitelisted_users)") as columns_cursor:
+                    columns = {row[1] for row in await columns_cursor.fetchall()}
+                missing_columns = [
+                    column for column in ("msgfilter", "voice") if column not in columns
+                ]
+                for column in missing_columns:
+                    try:
+                        await db.execute(
+                            f"ALTER TABLE whitelisted_users ADD COLUMN {column} BOOLEAN DEFAULT FALSE"
+                        )
+                    except aiosqlite.OperationalError as exc:
+                        if "duplicate column" not in str(exc).lower():
+                            raise
+                if missing_columns:
+                    assignments = ", ".join(f"{column} = True" for column in missing_columns)
+                    await db.execute(
+                        f"UPDATE whitelisted_users SET {assignments} "
+                        "WHERE ban AND kick AND prune AND botadd AND serverup AND memup "
+                        "AND chcr AND chdl AND chup AND rlcr AND rlup AND rldl "
+                        "AND meneve AND mngweb AND mngstemo"
+                    )
                 try:
                     user_id = int(data.add_whitelist)
                     # Check if already whitelisted
                     async with db.execute("SELECT * FROM whitelisted_users WHERE guild_id = ? AND user_id = ?", (guild_id, user_id)) as wl_cursor:
                         if not await wl_cursor.fetchone():
-                            await db.execute("INSERT INTO whitelisted_users (guild_id, user_id, ban, kick, prune, botadd, serverup, memup, chcr, chdl, chup, rlcr, rlup, rldl, meneve, mngweb, mngstemo) VALUES (?, ?, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True)", (guild_id, user_id))
+                            await db.execute("INSERT INTO whitelisted_users (guild_id, user_id, ban, kick, prune, botadd, serverup, memup, chcr, chdl, chup, rlcr, rlup, rldl, meneve, mngweb, mngstemo, msgfilter, voice) VALUES (?, ?, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True, True)", (guild_id, user_id))
                 except ValueError:
                     pass
                     

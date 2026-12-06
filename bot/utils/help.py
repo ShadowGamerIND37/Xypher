@@ -16,6 +16,7 @@ import discord
 from utils.Tools import *
 from utils.cv2 import build_container
 from utils.emoji import REWIND, PREVIOUS, NEXT, FORWARD, DELETE, HOME
+from utils.help_formatting import format_help_command_examples
 from discord.ui import LayoutView, TextDisplay, Separator, ActionRow
 
 
@@ -199,20 +200,47 @@ class View(LayoutView):
                 used_labels.add(label)
                 options.append(discord.SelectOption(label=label, emoji=emoji, description=description))
 
-                fields = []
-                for command in cog.get_commands():
-                    params = ""
-                    for param in command.clean_params:
-                        if param not in ["self", "ctx"]:
-                            params += f" <{param}>"
-                    help_text = command.help or "No description available"
-                    if len(help_text) > 1020:
-                        help_text = help_text[:1017] + "..."
-                    fields.append((f"{command.name}{params}", f"{help_text}\n•"))
+                prefix = self.ctx.prefix or ">"
+                custom_entries = getattr(cog, "help_entries", None)
+                if callable(custom_entries):
+                    fields = list(custom_entries(prefix))
+                else:
+                    fields = []
+                    for command in cog.get_commands():
+                        help_text = command.help or command.description or "No description available"
+                        if len(help_text) > 1020:
+                            help_text = help_text[:1017] + "..."
 
+                        # Synthetic category cogs use an internal group solely to
+                        # attach a command-list docstring; do not present that
+                        # internal group name as an executable command.
+                        if command.name.startswith("__") and command.name.endswith("__"):
+                            fields.append((
+                                "Available commands",
+                                format_help_command_examples(
+                                    help_text,
+                                    prefix,
+                                    command_lookup=self.ctx.bot.get_command,
+                                ),
+                            ))
+                            continue
+
+                        params = ""
+                        for param in command.clean_params:
+                            if param not in ["self", "ctx"]:
+                                params += f" <{param}>"
+                        command_path = getattr(command, "qualified_name", command.name)
+                        fields.append((f"`{prefix}{command_path}{params}`", help_text))
+
+                category_description = (
+                    f"{description}\n\n" if description else ""
+                ) + (
+                    f"Prefix commands start with `{prefix}` (for example, `{prefix}avatar`). "
+                    f"For details, use `{prefix}help <command>`."
+                )
                 pages.append({
                     'title': f"{emoji} {original_label}",
-                    'description': '',
+                    'description': category_description,
                     'fields': fields,
                     'footer': None
                 })

@@ -86,13 +86,14 @@ OWNER_HELP_DOCS: dict[str, dict[str, Any]] = {
             "refusal is reported without saving the rejected style.\n\n"
             "The screenshot-referenced `announce`, `dm all`/`dm stop`, `np audit`, `np servers`, and `np guilds` "
             "utilities are not registered in this build and are intentionally not presented as executable commands. "
+            "Open this guide with the prefix-only command `help owner-tools`; the cards show exact usage and permissions. "
             "The available mass-DM commands are `dmall` / `dmallstop` (global scope). The registered `reload` "
             "restarts the process, and `sync` runs the legacy file/config routine rather than slash-command sync."
         ),
-        "usage": "`{prefix}help owner`",
+        "usage": "`{prefix}help owner-tools`",
         "aliases": "None",
         "permission": "Owner cards are viewable by anyone; the commands themselves enforce their listed permissions",
-        "examples": ["`{prefix}help owner`", "`{prefix}help namestyle`"],
+        "examples": ["`{prefix}help owner-tools`", "`{prefix}help namestyle`"],
         "emoji": HOME,
         "command": None,
     },

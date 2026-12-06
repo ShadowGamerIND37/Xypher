@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+import re
+from typing import Any, Callable, Optional
 
 
 def format_command_title(command: Any) -> str:
@@ -17,3 +18,30 @@ def format_command_usage(command: Any, prefix: Optional[str] = None) -> str:
     signature = str(getattr(command, "signature", "") or "").strip()
     invocation = f"{prefix or '>'}{command_name}".rstrip()
     return f"{invocation} {signature}" if signature else invocation
+
+
+def format_help_command_examples(
+    text: str,
+    prefix: Optional[str] = None,
+    command_lookup: Optional[Callable[[str], Any]] = None,
+) -> str:
+    """Render documented command tokens with the active prefix, preserving slash-only examples."""
+    active_prefix = prefix or ">"
+
+    def format_token(match: re.Match[str]) -> str:
+        command = match.group(1).strip()
+        if not command:
+            return match.group(0)
+
+        # Replace the hard-coded default-prefix examples in legacy category cogs.
+        if command.startswith(">"):
+            command = command[1:].lstrip()
+        elif command.startswith("/"):
+            prefix_command = command[1:].strip()
+            if command_lookup is None or not command_lookup(prefix_command):
+                return match.group(0)
+            command = prefix_command
+
+        return f"`{active_prefix}{command}`"
+
+    return re.sub(r"`([^`]+)`", format_token, text)

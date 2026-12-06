@@ -16,8 +16,11 @@
 Xypher Premium Database & Core Helpers (aiosqlite, atomic transactions).
 
 Supports two distinct tiers:
-  A) Server Premium (16-digit codes & stackable slots powering one guild at a time)
+  A) Server Premium (16-digit codes & slots; one active plan per guild)
   B) User Premium   (personal perks following one user across every server)
+
+Previously queued plans remain attached and expire normally; new activation is blocked
+while a guild already has active Server Premium.
 """
 
 from __future__ import annotations
@@ -42,6 +45,10 @@ DEFAULT_PREMIUM_DB_PATH = str((_BOT_DIR / "db" / "premium.db").resolve())
 
 REDEEM_MAX_FAILED_ATTEMPTS = 5
 REDEEM_COOLDOWN_SECONDS = 600  # 10 minutes
+GUILD_ALREADY_PREMIUM_MESSAGE = (
+    "This server already has active Server Premium. You can activate a slot after the current plan expires; "
+    "no slot or code was consumed."
+)
 
 _DURATION_PATTERN = re.compile(r"^(\d+)(h|d|w|mo|m|y)$", re.IGNORECASE)
 
@@ -284,7 +291,28 @@ class PremiumDatabase:
     async def _clear_redeem_attempts(self, db: aiosqlite.Connection, user_id: int) -> None:
         await db.execute("DELETE FROM premium_attempts WHERE user_id = ?", (user_id,))
 
-    # ---- Guild Plan Stacking Helper (inside active transaction) ----
+    async def _guild_has_active_premium_tx(
+        self,
+        db: aiosqlite.Connection,
+        guild_id: int,
+        ts: int,
+    ) -> bool:
+        """Return whether this guild is already covered by Server Premium in this transaction."""
+        async with db.execute(
+            "SELECT plans, current_end FROM premium_guilds WHERE guild_id = ?",
+            (guild_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if not row:
+            return False
+
+        plans = json.loads(row[0] or "[]")
+        if any(plan.get("end") is None or int(plan["end"]) > ts for plan in plans):
+            return True
+        current_end = row[1]
+        return current_end is None or int(current_end) > ts
+
+    # ---- Guild Plan Attachment Helper (inside active transaction) ----
 
     async def _attach_slot_to_guild_tx(
         self,
@@ -295,8 +323,10 @@ class PremiumDatabase:
         ts: int,
     ) -> Tuple[int, Optional[int], bool]:
         """
-        Attach or stack a slot plan onto `premium_guilds` inside an open write transaction.
+        Attach a slot plan inside an open write transaction after checking guild eligibility.
         Returns (start_ts, end_ts_or_None_for_permanent, was_stacked).
+        Existing queued plans are preserved, but public activation paths reject a currently
+        active guild before reaching this helper.
         """
         async with db.execute(
             "SELECT plans, current_end FROM premium_guilds WHERE guild_id = ?",
@@ -491,12 +521,19 @@ class PremiumDatabase:
                 }
 
     async def add_code_to_guild(self, user_id: int, guild_id: int, raw_code: str) -> Dict[str, Any]:
-        """Atomically redeem a 16-digit code and immediately activate/stack it on `guild_id`."""
+        """Redeem a code directly to an eligible guild, without stacking on active Server Premium."""
         await self.initialize()
         ts = now_ts()
         async with self._write_lock:
             async with aiosqlite.connect(self.db_path) as db:
                 await db.execute("BEGIN IMMEDIATE")
+                if await self._guild_has_active_premium_tx(db, guild_id, ts):
+                    await db.rollback()
+                    return {
+                        "ok": False,
+                        "error_type": "guild_already_premium",
+                        "message": GUILD_ALREADY_PREMIUM_MESSAGE,
+                    }
                 remaining = await self._check_redeem_cooldown(db, user_id, ts)
                 if remaining is not None:
                     await db.rollback()
@@ -616,12 +653,19 @@ class PremiumDatabase:
                 }
 
     async def activate_slot(self, user_id: int, guild_id: int, slot_id: Optional[int] = None) -> Dict[str, Any]:
-        """Atomically activate one of `user_id`'s unused slots on `guild_id` (stacking if active)."""
+        """Atomically activate an unused slot only when `guild_id` has no active Server Premium."""
         await self.initialize()
         ts = now_ts()
         async with self._write_lock:
             async with aiosqlite.connect(self.db_path) as db:
                 await db.execute("BEGIN IMMEDIATE")
+                if await self._guild_has_active_premium_tx(db, guild_id, ts):
+                    await db.rollback()
+                    return {
+                        "ok": False,
+                        "error_type": "guild_already_premium",
+                        "message": GUILD_ALREADY_PREMIUM_MESSAGE,
+                    }
                 if slot_id is not None:
                     async with db.execute(
                         """

@@ -138,7 +138,7 @@ PREMIUM_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     "premium": {
         "title": "premium",
         "short": "View your slots and this server's Premium status.",
-        "description": "View your Premium slots, active servers, stacked plans, personal Premium status, and this server's Premium status.",
+        "description": "View your Premium slots, active servers, existing queued plans, personal Premium status, and this server's Premium status.",
         "usage": "`>premium` or `/premium status`",
         "aliases": "`prem`",
         "permission": "None",
@@ -170,7 +170,7 @@ PREMIUM_HELP_DOCS: Dict[str, Dict[str, Any]] = {
         "short": "Activate a redeemed slot on this server (no code needed).",
         "description": (
             "Activate one of your **already redeemed** Server Premium slots on this server (no code required!).\n"
-            "You must redeem your 16-digit code first with `/premium redeem <code>`. Stacks automatically if this server already has Premium."
+            "You must redeem your 16-digit code first with `/premium redeem <code>`. A guild can have only one active Server Premium plan at a time; wait for it to expire before activating another slot there."
         ),
         "usage": "`>premium activate` or `/premium activate`",
         "aliases": "`active`, `apply`, `use`",
@@ -342,6 +342,21 @@ def _format_expiry(ts: Optional[int], style: str = "F") -> str:
     return f"<t:{int(ts)}:{style}>"
 
 
+def _server_already_premium_embed(current_end: Optional[int]) -> discord.Embed:
+    if current_end is None:
+        reason = (
+            "This server has permanent Server Premium. Your unused slot is unchanged; "
+            "activate it on another server without active Server Premium."
+        )
+    else:
+        reason = (
+            f"This server already has active Server Premium until {_format_expiry(current_end, 'F')}. "
+            "Only one active plan is allowed per server. Your unused slot is unchanged; "
+            "activate it here after this plan expires or use it on another eligible server."
+        )
+    return _error_embed("Server Premium Already Active", reason)
+
+
 # ---------------------------------------------------------------------------
 # Interactive Views (Strict Author-Locked interaction_check + Timeouts)
 # ---------------------------------------------------------------------------
@@ -422,7 +437,7 @@ class PerksPaginationView(AuthorLockedView):
             "────────────────────────\n"
             f"{EMOJI_PREMIUM} **Server Premium (16-digit Codes & Slots)**\n"
             f"{EMOJI_ARROW} {ZROCKET} **How it works:** 1 slot powers 1 server. Duration starts when activated (`>premium activate`).\n"
-            f"{EMOJI_ARROW} {NITRO_BOOST} **Stacking:** Activate another slot anytime — new plans queue right after the current end date.\n"
+            f"{EMOJI_ARROW} {NITRO_BOOST} **One active plan per server:** Wait for the current Server Premium to expire before activating another slot on that guild.\n"
             f"{EMOJI_ARROW} {ZBOT} **Unlocks:** All server limits above + custom bot nickname, avatar & banner (`>premium profile`) + advanced Antinuke protection controls.\n"
             f"{EMOJI_ARROW} **Antinuke:** Core enable/disable is free; customizing individual protections requires active Server Premium for that guild.\n\n"
             f"{BLACKCROWN} **User Premium (Personal — All Servers)**\n"
@@ -482,24 +497,47 @@ class RedeemCodeModal(discord.ui.Modal, title="Redeem Premium Code"):
             )
             return
 
+        active_guild_end: Optional[int] = None
+        guild_is_active = False
+        if self.guild is not None:
+            guild_status = await self.db.get_guild_status(self.guild.id)
+            guild_is_active = bool(guild_status["active"])
+            if guild_is_active:
+                active_guild_end = guild_status["current_end"]
+
+        if guild_is_active:
+            if active_guild_end is None:
+                next_step = (
+                    "This server has permanent Server Premium. Your slot is saved and can be activated "
+                    "on another server without active Server Premium."
+                )
+            else:
+                next_step = (
+                    f"This server already has Server Premium active until {_format_expiry(active_guild_end, 'F')}. "
+                    "Your slot is saved and can be activated here after it expires."
+                )
+            view: Optional[discord.ui.View] = None
+        else:
+            next_step = "Click **Activate Here** below or run `/premium activate` in a server without active Server Premium."
+            view = None
+            if self.guild is not None:
+                view = PostRedeemActivateView(
+                    self.bot,
+                    self.db,
+                    interaction.user,
+                    self.guild,
+                    slot_id=int(res["slot_id"]),
+                    duration_label=res["duration_label"],
+                )
+
         embed = _success_embed(
             "Code Redeemed!",
             f"{CHECKMARK} Your Server [Premium]({SUPPORT_URL}) code is now saved as an **unused slot** on your account!\n"
             "────────────────────────\n"
             f"{EMOJI_ARROW} **Slot ID:** `#{res['slot_id']}`\n"
             f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` (starts only when activated)\n"
-            f"{EMOJI_ARROW} **Next Step:** Click **Activate Here** below or run `/premium activate` in any server (no code needed!).",
+            f"{EMOJI_ARROW} **Next Step:** {next_step}",
         )
-        view: Optional[discord.ui.View] = None
-        if self.guild is not None:
-            view = PostRedeemActivateView(
-                self.bot,
-                self.db,
-                interaction.user,
-                self.guild,
-                slot_id=int(res["slot_id"]),
-                duration_label=res["duration_label"],
-            )
         if view is not None:
             await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
         else:
@@ -550,7 +588,7 @@ class PostRedeemActivateView(AuthorLockedView):
             return
 
         exp_str = _format_expiry(res["expires_at"], "F")
-        note = "Stacked cleanly after the current plan!" if res["stacked"] else "Activated immediately on this server!"
+        note = "Activated immediately on this server."
         embed = _success_embed(
             "Server Premium Activated!",
             f"{CHECKMARK} {note}\n"
@@ -582,7 +620,7 @@ class PostRedeemActivateView(AuthorLockedView):
             [
                 f"{EMOJI_ARROW} **User:** `{self.author}` (`{self.author.id}`)",
                 f"{EMOJI_ARROW} **Server:** `{self.guild.name}` (`{self.guild.id}`)",
-                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` ({'Stacked' if res['stacked'] else 'Active'})",
+                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` (Active)",
                 f"{EMOJI_ARROW} **Until:** {exp_str}",
             ],
             color=SUCCESS_COLOR,
@@ -632,6 +670,7 @@ class StatusActionView(AuthorLockedView):
         author: discord.abc.User,
         guild: Optional[discord.Guild],
         ustatus: Dict[str, Any],
+        gstatus: Optional[Dict[str, Any]] = None,
     ) -> None:
         super().__init__(author_id=author.id, timeout=120.0)
         self.bot = bot
@@ -639,8 +678,13 @@ class StatusActionView(AuthorLockedView):
         self.author = author
         self.guild = guild
         self.ustatus = ustatus
+        self.gstatus = gstatus
 
-        if not (guild is not None and len(ustatus["unused_slots"]) > 0):
+        if not (
+            guild is not None
+            and len(ustatus["unused_slots"]) > 0
+            and not (gstatus and gstatus.get("active"))
+        ):
             self.activate_here_btn.disabled = True
 
         if not ustatus["user_premium"]:
@@ -685,6 +729,12 @@ class StatusActionView(AuthorLockedView):
             )
             return
         gstatus = await self.db.get_guild_status(self.guild.id)
+        if gstatus["active"]:
+            await interaction.response.send_message(
+                embed=_server_already_premium_embed(gstatus["current_end"]),
+                ephemeral=True,
+            )
+            return
         view = ActivateConfirmView(self.bot, self.db, self.author, self.guild, fresh_u["unused_slots"], gstatus, fresh_u)
         await interaction.response.edit_message(embed=view.build_embed(), view=view)
         view.message = self.message
@@ -792,14 +842,21 @@ class ActivateConfirmView(AuthorLockedView):
         self.ustatus = ustatus
         if len(unused_slots) > 1:
             self.add_item(SlotPickerSelect(unused_slots))
+        if gstatus.get("active"):
+            self.confirm_btn.disabled = True
 
     def build_embed(self) -> discord.Embed:
         dur_label = format_duration_label(self.selected_slot["duration_seconds"])
-        stack_note = (
-            f"This server already has Premium until {_format_expiry(self.gstatus['current_end'], 'F')} — your new `{dur_label}` plan will **stack** automatically."
-            if self.gstatus["active"]
-            else f"Your `{dur_label}` Server [Premium]({SUPPORT_URL}) timer will start immediately."
-        )
+        if self.gstatus["active"]:
+            if self.gstatus["current_end"] is None:
+                activation_note = "This server has permanent Premium; another slot cannot be activated here."
+            else:
+                activation_note = (
+                    f"This server already has active Premium until {_format_expiry(self.gstatus['current_end'], 'F')}. "
+                    "Another slot cannot be activated here until that plan expires."
+                )
+        else:
+            activation_note = f"Your `{dur_label}` Server [Premium]({SUPPORT_URL}) timer will start immediately."
         up = self.ustatus.get("user_premium")
         up_line = (
             f"{ENABLE} Active until {_format_expiry(up['expires_at'], 'R')}"
@@ -815,7 +872,7 @@ class ActivateConfirmView(AuthorLockedView):
             f"{EMOJI_ARROW} **Your User Premium:** {up_line}\n"
             f"{EMOJI_ARROW} **Unused Server Slots:** `{len(self.unused_slots)}` redeemed\n"
             f"{EMOJI_ARROW} **Selected Slot:** `#{self.selected_slot['id']}` (`{dur_label}`)\n"
-            f"{EMOJI_ARROW} **Note:** {stack_note}",
+            f"{EMOJI_ARROW} **Note:** {activation_note}",
         )
 
     @discord.ui.button(label="Confirm Activation", style=discord.ButtonStyle.success, emoji=CHECKMARK, row=1)
@@ -832,9 +889,7 @@ class ActivateConfirmView(AuthorLockedView):
             return
 
         exp_str = _format_expiry(res["expires_at"], "F")
-        action_note = (
-            "Stacked cleanly after the current plan!" if res["stacked"] else "Activated immediately on this server!"
-        )
+        action_note = "Activated immediately on this server."
         embed = _success_embed(
             "Premium Activated!",
             f"{CHECKMARK} {action_note}\n"
@@ -867,7 +922,7 @@ class ActivateConfirmView(AuthorLockedView):
             [
                 f"{EMOJI_ARROW} **User:** `{self.author}` (`{self.author.id}`)",
                 f"{EMOJI_ARROW} **Server:** `{self.guild.name}` (`{self.guild.id}`)",
-                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` ({'Stacked' if res['stacked'] else 'Active'})",
+                f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` (Active)",
                 f"{EMOJI_ARROW} **Until:** {exp_str}",
             ],
             color=SUCCESS_COLOR,
@@ -1462,7 +1517,7 @@ class Premium(commands.Cog, name="Premium"):
             "Premium Status",
             "────────────────────────\n" + "\n".join(lines),
         )
-        view = StatusActionView(self.bot, self.db, ctx.author, ctx.guild, ustatus)
+        view = StatusActionView(self.bot, self.db, ctx.author, ctx.guild, ustatus, gstatus)
         msg = await _send_reply(ctx, embed=embed, view=view)
         view.message = msg
 
@@ -1500,25 +1555,41 @@ class Premium(commands.Cog, name="Premium"):
             await _send_reply(ctx, embed=_error_embed("Could Not Redeem Code", res["message"]), ephemeral=True)
             return
 
+        guild_status = await self.db.get_guild_status(ctx.guild.id) if ctx.guild is not None else None
+        if guild_status and guild_status["active"]:
+            if guild_status["current_end"] is None:
+                next_step = (
+                    "This server has permanent Server Premium. Your slot is saved and can be activated "
+                    "on another server without active Server Premium."
+                )
+            else:
+                next_step = (
+                    f"This server already has Server Premium active until "
+                    f"{_format_expiry(guild_status['current_end'], 'F')}. Your slot is saved and can be activated here after it expires."
+                )
+            view = None
+        else:
+            next_step = "Click **Activate on This Server** below or run `/premium activate` in a server without active Server Premium."
+            view = (
+                PostRedeemActivateView(
+                    self.bot,
+                    self.db,
+                    ctx.author,
+                    ctx.guild,
+                    slot_id=int(res["slot_id"]),
+                    duration_label=res["duration_label"],
+                )
+                if ctx.guild is not None
+                else None
+            )
+
         embed = _success_embed(
             "Code Redeemed!",
             f"{CHECKMARK} Your Server [Premium]({SUPPORT_URL}) code is now saved as an **unused slot** on your account!\n"
             "────────────────────────\n"
             f"{EMOJI_ARROW} **Slot ID:** `#{res['slot_id']}`\n"
             f"{EMOJI_ARROW} **Duration:** `{res['duration_label']}` (starts when you activate it)\n"
-            f"{EMOJI_ARROW} **Step 2:** Click **Activate on This Server** below or run `/premium activate` in any server (**no code needed!**).",
-        )
-        view = (
-            PostRedeemActivateView(
-                self.bot,
-                self.db,
-                ctx.author,
-                ctx.guild,
-                slot_id=int(res["slot_id"]),
-                duration_label=res["duration_label"],
-            )
-            if ctx.guild is not None
-            else None
+            f"{EMOJI_ARROW} **Step 2:** {next_step}",
         )
         msg = await _send_reply(ctx, embed=embed, view=view, ephemeral=True)
         if view is not None:
@@ -1540,7 +1611,7 @@ class Premium(commands.Cog, name="Premium"):
     @premium.command(
         name="activate",
         aliases=["active", "apply", "use"],
-        description="Step 2: Activate one of your redeemed Server Premium slots on this server (no code needed).",
+        description="Activate a redeemed slot when this server has no active Server Premium.",
     )
     async def premium_activate(self, ctx: commands.Context) -> None:
         if ctx.guild is None:
@@ -1551,9 +1622,16 @@ class Premium(commands.Cog, name="Premium"):
             )
             return
 
-        ustatus = await self.db.get_user_status(ctx.author.id)
         gstatus = await self.db.get_guild_status(ctx.guild.id)
+        if gstatus["active"]:
+            await _send_reply(
+                ctx,
+                embed=_server_already_premium_embed(gstatus["current_end"]),
+                ephemeral=True,
+            )
+            return
 
+        ustatus = await self.db.get_user_status(ctx.author.id)
         if not ustatus["unused_slots"]:
             up = ustatus["user_premium"]
             up_line = (

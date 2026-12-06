@@ -1403,6 +1403,27 @@ class Verification (commands .Cog ):
     @ignore_check ()
     @commands .has_permissions (administrator =True )
     async def verification_disable (self ,ctx ):
+        interaction = ctx.interaction
+        if interaction and not interaction.response.is_done():
+            try:
+                await ctx.defer()
+            except discord.InteractionResponded:
+                pass
+            except discord.HTTPException as exc:
+                logger.error(f"Could not acknowledge verification-disable interaction: {exc}")
+                return
+
+        async def send_response(*args, **kwargs):
+            if interaction and interaction.is_expired():
+                logger.warning("Skipping verification-disable response: interaction token expired.")
+                return None
+            try:
+                return await ctx.send(*args, **kwargs)
+            except discord.HTTPException as exc:
+                # Do not retry a failed interaction follow-up (notably 10062).
+                logger.warning(f"Could not send verification-disable response: {exc}")
+                return None
+
         try :
             async with aiosqlite .connect (DATABASE_PATH )as db :
                 async with db .cursor ()as cur :
@@ -1413,7 +1434,7 @@ class Verification (commands .Cog ):
                     result =await cur .fetchone ()
 
                     if not result :
-                        await ctx .send ("Verification system is not set up.")
+                        await send_response ("Verification system is not set up.")
                         return 
 
 
@@ -1462,14 +1483,14 @@ class Verification (commands .Cog ):
             timestamp =current_time 
             )
             embed .set_footer (text =f"Disabled and reset at {current_time.strftime('%I:%M %p IST')}")
-            await ctx .send (embed =embed )
+            await send_response (embed =embed )
 
         except Exception as e :
             logger .error (f"Error disabling verification: {e}")
             embed =discord .Embed (
             color =DISCORD_COLORS ['error']
             )
-            await ctx .send (embed =embed )
+            await send_response (embed =embed )
 
     @verification .command (name ="enable",description ="Enable the verification system.")
     @blacklist_check ()

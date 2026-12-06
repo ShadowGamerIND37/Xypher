@@ -75,6 +75,14 @@ class HelpCommand(commands.HelpCommand):
         await self.send_ignore_message(ctx, "command")
         return
 
+    if string.strip().casefold() in {"owner-tools", "ownertools", "ownerhelp"}:
+      from cogs.commands.owner_help import OwnerHelpView
+      await ctx.reply(
+        view=OwnerHelpView(ctx.author.id, prefix=ctx.prefix or ">", initial_command="overview"),
+        allowed_mentions=discord.AllowedMentions.none(),
+      )
+      return
+
     if string.strip().casefold() == "announce":
       from cogs.commands.owner_help import OwnerHelpView
       await ctx.reply(
@@ -133,7 +141,9 @@ class HelpCommand(commands.HelpCommand):
          f"**{ZARROW} Antinuke status:** `{prefix}antinuke` · **setup:** `{prefix}antinuke enable`\n"
          f"**{ZARROW} {prefix_label}:** `{prefix}`\n"
          f"**Default Prefixes:** {default_prefixes} (also accepted in servers and DMs).\n"
-         f"**Custom Prefix:** `setprefix <prefix>` (Administrator required).\n"
+         f"**How to use:** Prefix commands start with `{prefix}` (example: `{prefix}avatar`); use `{prefix}help <command>` for details.\n"
+         f"**Owner Commands:** `{prefix}help owner-tools` (public reference; each command enforces its listed permissions).\n"
+         f"**Custom Prefix:** `{prefix}setprefix <prefix>` (Administrator required).\n"
          f"**{ZARROW} Total Commands:** `{len(set(self.context.bot.walk_commands()))}`\n"),         
         color=0xFF0000)
     

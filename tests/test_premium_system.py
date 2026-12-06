@@ -14,7 +14,7 @@ import sqlite3
 import sys
 import types
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 from discord.ext import commands
@@ -145,43 +145,50 @@ def test_code_lifecycle_atomic_redeem_and_rate_limit(tmp_path):
     asyncio.run(_run())
 
 
-def test_slot_activation_stacking_and_expiry_promotion(tmp_path):
+def test_server_activation_is_blocked_while_premium_is_active_and_allowed_after_expiry(tmp_path):
     _, pdb, ptasks, _ = _ensure_bot_imports()
 
     async def _run():
         db = pdb.PremiumDatabase(db_path=str(tmp_path / "premium.db"))
         await db.initialize()
 
-        # Grant two 10-day slots to user 42
-        g1 = await db.grant_slot(42, 10 * 86400)
-        g2 = await db.grant_slot(42, 20 * 86400)
+        first_slot = await db.grant_slot(42, 10 * 86400)
+        same_user_second_slot = await db.grant_slot(42, 20 * 86400)
+        other_user_slot = await db.grant_slot(43, 5 * 86400)
 
-        # Activate slot 1 on guild 999
-        a1 = await db.activate_slot(42, 999, slot_id=g1["slot_id"])
-        assert a1["ok"] is True
-        assert a1["stacked"] is False
+        first_activation = await db.activate_slot(42, 999, slot_id=first_slot["slot_id"])
+        assert first_activation["ok"] is True
+        assert first_activation["stacked"] is False
         assert await db.is_guild_premium(999) is True
 
-        # Cannot reuse the same slot on a second guild
-        reuse = await db.activate_slot(42, 888, slot_id=g1["slot_id"])
-        assert reuse["ok"] is False
-        assert reuse["error_type"] == "no_unused_slot"
-        assert await db.is_guild_premium(888) is False
+        # Neither the current slot owner nor a different slot owner may add
+        # another plan while this guild already has active Server Premium.
+        same_user_retry = await db.activate_slot(42, 999, slot_id=same_user_second_slot["slot_id"])
+        other_user_retry = await db.activate_slot(43, 999, slot_id=other_user_slot["slot_id"])
+        for result in (same_user_retry, other_user_retry):
+            assert result["ok"] is False
+            assert result["error_type"] == "guild_already_premium"
+        assert len((await db.get_user_status(42))["unused_slots"]) == 1
+        assert len((await db.get_user_status(43))["unused_slots"]) == 1
+        guild_status = await db.get_guild_status(999)
+        assert len(guild_status["plans"]) == 1
+        assert guild_status["stacked_plans"] == []
 
-        # Activate slot 2 on guild 999 -> stacks seamlessly after slot 1's end
-        a2 = await db.activate_slot(42, 999, slot_id=g2["slot_id"])
-        assert a2["ok"] is True
-        assert a2["stacked"] is True
-        assert a2["start_ts"] == a1["expires_at"]
-        assert a2["expires_at"] == a1["expires_at"] + 20 * 86400
+        # The direct code-to-guild path must not redeem a code or create a slot
+        # when the destination guild is already active.
+        code = await db.create_code(44, None, 30 * 86400)
+        direct_add = await db.add_code_to_guild(44, 999, code["code"])
+        assert direct_add["ok"] is False
+        assert direct_add["error_type"] == "guild_already_premium"
+        assert (await db.get_user_status(44))["unused_slots"] == []
+        conn = sqlite3.connect(db.db_path)
+        code_status = conn.execute(
+            "SELECT status FROM premium_codes WHERE code_hash = ?",
+            (pdb.hash_code(code["code"]),),
+        ).fetchone()
+        conn.close()
+        assert code_status == ("new",)
 
-        # Simulate time advancing past slot 1 end -> stacked plan promotes cleanly!
-        promo_out = await db.process_expirations(current_ts=a1["expires_at"] + 1)
-        assert promo_out["expired_guilds"] == []
-        assert len(promo_out["promoted_guilds"]) == 1
-        assert promo_out["promoted_guilds"][0]["guild_id"] == 999
-
-        # Set a custom bot profile, then expire past slot 2 end -> full expiry & reset!
         await db.update_bot_profile(999, nickname="Xypher VIP", avatar_set=True, banner_set=False)
 
         fake_bot = MagicMock()
@@ -194,19 +201,38 @@ def test_slot_activation_stacking_and_expiry_promotion(tmp_path):
         fake_guild.owner = fake_owner
         fake_bot.get_guild = MagicMock(return_value=fake_guild)
         fake_bot.get_channel = MagicMock(return_value=None)
-
-        # Force process_expirations timestamp to after slot 2 end
-        orig_proc = db.process_expirations
-
-        async def _expired_now():
-            return await orig_proc(current_ts=a2["expires_at"] + 10)
-
-        db.process_expirations = _expired_now
         runner = ptasks.PremiumExpiryRunner(fake_bot, db)
-        outcome = await runner.run_once()
-        assert 999 in outcome["expired_guilds"]
-        assert await db.is_guild_premium(999) is False
-        # Profile PATCH reset was issued and owner was DM'd
+
+        # A code rejected while the guild was active remains redeemable after
+        # expiration, even before the scheduled sweeper removes the old plan.
+        after_expiry = first_activation["expires_at"] + 1
+        with patch.object(pdb, "now_ts", return_value=after_expiry):
+            direct_after_expiry = await db.add_code_to_guild(44, 999, code["code"])
+            assert await db.is_guild_premium(999) is True
+
+        assert direct_after_expiry["ok"] is True
+        assert direct_after_expiry["stacked"] is False
+        assert direct_after_expiry["start_ts"] == after_expiry
+
+        # The redeemed-slot path is likewise available after that new direct
+        # activation expires, with no expiry sweep required in between.
+        after_direct_expiry = direct_after_expiry["expires_at"] + 1
+        with patch.object(pdb, "now_ts", return_value=after_direct_expiry):
+            next_activation = await db.activate_slot(43, 999, slot_id=other_user_slot["slot_id"])
+            assert await db.is_guild_premium(999) is True
+
+        assert next_activation["ok"] is True
+        assert next_activation["stacked"] is False
+        assert next_activation["start_ts"] == after_direct_expiry
+
+        # The expiry sweep still cleans the old plans and resets the server
+        # profile once the newly activated plan also expires.
+        after_second_expiry = next_activation["expires_at"] + 1
+        with patch.object(pdb, "now_ts", return_value=after_second_expiry):
+            outcome = await runner.run_once()
+            assert 999 in outcome["expired_guilds"]
+            assert outcome["promoted_guilds"] == []
+            assert await db.is_guild_premium(999) is False
         fake_bot.http.request.assert_awaited_once()
         fake_owner.send.assert_awaited_once()
         prof_after = await db.get_bot_profile(999)
@@ -424,6 +450,30 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         assert "Your User Premium" in act_embed.description
         assert "Unused Server Slots" in act_embed.description
         assert "Selected Slot" in act_embed.description
+
+        active_status_view = pmod.StatusActionView(
+            bot,
+            db,
+            fake_user,
+            fake_guild,
+            ustatus={
+                "unused_slots": [{"id": 1, "duration_seconds": 30 * 86400}],
+                "user_premium": None,
+            },
+            gstatus={"active": True, "current_end": 2_000_000_000},
+        )
+        assert active_status_view.activate_here_btn.disabled is True
+
+        blocked_act_view = pmod.ActivateConfirmView(
+            bot,
+            db,
+            fake_user,
+            fake_guild,
+            unused_slots=[{"id": 1, "duration_seconds": 30 * 86400, "source": "code"}],
+            gstatus={"active": True, "current_end": 2_000_000_000},
+            ustatus={"user_premium": None},
+        )
+        assert blocked_act_view.confirm_btn.disabled is True
 
         # Verify ALL Premium files use custom Discord emojis (zero plain Unicode emojis)
         import re

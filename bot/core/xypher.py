@@ -63,6 +63,14 @@ class xypher(commands.AutoShardedBot):
         self._np_cache_loaded: bool = False
         self._np_db_path: str = str((Path(__file__).resolve().parents[1] / "db" / "np.db").resolve())
 
+    async def close(self):
+        try:
+            await super().close()
+        finally:
+            from utils.antinuke_config import get_antinuke_access
+
+            await get_antinuke_access().close()
+
     async def setup_hook(self):
         await self.load_extensions()
         self.status_task.start()
