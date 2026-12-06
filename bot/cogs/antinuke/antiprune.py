@@ -14,8 +14,10 @@
 
 import discord
 from discord.ext import commands
-import aiosqlite
-from utils.antinuke_config import is_antinuke_protection_enabled
+from utils.antinuke_config import (
+    antinuke_db_connection,
+    is_antinuke_protection_enabled,
+)
 import datetime
 import asyncio
 import pytz
@@ -43,7 +45,7 @@ class AntiPrune(commands.Cog):
     @commands.Cog.listener()
     async def on_member_remove(self, member):
         guild = member.guild
-        async with aiosqlite.connect('db/anti.db') as db:
+        async with antinuke_db_connection() as db:
             async with db.execute("SELECT status FROM antinuke WHERE guild_id = ?", (guild.id,)) as cursor:
                 antinuke_status = await cursor.fetchone()
 

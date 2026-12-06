@@ -501,3 +501,48 @@ async def test_global_slash_command_count_under_discord_100_limit(tmp_path):
     assert len(top_cmds["groove"].to_dict(bot.tree)["options"]) == 24
     assert len(top_cmds["feedback"].to_dict(bot.tree)["options"]) == 5  # submit + setup + panel + stats + disable
 
+
+@pytest.mark.asyncio
+async def test_voice_and_level_prefix_groups_register_as_slash_groups(monkeypatch):
+    """Large existing prefix groups gain slash children without consuming one slot per child."""
+    import utils
+    from discord.ext import commands as dpy_commands
+
+    # The minimal test package intentionally omits utility paginators that Voice
+    # imports for its runtime replies; command registration doesn't use them.
+    for name in ("Paginator", "DescriptionEmbedPaginator", "FieldPagePaginator", "TextPaginator"):
+        monkeypatch.setattr(utils, name, type(name, (), {}), raising=False)
+
+    voice_mod = _load_module_direct("xypher_test_voice_hybrid", os.path.join("cogs", "commands", "voice.py"))
+    leveling_mod = _load_module_direct("xypher_test_leveling_hybrid", os.path.join("cogs", "commands", "leveling.py"))
+
+    bot = dpy_commands.Bot(command_prefix="!", intents=discord.Intents.default())
+    voice_cog = voice_mod.Voice(bot)
+    leveling_cog = leveling_mod.Leveling(bot)
+    # Avoid filesystem/database work; this test only checks command registration.
+    leveling_cog.init_database = AsyncMock()
+    await bot.add_cog(voice_cog)
+    await bot.add_cog(leveling_cog)
+
+    try:
+        slash_groups = {command.name: command for command in bot.tree.get_commands()}
+        voice = slash_groups["voice"]
+        level = slash_groups["level"]
+        assert len(voice.to_dict(bot.tree)["options"]) == 18
+        assert len(level.to_dict(bot.tree)["options"]) == 16
+
+        def assert_option_limits(options):
+            assert len(options) <= 25
+            for option in options:
+                assert_option_limits(option.get("options", []))
+
+        for name in ("voice", "level"):
+            assert_option_limits(slash_groups[name].to_dict(bot.tree).get("options", []))
+
+        # Keep the original prefix entry points and nested invocations registered.
+        assert bot.get_command("vc") is bot.get_command("voice")
+        assert bot.get_command("voice kick") is not None
+        assert bot.get_command("level rewards add") is not None
+    finally:
+        await bot.close()
+

@@ -20,6 +20,7 @@ import datetime
 import sys
 from discord.ui import Button, View, LayoutView, TextDisplay, Separator, Container, ActionRow, MediaGallery
 from utils.cv2 import CV2, build_container
+from utils.server_info import format_guild_features, split_text_for_displays
 import psutil
 import time
 from utils.Tools import *
@@ -241,10 +242,7 @@ class Extra(commands.Cog):
             f"**Emojis:** {len(ctx.guild.emojis)}\n"
             f"**Boost Status:** Level {ctx.guild.premium_tier} (Boosts: {ctx.guild.premium_subscription_count})"
         )
-        features_text = ""
-        if ctx.guild.features:
-            features = "\n".join([f"{TICK}>: {f[:1].upper() + f[1:].lower().replace('_', ' ')}" for f in ctx.guild.features])
-            features_text = f"\n\n**__Features__**\n{features[:1000] if len(features) > 1024 else features}"
+        features_text = format_guild_features(ctx.guild.features, TICK)
         regular_emojis = [e for e in ctx.guild.emojis if not e.animated]
         animated_emojis = [e for e in ctx.guild.emojis if e.animated]
         emoji_info = f"Regular: {len(regular_emojis)}/100 | Animated: {len(animated_emojis)}/100 | Total: {len(ctx.guild.emojis)}/200"
@@ -262,7 +260,11 @@ class Extra(commands.Cog):
         )
         icon_url = ctx.guild.icon.url if ctx.guild.icon else None
         view = LayoutView(timeout=None)
-        items = [TextDisplay(f"# {ctx.guild.name}'s Information"), Separator(visible=True), TextDisplay(full_text)]
+        items = [TextDisplay(f"# {ctx.guild.name}'s Information"), Separator(visible=True)]
+        for index, text_chunk in enumerate(split_text_for_displays(full_text)):
+            if index:
+                items.append(Separator(visible=True))
+            items.append(TextDisplay(text_chunk))
         if icon_url or ctx.guild.banner:
             gallery = MediaGallery()
             if icon_url:

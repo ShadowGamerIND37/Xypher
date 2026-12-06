@@ -30,7 +30,12 @@ class Voice(commands.Cog):
         self.bot = bot
         self.color = 0xFF0000
 
-    @commands.group(name="voice", invoke_without_command=True, aliases=['vc'])
+    @commands.hybrid_group(
+        name="voice",
+        invoke_without_command=True,
+        aliases=['vc'],
+        description="Manage voice channels and connected members.",
+    )
     @blacklist_check()
     @ignore_check()
     async def vc(self, ctx: commands.Context):

@@ -293,7 +293,7 @@ class Leveling (commands .Cog ):
         self .last_level_cache ={}
         self .db_path ="db/leveling.db"
 
-    @commands.group (name ="level",invoke_without_command =True ,description ="Leveling system")
+    @commands.hybrid_group (name ="level",invoke_without_command =True ,description ="Manage server leveling, ranks, XP, rewards, and settings.")
     async def level (self ,ctx ):
         """Main leveling command"""
         if ctx .invoked_subcommand is None :

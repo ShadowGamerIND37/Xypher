@@ -172,7 +172,7 @@ async def send_premium_log(
 
 
 class PremiumExpiryRunner:
-    """Background 60-second loop handling plan expirations, stacking promotion & DMs."""
+    """Background 60-second loop handling expirations, legacy queued-plan promotion, and DMs."""
 
     def __init__(self, bot: discord.Client, db: Optional[PremiumDatabase] = None) -> None:
         self.bot = bot
@@ -202,7 +202,7 @@ class PremiumExpiryRunner:
                         f"{WARNING} Server [Premium]({SUPPORT_URL}) for **{gname}** has expired.\n"
                         "────────────────────────\n"
                         f"{EMOJI_ARROW} {ZBOT} Your data is safe; limits have returned to the free tier and the bot's custom server profile was reset.\n"
-                        f"{EMOJI_ARROW} {ZROCKET} Activate another slot anytime with `/premium activate`.",
+                        f"{EMOJI_ARROW} {ZROCKET} You can now activate an unused slot with `/premium activate`.",
                         color=0xED4245,
                     )
                     await guild.owner.send(embed=dm_embed)

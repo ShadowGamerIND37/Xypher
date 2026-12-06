@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
 import types
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from discord.ext import commands
 
 from utils.antinuke_config import (
+    ANTINUKE_ADVANCED_PROTECTIONS,
+    ANTINUKE_CORE_PROTECTIONS,
     ANTINUKE_PROTECTIONS,
+    DEFAULT_PREMIUM_PROTECTION_STATES,
     AntinukeAccess,
     ServerPremiumRequired,
 )
@@ -25,6 +31,95 @@ class FakePremiumDatabase:
     async def is_guild_premium(self, guild_id: int | None) -> bool:
         self.checked_guilds.append(guild_id)
         return guild_id in self.active_guilds
+
+
+@pytest.mark.asyncio
+async def test_shared_antinuke_and_block_connections_are_reused_and_closed(tmp_path, monkeypatch):
+    import utils.antinuke_config as antinuke_config
+
+    monkeypatch.setattr(
+        antinuke_config,
+        "DEFAULT_BLOCK_DB_PATH",
+        str(tmp_path / "block.db"),
+    )
+    access = AntinukeAccess(str(tmp_path / "anti.db"), premium_db=FakePremiumDatabase())
+    guild_id = 8190
+
+    async with access.connection() as db:
+        antinuke_thread = db._thread
+        await db.execute("INSERT INTO antinuke (guild_id, status) VALUES (?, 1)", (guild_id,))
+        await db.execute(
+            "INSERT INTO whitelisted_users (guild_id, user_id, rlup) VALUES (?, ?, 1)",
+            (guild_id, 8191),
+        )
+        await db.execute(
+            "INSERT INTO extraowners (guild_id, owner_id) VALUES (?, ?)",
+            (guild_id, 8192),
+        )
+        await db.commit()
+
+    async with access.connection() as db:
+        assert db._thread is antinuke_thread
+
+    async with access.block_connection() as db:
+        block_thread = db._thread
+        await db.execute("CREATE TABLE guild_blacklist (guild_id TEXT PRIMARY KEY)")
+        await db.execute("INSERT INTO guild_blacklist (guild_id) VALUES (?)", (str(guild_id),))
+        await db.commit()
+
+    async with access.block_connection() as db:
+        assert db._thread is block_thread
+
+    assert await access.is_antinuke_enabled(guild_id) is True
+    assert await access.is_guild_blacklisted(guild_id) is True
+    assert await access.is_executor_exempt(guild_id, 8191, "rlup") is True
+    assert await access.is_executor_exempt(guild_id, 8192, "rlup") is True
+
+    await access.close()
+    assert access._db is None
+    assert access._block_db is None
+    assert not antinuke_thread.is_alive()
+    assert not block_thread.is_alive()
+
+
+@pytest.mark.asyncio
+async def test_role_update_listener_uses_shared_blacklist_status_and_exemption_helpers(monkeypatch):
+    fake_pytz = types.ModuleType("pytz")
+    fake_pytz.utc = None
+    monkeypatch.setitem(sys.modules, "pytz", fake_pytz)
+    bot_dir = Path(__file__).resolve().parents[1] / "bot"
+    spec = importlib.util.spec_from_file_location(
+        "role_update_shared_access_test",
+        bot_dir / "cogs" / "antinuke" / "antirlup.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    guild_id, owner_id, bot_id, executor_id = 8193, 8194, 8195, 8196
+    module.is_antinuke_guild_blacklisted = AsyncMock(return_value=False)
+    module.is_antinuke_enabled = AsyncMock(return_value=True)
+    module.is_antinuke_protection_enabled = AsyncMock(return_value=True)
+    module.is_antinuke_executor_exempt = AsyncMock(return_value=True)
+
+    executor = SimpleNamespace(id=executor_id)
+    guild = SimpleNamespace(id=guild_id, owner_id=owner_id)
+    bot = SimpleNamespace(user=SimpleNamespace(id=bot_id))
+    cog = module.AntiRoleUpdate(bot)
+    cog.can_fetch_audit = lambda *args, **kwargs: True
+    cog.fetch_audit_logs = AsyncMock(return_value=SimpleNamespace(user=executor))
+    cog.ban_executor_and_revert_role_update = AsyncMock()
+
+    await cog.on_guild_role_update(
+        SimpleNamespace(guild=guild, id=55),
+        SimpleNamespace(),
+    )
+
+    module.is_antinuke_guild_blacklisted.assert_awaited_once_with(guild_id)
+    module.is_antinuke_enabled.assert_awaited_once_with(guild_id)
+    module.is_antinuke_protection_enabled.assert_awaited_once_with(guild_id, "anti_role_update")
+    module.is_antinuke_executor_exempt.assert_awaited_once_with(guild_id, executor_id, "rlup")
+    cog.ban_executor_and_revert_role_update.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -54,6 +149,7 @@ async def test_extraos_grants_and_revokes_configuration_without_legacy_immunity(
     assert await access.revoke_extraos(guild_id, delegate_id) is True
     assert await access.revoke_extraos(guild_id, delegate_id) is False
     assert await access.has_config_access(guild_id, delegate_id, owner_id) is False
+    await access.close()
 
 
 @pytest.mark.asyncio
@@ -72,6 +168,76 @@ async def test_legacy_extraowner_access_is_preserved(tmp_path):
         await db.commit()
 
     assert await access.has_config_access(guild_id, legacy_owner_id, owner_id) is True
+    await access.close()
+
+
+@pytest.mark.asyncio
+async def test_whitelist_migration_preserves_all_categories_once(tmp_path):
+    import aiosqlite
+
+    db_path = str(tmp_path / "anti.db")
+    old_flags = (
+        "ban", "kick", "prune", "botadd", "serverup", "memup", "chcr", "chdl",
+        "chup", "rlcr", "rlup", "rldl", "meneve", "mngweb", "mngstemo",
+    )
+    old_schema = ", ".join(f"{column} BOOLEAN DEFAULT FALSE" for column in old_flags)
+    async with aiosqlite.connect(db_path) as db:
+        await db.execute(
+            f"CREATE TABLE whitelisted_users (guild_id INTEGER, user_id INTEGER, {old_schema}, "
+            "PRIMARY KEY (guild_id, user_id))"
+        )
+        placeholders = ", ".join("?" for _ in range(len(old_flags) + 2))
+        await db.execute(
+            f"INSERT INTO whitelisted_users VALUES ({placeholders})",
+            (1, 101, *([True] * len(old_flags))),
+        )
+        await db.execute(
+            f"INSERT INTO whitelisted_users VALUES ({placeholders})",
+            (1, 102, *([True] * (len(old_flags) - 1) + [False])),
+        )
+        await db.commit()
+
+    access = AntinukeAccess(db_path, premium_db=FakePremiumDatabase())
+    await access.initialize()
+    async with aiosqlite.connect(db_path) as db:
+        async with db.execute(
+            "SELECT user_id, msgfilter, voice FROM whitelisted_users ORDER BY user_id"
+        ) as cursor:
+            assert await cursor.fetchall() == [(101, 1, 1), (102, 0, 0)]
+        await db.execute(
+            "UPDATE whitelisted_users SET msgfilter = 0, voice = 0 WHERE user_id = 101"
+        )
+        await db.commit()
+
+    # Restarting setup must not turn a later explicit opt-out back on.
+    restarted_access = AntinukeAccess(db_path, premium_db=FakePremiumDatabase())
+    await restarted_access.initialize()
+    async with aiosqlite.connect(db_path) as db:
+        async with db.execute(
+            "SELECT msgfilter, voice FROM whitelisted_users WHERE user_id = 101"
+        ) as cursor:
+            assert await cursor.fetchone() == (0, 0)
+    await access.close()
+    await restarted_access.close()
+
+
+@pytest.mark.asyncio
+async def test_new_premium_guild_uses_the_screenshot_28_of_51_defaults(tmp_path):
+    premium_db = FakePremiumDatabase()
+    guild_id = 8251
+    premium_db.active_guilds.add(guild_id)
+    access = AntinukeAccess(str(tmp_path / "anti.db"), premium_db=premium_db)
+
+    states = await access.protection_states(guild_id)
+
+    assert len(states) == 51
+    assert sum(states.values()) == 28
+    assert states["anti_raid"] is False
+    assert states["anti_message_spam"] is True
+    assert states["anti_everyone"] is False
+    assert await access.is_protection_enabled(guild_id, "anti_raid") is False
+    assert await access.is_protection_enabled(guild_id, "anti_message_spam") is True
+    await access.close()
 
 
 @pytest.mark.asyncio
@@ -95,13 +261,16 @@ async def test_advanced_protection_toggles_require_active_server_premium(tmp_pat
 
     # Expiry suspends stored advanced choices; default protections fail safe to on.
     premium_db.active_guilds.remove(guild_id)
+    access.invalidate_premium_cache(guild_id)
     assert await access.is_protection_enabled(guild_id, protection) is True
     assert (await access.protection_states(guild_id))[protection] is True
 
     # Reactivating the guild entitlement restores its saved premium customization.
     premium_db.active_guilds.add(guild_id)
+    access.invalidate_premium_cache(guild_id)
     assert await access.is_protection_enabled(guild_id, protection) is False
     assert set(ANTINUKE_PROTECTIONS).issubset(await access.protection_states(guild_id))
+    await access.close()
 
 
 
@@ -217,7 +386,85 @@ def test_hybrid_antinuke_exposes_nested_extraos_slash_paths(monkeypatch):
         assert {"status", "help", "extraos", "enable", "disable", "protections", "protection"}.issubset(app_children)
         assert {command.name for command in app_children["extraos"].commands} == {"add", "remove"}
         protection = app_children["protection"]
-        assert {choice.value for choice in protection.parameters[0].choices} == set(ANTINUKE_PROTECTIONS)
+        assert protection.parameters[0].autocomplete is True
+        assert protection.parameters[0].choices == []
+        suggestions = asyncio.run(module._protection_autocomplete(None, "anti_invite"))
+        assert {choice.value for choice in suggestions} == {
+            "anti_invites",
+            "anti_invite_create",
+            "anti_invite_delete",
+        }
+        for key in ANTINUKE_PROTECTIONS:
+            assert key in {
+                choice.value
+                for choice in asyncio.run(module._protection_autocomplete(None, key))
+            }
+        default_states = {key: True for key in ANTINUKE_PROTECTIONS}
+        core_text = module.Antinuke._protection_lines(ANTINUKE_CORE_PROTECTIONS, default_states)
+        advanced_text = module.Antinuke._protection_lines(ANTINUKE_ADVANCED_PROTECTIONS, default_states)
+        assert "Anti Raid" in core_text and "Anti Permission Escalation" in core_text
+        assert "Anti Unban" in advanced_text and "Anti AutoMod Tamper" in advanced_text
+    finally:
+        sys.modules.pop(module_name, None)
+        if old_module is not None:
+            sys.modules[module_name] = old_module
+        if old_tools is None:
+            sys.modules.pop("utils.Tools", None)
+        else:
+            sys.modules["utils.Tools"] = old_tools
+
+
+@pytest.mark.asyncio
+async def test_antinuke_status_component_fits_all_51_labels(monkeypatch, tmp_path):
+    bot_dir = Path(__file__).resolve().parents[1] / "bot"
+    if str(bot_dir) not in sys.path:
+        sys.path.insert(0, str(bot_dir))
+
+    fake_tools = types.ModuleType("utils.Tools")
+    fake_tools.blacklist_check = lambda: commands.check(lambda ctx: True)
+    fake_tools.ignore_check = lambda: commands.check(lambda ctx: True)
+    old_tools = sys.modules.get("utils.Tools")
+    module_name = "antinuke_status_component_test"
+    old_module = sys.modules.get(module_name)
+    try:
+        monkeypatch.setitem(sys.modules, "utils.Tools", fake_tools)
+        spec = importlib.util.spec_from_file_location(
+            module_name,
+            bot_dir / "cogs" / "commands" / "antinuke.py",
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+
+        premium_db = FakePremiumDatabase()
+        guild_id = 8501
+        owner_id = 8502
+        premium_db.active_guilds.add(guild_id)
+        access = AntinukeAccess(str(tmp_path / "anti.db"), premium_db=premium_db)
+        cog = module.Antinuke(SimpleNamespace(), access)
+        await cog.initialize_db()
+        assert cog.db is not None
+        await cog.db.execute(
+            "INSERT INTO antinuke (guild_id, status) VALUES (?, 1)",
+            (guild_id,),
+        )
+        await cog.db.commit()
+
+        ctx = SimpleNamespace(
+            guild=SimpleNamespace(id=guild_id, owner_id=owner_id, name="Status Test"),
+            author=SimpleNamespace(id=owner_id),
+            send=AsyncMock(),
+        )
+        await cog._send_status(ctx)
+
+        view = ctx.send.await_args.kwargs["view"]
+        description = view.children[0].children[2].content
+        assert len(description) <= 4000
+        assert "**Core**" in description and "**Advanced**" in description
+        assert all(f"**{label}:**" in description for label in ANTINUKE_PROTECTIONS.values())
+        await cog.cog_unload()
+        await access.close()
     finally:
         sys.modules.pop(module_name, None)
         if old_module is not None:

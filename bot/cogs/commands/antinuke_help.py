@@ -48,7 +48,7 @@ ANTINUKE_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     "overview": {
         "title": "Antinuke Guide",
         "short": "Free core protection, Server Premium controls, and whitelist guidance.",
-        "description": "Core Antinuke enable/disable is free for every guild, including guilds with Server Premium. Active Server Premium keeps those free core protections and adds per-protection switches; without it, customization is unavailable and the free default-on behavior remains. Individual User Premium does not count. ExtraOS is owner-managed configuration access and does not grant enforcement immunity. The risk scan is not implemented, and setup does not post a risk report. The Antinuke whitelist supports members and action filters, not roles.",
+        "description": "The Antinuke catalog contains 51 protections grouped into Core and Advanced. Core enable/disable is free for every guild, including Server-Premium guilds. Active Server Premium keeps those free core protections and adds per-protection switches; without it, customization is locked and all protections use the legacy default-on behavior. A new Server-Premium configuration starts with the 28-on reference defaults. Individual User Premium does not count. ExtraOS grants configuration access, not event immunity. The risk scan is not implemented. The Antinuke whitelist supports members and action filters, not roles.",
         "usage": "`{prefix}antinuke` · `{prefix}antinuke help` · `/antinuke status`",
         "aliases": "`antiwizz`, `anti` (prefix)",
         "permission": "View status/help: anyone; change settings: Antinuke operator access",
@@ -58,7 +58,7 @@ ANTINUKE_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     "status": {
         "title": "antinuke status",
         "short": "View core protection, Server Premium, and ExtraOS status.",
-        "description": "Shows whether core Antinuke is on, whether this guild has active Server Premium, and the ExtraOS delegate list for authorized operators. Core controls are free for every guild; active Server Premium retains them and adds per-protection controls. User Premium does not unlock guild settings.",
+        "description": "Shows whether Antinuke is on, the enabled count, and all 51 protection switches in their Core and Advanced groups. Authorized operators can see the ExtraOS delegate list. Per-protection customization requires active Server Premium; User Premium does not unlock guild settings.",
         "usage": "`{prefix}antinuke` or `/antinuke status`",
         "aliases": "`antiwizz`, `anti` (prefix)",
         "permission": "None to view; Antinuke operator access to change settings",
@@ -68,7 +68,7 @@ ANTINUKE_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     "setup": {
         "title": "antinuke enable",
         "short": "Enable the free core protection set; setup does not run a risk scan.",
-        "description": "Creates or reuses Xypher's protection role and enables the free core protection set. The risk scan is not implemented, so setup does not post a risk report.",
+        "description": "Creates or reuses Xypher's protection role and enables Antinuke. The status UI lists all 51 protections in Core and Advanced groups and reports this guild's effective defaults. The risk scan is not implemented.",
         "usage": "`{prefix}antinuke enable` or `/antinuke enable`",
         "aliases": "None",
         "permission": "Server owner, legacy Extra Owner, or authorized ExtraOS delegate; Xypher needs Administrator",
@@ -78,7 +78,7 @@ ANTINUKE_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     "protections": {
         "title": "antinuke protections",
         "short": "Review core status and every event protection switch.",
-        "description": "Lists the current state of all Antinuke protection handlers. Core enable/disable and default-on protection behavior are free in every guild, including one with Server Premium. Server Premium keeps those core features and adds per-protection customization; individual User Premium does not count.",
+        "description": "Lists all 51 protections, grouped into Core and Advanced, with the effective On/Off state and total enabled count. Free guilds retain default-on behavior. Server Premium keeps those core features and allows per-protection customization; individual User Premium does not count.",
         "usage": "`{prefix}antinuke protections` or `/antinuke protections`",
         "aliases": "None",
         "permission": "Server owner, legacy Extra Owner, or authorized ExtraOS delegate",
@@ -87,8 +87,8 @@ ANTINUKE_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     },
     "protection": {
         "title": "antinuke protection",
-        "short": "Turn one event protection on or off (Server Premium).",
-        "description": "Customizes one event handler, such as Anti Ban, Anti Role Delete, or Anti Webhook Create. Saved overrides are suspended while the guild's Server Premium is inactive; core protection returns to its default-on state.",
+        "short": "Turn one of 51 Core or Advanced protections on or off.",
+        "description": "Customizes one protection using autocomplete for the full 51-item catalog. Saved overrides are suspended while the guild's Server Premium is inactive; protections return to the free default-on behavior.",
         "usage": "`{prefix}antinuke protection <protection> <true|false>` or `/antinuke protection`",
         "aliases": "None",
         "permission": "Active Server Premium and Antinuke operator access",

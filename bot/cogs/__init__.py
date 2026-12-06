@@ -107,6 +107,7 @@ from .events.stickymessage import StickyMessageListener
 
 ########-------HELP-------########
 from .xypher.antinuke import _antinuke
+from .xypher.owner import _owner
 from .xypher.extra import _extra
 from .xypher.general import _general
 from .xypher.automod import _automod 
@@ -158,6 +159,7 @@ from .antinuke.antirlup import AntiRoleUpdate
 from .antinuke.antiwebhook import AntiWebhookUpdate
 from .antinuke.antiwebhookcr import AntiWebhookCreate
 from .antinuke.antiwebhookdl import AntiWebhookDelete
+from .antinuke.extended import AntinukeExtended
 
 #Extra Optional Events 
 
@@ -197,7 +199,7 @@ from utils.config import BotName
 
 async def setup(bot: xypher):
   cogs_to_load = [
-        Help, General, SetPrefix, Moderation, Automod, Welcomer, Fun, Games, Extra,
+        Help, General, SetPrefix, Moderation, Automod, Welcomer, Fun, Games, Extra, _owner,
         Voice, Owner, Customrole, afk, Embed, Media, Ignore, TicketCog, Logging,
         Invcrole, Steal, Timer,
         Blacklist, Block, Nightmode, Badges, Antinuke, Whitelist, 
@@ -280,6 +282,7 @@ async def setup(bot: xypher):
   await bot.add_cog(Namestyle(bot))
 
   await bot.add_cog(_antinuke(bot))
+  await bot.add_cog(_owner(bot))
   await bot.add_cog(_extra(bot))
   await bot.add_cog(_general(bot))
   await bot.add_cog(_automod(bot))  
@@ -347,6 +350,7 @@ async def setup(bot: xypher):
   await bot.add_cog(AntiWebhookUpdate(bot))
   await bot.add_cog(AntiWebhookCreate(bot))
   await bot.add_cog(AntiWebhookDelete(bot))
+  await bot.add_cog(AntinukeExtended(bot))
 
 
 #Extra Optional Events 
