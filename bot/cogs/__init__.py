@@ -88,6 +88,7 @@ from .commands.image import ImageCommands
 from .commands.youtube import Youtube
 from .commands.honeypot import Honeypot
 from .commands.dmall import DMAll
+from .commands.namestyle import Namestyle
 #____________ Events _____________
 
 #from .events.autoblacklist import AutoBlacklist
@@ -274,6 +275,7 @@ async def setup(bot: xypher):
   await bot.add_cog(Youtube(bot))
   await bot.add_cog(Honeypot(bot))
   await bot.add_cog(DMAll(bot))
+  await bot.add_cog(Namestyle(bot))
 
   await bot.add_cog(_antinuke(bot))
   await bot.add_cog(_extra(bot))
