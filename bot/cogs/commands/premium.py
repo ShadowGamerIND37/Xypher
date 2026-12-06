@@ -157,13 +157,13 @@ PREMIUM_HELP_DOCS: Dict[str, Dict[str, Any]] = {
         "title": "premium profile",
         "short": "Customize the bot's nickname, avatar, and banner.",
         "description": (
-            "Customize the bot's nickname, avatar, and banner in this server.\n"
-            "Prefix command only. Changing requires server Premium; resetting to default is always free."
+            "Customize the bot's per-server nickname, avatar, and banner via interactive modals & reset controls.\n"
+            "Works as both `/premium profile` and `>premium profile`. Changing requires Server Premium; resetting to default is always free."
         ),
-        "usage": "`>premium profile`",
+        "usage": "`/premium profile` or `>premium profile`",
         "aliases": "`botprofile`, `customize`, `appearance`",
         "permission": "`Manage Server`",
-        "examples": ["`>premium profile`", "`>prem customize`"],
+        "examples": ["`/premium profile`", "`>premium profile`", "`>prem customize`"],
     },
     "activate": {
         "title": "premium activate",
@@ -643,6 +643,16 @@ class StatusActionView(AuthorLockedView):
         if not ustatus["user_premium"]:
             self.remove_item(self.toggle_np_btn)
 
+        can_manage = (
+            guild is not None
+            and (
+                (isinstance(author, discord.Member) and author.guild_permissions.manage_guild)
+                or _is_bot_owner(author.id)
+            )
+        )
+        if not can_manage:
+            self.remove_item(self.bot_profile_btn)
+
         self.add_item(
             discord.ui.Button(
                 label="Support Server",
@@ -700,6 +710,19 @@ class StatusActionView(AuthorLockedView):
             ),
             ephemeral=True,
         )
+
+    @discord.ui.button(label="Bot Profile", style=discord.ButtonStyle.secondary, emoji=ZBOT, row=1)
+    async def bot_profile_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        if self.guild is None:
+            await interaction.response.send_message(
+                embed=_error_embed("Server Only", "Use `/premium profile` inside a server."),
+                ephemeral=True,
+            )
+            return
+        view = BotProfileView(self.bot, self.db, self.author.id, self.guild)
+        embed = await view.build_embed()
+        await interaction.response.edit_message(embed=embed, view=view)
+        view.message = self.message
 
     @discord.ui.button(label="View Perks", style=discord.ButtonStyle.secondary, emoji=STAR, row=1)
     async def perks_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
@@ -1007,9 +1030,114 @@ class PaginatedListView(AuthorLockedView):
         await interaction.response.edit_message(embed=self.build_embed(), view=self)
 
 
+class BotNicknameModal(discord.ui.Modal, title="Set Bot Server Nickname"):
+    """Modal for updating the bot's per-server nickname."""
+
+    nick_input = discord.ui.TextInput(
+        label="New Server Nickname (1-32 characters)",
+        placeholder="e.g. Xypher VIP",
+        style=discord.TextStyle.short,
+        min_length=1,
+        max_length=32,
+        required=True,
+    )
+
+    def __init__(self, view: "BotProfileView") -> None:
+        super().__init__()
+        self.profile_view = view
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        value = self.nick_input.value.strip()
+        if not value or len(value) > 32:
+            await interaction.response.send_message(
+                embed=_error_embed("Invalid Nickname", "Discord nicknames must be **1–32 characters**."),
+                ephemeral=True,
+            )
+            return
+        await interaction.response.defer(ephemeral=True)
+        ok, err = await patch_guild_bot_member(self.profile_view.bot, self.profile_view.guild.id, nick=value)
+        if not ok:
+            await interaction.followup.send(embed=_error_embed("Update Failed", err or "Failed."), ephemeral=True)
+            return
+        await self.profile_view.db.update_bot_profile(self.profile_view.guild.id, nickname=value)
+        if self.profile_view.message:
+            try:
+                await self.profile_view.message.edit(
+                    embed=await self.profile_view.build_embed(),
+                    view=self.profile_view,
+                )
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+        await interaction.followup.send(
+            embed=_success_embed("Nickname Updated", f"{CHECKMARK} Bot server nickname set to `{value}`."),
+            ephemeral=True,
+        )
+
+
+class BotImageModal(discord.ui.Modal):
+    """Modal for updating the bot's per-server avatar or banner via direct image URL."""
+
+    url_input = discord.ui.TextInput(
+        label="Direct Image URL (PNG, JPG, GIF, WebP)",
+        placeholder="https://example.com/image.png",
+        style=discord.TextStyle.short,
+        min_length=8,
+        max_length=1000,
+        required=True,
+    )
+
+    def __init__(self, view: "BotProfileView", kind: str) -> None:
+        super().__init__(title=f"Set Bot Server {kind.title()}")
+        self.profile_view = view
+        self.kind = kind  # "avatar" or "banner"
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True)
+        data_uri, err = await _download_image_as_data_uri(self.url_input.value.strip())
+        if err or not data_uri:
+            await interaction.followup.send(
+                embed=_error_embed("Invalid Image URL", err or "Invalid image."),
+                ephemeral=True,
+            )
+            return
+        if self.kind == "avatar":
+            ok, patch_err = await patch_guild_bot_member(
+                self.profile_view.bot, self.profile_view.guild.id, avatar_data_uri=data_uri
+            )
+        else:
+            ok, patch_err = await patch_guild_bot_member(
+                self.profile_view.bot, self.profile_view.guild.id, banner_data_uri=data_uri
+            )
+        if not ok:
+            await interaction.followup.send(
+                embed=_error_embed("Update Failed", patch_err or "Failed."),
+                ephemeral=True,
+            )
+            return
+        if self.kind == "avatar":
+            await self.profile_view.db.update_bot_profile(self.profile_view.guild.id, avatar_set=True)
+        else:
+            await self.profile_view.db.update_bot_profile(self.profile_view.guild.id, banner_set=True)
+        if self.profile_view.message:
+            try:
+                await self.profile_view.message.edit(
+                    embed=await self.profile_view.build_embed(),
+                    view=self.profile_view,
+                )
+            except (discord.Forbidden, discord.HTTPException):
+                pass
+        await interaction.followup.send(
+            embed=_success_embed(
+                f"{self.kind.title()} Updated",
+                f"{CHECKMARK} Per-server bot **{self.kind}** updated!",
+            ),
+            ephemeral=True,
+        )
+
+
 class BotProfileView(AuthorLockedView):
     """
-    Fynox-style Bot Profile customization panel (PREFIX ONLY command).
+    Fynox-style Bot Profile customization panel (works for BOTH `/premium profile` & `>premium profile`).
     Buttons: [Nickname] [Avatar] [Banner]
     Select:  Reset to default... (Nickname / Avatar / Banner / Everything)
     """
@@ -1018,15 +1146,13 @@ class BotProfileView(AuthorLockedView):
         self,
         bot: commands.Bot,
         db: PremiumDatabase,
-        ctx: commands.Context,
+        author_id: int,
         guild: discord.Guild,
     ) -> None:
-        super().__init__(author_id=ctx.author.id, timeout=180.0)
+        super().__init__(author_id=author_id, timeout=180.0)
         self.bot = bot
         self.db = db
-        self.ctx = ctx
         self.guild = guild
-        self._busy = False
 
     async def build_embed(self) -> discord.Embed:
         prof = await self.db.get_bot_profile(self.guild.id)
@@ -1034,11 +1160,11 @@ class BotProfileView(AuthorLockedView):
         nick_display = prof["nickname"] or (me.nick if me and me.nick else None) or "`default`"
         if nick_display != "`default`":
             nick_display = f"`{nick_display}`"
-        avatar_display = "`custom image`" if prof["avatar_set"] else "`default`"
-        banner_display = "`custom image`" if prof["banner_set"] else "`default`"
+        avatar_display = f"{ENABLE} `custom image`" if prof["avatar_set"] else "`default`"
+        banner_display = f"{ENABLE} `custom image`" if prof["banner_set"] else "`default`"
 
         desc = (
-            f"{ZBOT} Customize how **Xypher** looks in this server.\n"
+            f"{ZBOT} Customize how **Xypher** looks in **{self.guild.name}**.\n"
             "────────────────────────\n"
             f"{EMOJI_ARROW} {ZWRENCH} **Nickname:** {nick_display}\n"
             f"{EMOJI_ARROW} {EMOTE} **Avatar:** {avatar_display}\n"
@@ -1059,152 +1185,32 @@ class BotProfileView(AuthorLockedView):
             return True
         embed = build_premium_embed(
             "This Needs Premium",
-            f"Customizing the bot's server profile requires Server [Premium]({SUPPORT_URL}).\n"
+            f"{WARNING} Customizing the bot's server profile requires Server [Premium]({SUPPORT_URL}).\n"
             "────────────────────────\n"
             f"{EMOJI_ARROW} **Resetting to default is always free** using the menu below.\n"
-            f"{EMOJI_ARROW} Activate a slot with `>premium activate` or get [Premium]({SUPPORT_URL}) in our Support Server!",
+            f"{EMOJI_ARROW} Redeem a code with `/premium redeem <code>` and activate with `/premium activate`!",
             color=WARN_COLOR,
         )
         await interaction.response.send_message(embed=embed, ephemeral=True)
         return False
 
-    async def _prompt_user_reply(
-        self,
-        interaction: discord.Interaction,
-        prompt_text: str,
-    ) -> Optional[str]:
-        if self._busy:
-            await interaction.response.send_message(
-                embed=_error_embed("Prompt Already Open", "Finish or type `cancel` on your current prompt first."),
-                ephemeral=True,
-            )
-            return None
-
-        self._busy = True
-        try:
-            await interaction.response.send_message(
-                embed=build_premium_embed(
-                    "Waiting For Input",
-                    f"{prompt_text}\n────────────────────────\n{EMOJI_ARROW} Reply in this channel within **60 seconds**, or type `cancel`.",
-                    include_support_line=False,
-                ),
-                ephemeral=True,
-            )
-
-            def check(msg: discord.Message) -> bool:
-                return msg.author.id == self.author_id and msg.channel.id == self.ctx.channel.id
-
-            try:
-                reply = await self.bot.wait_for("message", check=check, timeout=60.0)
-            except asyncio.TimeoutError:
-                await interaction.followup.send(
-                    embed=_error_embed("Timed Out", "No reply received within 60 seconds. Nothing was changed."),
-                    ephemeral=True,
-                )
-                return None
-
-            content = (reply.content or "").strip()
-            if not content and reply.attachments:
-                content = reply.attachments[0].url
-            await _try_delete_message(reply)
-            if content.lower() == "cancel":
-                await interaction.followup.send(
-                    embed=build_premium_embed("Cancelled", "Profile edit cancelled.", color=WARN_COLOR, include_support_line=False),
-                    ephemeral=True,
-                )
-                return None
-            return content
-        finally:
-            self._busy = False
-
     @discord.ui.button(label="Nickname", style=discord.ButtonStyle.primary, emoji=ZWRENCH, row=0)
     async def nick_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self._require_server_premium(interaction):
             return
-        value = await self._prompt_user_reply(
-            interaction,
-            "Type the new **bot nickname** for this server (1–32 characters).",
-        )
-        if value is None:
-            return
-        if len(value) > 32:
-            await interaction.followup.send(
-                embed=_error_embed("Nickname Too Long", "Discord nicknames must be **32 characters or fewer**."),
-                ephemeral=True,
-            )
-            return
-        ok, err = await patch_guild_bot_member(self.bot, self.guild.id, nick=value)
-        if not ok:
-            await interaction.followup.send(embed=_error_embed("Update Failed", err or "Failed."), ephemeral=True)
-            return
-        await self.db.update_bot_profile(self.guild.id, nickname=value)
-        if self.message:
-            try:
-                await self.message.edit(embed=await self.build_embed(), view=self)
-            except (discord.Forbidden, discord.HTTPException):
-                pass
-        await interaction.followup.send(
-            embed=_success_embed("Nickname Updated", f"{CHECKMARK} Bot nickname set to `{value}`."),
-            ephemeral=True,
-        )
+        await interaction.response.send_modal(BotNicknameModal(self))
 
     @discord.ui.button(label="Avatar", style=discord.ButtonStyle.primary, emoji=EMOTE, row=0)
     async def avatar_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self._require_server_premium(interaction):
             return
-        url = await self._prompt_user_reply(
-            interaction,
-            "Paste a **direct image link** (PNG, JPG, GIF, or WebP) — or upload an image — for the server avatar.",
-        )
-        if url is None:
-            return
-        data_uri, err = await _download_image_as_data_uri(url)
-        if err or not data_uri:
-            await interaction.followup.send(embed=_error_embed("Invalid Image URL", err or "Invalid image."), ephemeral=True)
-            return
-        ok, patch_err = await patch_guild_bot_member(self.bot, self.guild.id, avatar_data_uri=data_uri)
-        if not ok:
-            await interaction.followup.send(embed=_error_embed("Update Failed", patch_err or "Failed."), ephemeral=True)
-            return
-        await self.db.update_bot_profile(self.guild.id, avatar_set=True)
-        if self.message:
-            try:
-                await self.message.edit(embed=await self.build_embed(), view=self)
-            except (discord.Forbidden, discord.HTTPException):
-                pass
-        await interaction.followup.send(
-            embed=_success_embed("Avatar Updated", f"{CHECKMARK} Per-server bot avatar updated!"),
-            ephemeral=True,
-        )
+        await interaction.response.send_modal(BotImageModal(self, kind="avatar"))
 
     @discord.ui.button(label="Banner", style=discord.ButtonStyle.primary, emoji=CAST, row=0)
     async def banner_btn(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
         if not await self._require_server_premium(interaction):
             return
-        url = await self._prompt_user_reply(
-            interaction,
-            "Paste a **direct image link** (PNG, JPG, GIF, or WebP) — or upload an image — for the server banner.",
-        )
-        if url is None:
-            return
-        data_uri, err = await _download_image_as_data_uri(url)
-        if err or not data_uri:
-            await interaction.followup.send(embed=_error_embed("Invalid Image URL", err or "Invalid image."), ephemeral=True)
-            return
-        ok, patch_err = await patch_guild_bot_member(self.bot, self.guild.id, banner_data_uri=data_uri)
-        if not ok:
-            await interaction.followup.send(embed=_error_embed("Update Failed", patch_err or "Failed."), ephemeral=True)
-            return
-        await self.db.update_bot_profile(self.guild.id, banner_set=True)
-        if self.message:
-            try:
-                await self.message.edit(embed=await self.build_embed(), view=self)
-            except (discord.Forbidden, discord.HTTPException):
-                pass
-        await interaction.followup.send(
-            embed=_success_embed("Banner Updated", f"{CHECKMARK} Per-server bot banner updated!"),
-            ephemeral=True,
-        )
+        await interaction.response.send_modal(BotImageModal(self, kind="banner"))
 
     @discord.ui.select(
         placeholder="Reset to default...",
@@ -1560,30 +1566,35 @@ class Premium(commands.Cog, name="Premium"):
         view.message = msg
 
     # -----------------------------------------------------------------------
-    # 5) premium profile  [PREFIX ONLY — Manage Server]
+    # 5) premium profile  [Hybrid: `/premium profile` & `>premium profile` — Manage Server]
     # -----------------------------------------------------------------------
 
     @premium.command(
         name="profile",
         aliases=["botprofile", "customize", "appearance"],
-        with_app_command=False,
-        description="Customize the bot's nickname, avatar, and banner in this server (prefix only).",
+        description="Customize the bot's nickname, avatar, and banner in this server.",
     )
     async def premium_profile(self, ctx: commands.Context) -> None:
         if ctx.guild is None:
-            await ctx.send(embed=_error_embed("Server Only", "Use `>premium profile` inside a server."))
+            await _send_reply(
+                ctx,
+                embed=_error_embed("Server Only", "Use `/premium profile` inside a server."),
+                ephemeral=True,
+            )
             return
         if not (ctx.author.guild_permissions.manage_guild or _is_bot_owner(ctx.author.id)):
-            await ctx.send(
+            await _send_reply(
+                ctx,
                 embed=_error_embed(
                     "Missing Permission",
                     "You need the **Manage Server** permission to customize the bot profile.",
-                )
+                ),
+                ephemeral=True,
             )
             return
-        view = BotProfileView(self.bot, self.db, ctx, ctx.guild)
+        view = BotProfileView(self.bot, self.db, ctx.author.id, ctx.guild)
         embed = await view.build_embed()
-        msg = await ctx.send(embed=embed, view=view)
+        msg = await _send_reply(ctx, embed=embed, view=view)
         view.message = msg
 
     # -----------------------------------------------------------------------
