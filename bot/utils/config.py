@@ -79,6 +79,7 @@ PERKS = {
     "review_chars": (525, 1050),
     "welcome_images": (False, True),
     "bot_profile": (False, True),
+    "antinuke_advanced_controls": (False, True),
     "music_queue_size": (50, 250),
     "music_filters": (False, True),
     "music_playlists": (False, True),

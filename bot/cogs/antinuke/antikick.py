@@ -15,6 +15,7 @@
 import discord
 from discord.ext import commands
 import aiosqlite
+from utils.antinuke_config import is_antinuke_protection_enabled
 import asyncio
 import datetime
 import pytz
@@ -74,6 +75,8 @@ class AntiKick(commands.Cog):
             async with db.execute("SELECT status FROM antinuke WHERE guild_id = ?", (member.guild.id,)) as cursor:
                 antinuke_status = await cursor.fetchone()
             if not antinuke_status or not antinuke_status[0]:
+                return
+            if not await is_antinuke_protection_enabled(member.guild.id, "anti_kick"):
                 return
 
         if not self.can_fetch_audit(member.guild.id, 'kick'):

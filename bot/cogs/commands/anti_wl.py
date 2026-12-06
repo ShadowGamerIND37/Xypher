@@ -13,11 +13,12 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
-from utils.emoji import ARROWRED, CROSS, DISABLE, ENABLE, MANAGER, TICK
+from utils.emoji import ARROWRED, CROSS, DISABLE, ENABLE, MANAGER, TICK, ZPEOPLE, ZSAFE
 from discord.ext import commands
 from discord.ui import LayoutView, TextDisplay, Separator, Container
 import aiosqlite
 from utils.Tools import *
+from utils.antinuke_config import AntinukeAccess
 from utils.cv2 import CV2, build_container
 
 
@@ -27,9 +28,24 @@ from utils.cv2 import CV2, build_container
 class Whitelist(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self.access = AntinukeAccess()
         self.bot.loop.create_task(self.initialize_db())
 
-    
+    async def _require_config_access(self, ctx):
+        allowed = await self.access.has_config_access(
+            ctx.guild.id,
+            ctx.author.id,
+            ctx.guild.owner_id,
+        )
+        if not allowed:
+            await ctx.send(
+                view=CV2(
+                    f"{CROSS} Access Denied",
+                    "Only the server owner, a legacy Extra Owner, or an authorized ExtraOS delegate can manage Antinuke whitelist settings.",
+                )
+            )
+        return allowed
+
     #@commands.Cog.listener()
     async def initialize_db(self):
         self.db = await aiosqlite.connect('db/anti.db')
@@ -57,38 +73,33 @@ class Whitelist(commands.Cog):
         ''')
         await self.db.commit()
 
-    @commands.hybrid_command(name='whitelist', aliases=['wl'], help="Whitelists a user from antinuke for a specific action.")
+    @commands.hybrid_command(
+        name='whitelist',
+        aliases=['wl'],
+        help=f"{ZPEOPLE} Add a member (not a role) to the Antinuke whitelist and choose the event filters they should be exempt from. Separate from Automod's whitelist.",
+    )
 
     @blacklist_check()
     @ignore_check()
     @commands.cooldown(1, 5, commands.BucketType.user)
     @commands.max_concurrency(1, per=commands.BucketType.default, wait=False)
     @commands.guild_only()
-    @commands.has_permissions(administrator=True)
 
     async def whitelist(self, ctx, member: discord.Member = None):
         if ctx.guild.member_count < 2:
             view = CV2(f"{CROSS} Error", "Your Server Doesn't Meet My 30 Member Criteria")
             return await ctx.send(view=view)
 
-        prefix=ctx.prefix
+        prefix = ctx.prefix or "/"
 
-        async with self.db.execute(
-            "SELECT owner_id FROM extraowners WHERE guild_id = ? AND owner_id = ?",
-            (ctx.guild.id, ctx.author.id)
-        ) as cursor:
-            check = await cursor.fetchone()
+        if not await self._require_config_access(ctx):
+            return
 
         async with self.db.execute(
             "SELECT status FROM antinuke WHERE guild_id = ?",
             (ctx.guild.id,)
         ) as cursor:
             antinuke = await cursor.fetchone()
-
-        is_owner = ctx.author.id == ctx.guild.owner_id
-        if not is_owner and not check:
-            view = CV2(f"{CROSS} Access Denied", "Only Server Owner or Extra Owner can Run this Command!")
-            return await ctx.send(view=view)
 
         if not antinuke or not antinuke[0]:
             view = CV2(
@@ -98,10 +109,17 @@ class Whitelist(commands.Cog):
             return await ctx.send(view=view)
 
         if not member:
+            if ctx.interaction:
+                usage = "**Usage**\n`/whitelist member:@member`"
+                related = "**Related:** `/whitelisted` lists members · `/unwhitelist member:@member` removes one · `/whitelistreset` clears the list"
+            else:
+                usage = f"**Usage**\n{ARROWRED} `{prefix}whitelist @member`\n{ARROWRED} `{prefix}wl @member`"
+                related = f"**Related:** `{prefix}whitelisted` lists members · `{prefix}unwhitelist @member` removes one · `{prefix}whitelistreset` clears the list"
             view = CV2(
-                "__Whitelist Commands__",
-                "**Adding a user to the whitelist means that no actions will be taken against them if they trigger the Anti-Nuke Module.**",
-                f"**Usage**\n{ARROWRED} `{prefix}whitelist @user/id`\n{ARROWRED} `{prefix}wl @user`"
+                f"{ZPEOPLE} Antinuke Whitelist",
+                "**Member-only:** roles are not supported. Add a member, then select only the Antinuke event filters they should be exempt from; the all-categories button grants every available filter. This is separate from Automod's role/channel whitelist.",
+                usage,
+                related,
             )
             return await ctx.send(view=view)
 
@@ -252,36 +270,31 @@ class Whitelist(commands.Cog):
             await msg.edit(view=None)
 
 
-    @commands.hybrid_command(name='whitelisted', aliases=['wlist'], help="Shows the list of whitelisted users.")
+    @commands.hybrid_command(
+        name='whitelisted',
+        aliases=['wlist'],
+        help=f"{ZPEOPLE} List members on the Antinuke whitelist. The list does not show per-action filters.",
+    )
     @blacklist_check()
     @ignore_check()
     @commands.cooldown(1, 5, commands.BucketType.user)
     @commands.max_concurrency(1, per=commands.BucketType.default, wait=False)
     @commands.guild_only()
-    @commands.has_permissions(administrator=True)
     async def whitelisted(self, ctx):
         if ctx.guild.member_count < 2:
             view = CV2(f"{CROSS} Error", "Your Server Doesn't Meet My 30 Member Criteria")
             return await ctx.send(view=view)
 
-        pre=ctx.prefix
+        pre = ctx.prefix or "/"
 
-        async with self.db.execute(
-            "SELECT owner_id FROM extraowners WHERE guild_id = ? AND owner_id = ?",
-            (ctx.guild.id, ctx.author.id)
-        ) as cursor:
-            check = await cursor.fetchone()
+        if not await self._require_config_access(ctx):
+            return
 
         async with self.db.execute(
             "SELECT status FROM antinuke WHERE guild_id = ?",
             (ctx.guild.id,)
         ) as cursor:
             antinuke = await cursor.fetchone()
-
-        is_owner = ctx.author.id == ctx.guild.owner_id
-        if not is_owner and not check:
-            view = CV2(f"{CROSS} Access Denied", "Only Server Owner or Extra Owner can Run this Command!")
-            return await ctx.send(view=view)
 
         if not antinuke or not antinuke[0]:
             view = CV2(
@@ -304,40 +317,35 @@ class Whitelist(commands.Cog):
         whitelisted_users = [self.bot.get_user(user_id[0]) for user_id in data]
         whitelisted_users_str = ", ".join(f"<@!{user.id}>" for user in whitelisted_users if user)
 
-        view = CV2(f"__Whitelisted Users for {ctx.guild.name}__", whitelisted_users_str)
+        view = CV2(f"{ZPEOPLE} Whitelisted Members · {ctx.guild.name}", whitelisted_users_str)
         await ctx.send(view=view)
 
 
-    @commands.hybrid_command(name="whitelistreset", aliases=['wlreset'], help="Resets the whitelisted users.")
+    @commands.hybrid_command(
+        name="whitelistreset",
+        aliases=['wlreset'],
+        help=f"{ZSAFE} Remove every member from this server's Antinuke whitelist; does not affect Automod's whitelist.",
+    )
     @blacklist_check()
     @ignore_check()
     @commands.cooldown(1, 10, commands.BucketType.user)
     @commands.max_concurrency(1, per=commands.BucketType.default, wait=False)
     @commands.guild_only()
-    @commands.has_permissions(administrator=True)
     async def whitelistreset(self, ctx):
         if ctx.guild.member_count < 2:
             view = CV2(f"{CROSS} Error", "Your Server Doesn't Meet My 30 Member Criteria")
             return await ctx.send(view=view)
 
-        pre=ctx.prefix
+        pre = ctx.prefix or "/"
 
-        async with self.db.execute(
-            "SELECT owner_id FROM extraowners WHERE guild_id = ? AND owner_id = ?",
-            (ctx.guild.id, ctx.author.id)
-        ) as cursor:
-            check = await cursor.fetchone()
+        if not await self._require_config_access(ctx):
+            return
 
         async with self.db.execute(
             "SELECT status FROM antinuke WHERE guild_id = ?",
             (ctx.guild.id,)
         ) as cursor:
             antinuke = await cursor.fetchone()
-
-        is_owner = ctx.author.id == ctx.guild.owner_id
-        if not is_owner and not check:
-            view = CV2(f"{CROSS} Access Denied", "Only Server Owner or Extra Owner can Run this Command!")
-            return await ctx.send(view=view)
 
         if not antinuke or not antinuke[0]:
             view = CV2(

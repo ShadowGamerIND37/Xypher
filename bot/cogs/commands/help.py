@@ -113,7 +113,7 @@ class HelpCommand(commands.HelpCommand):
     embed = CV2Embed(
         description=(
          f"**{ARROWRED} __Start {BotName} Today__**\n"        
-         f"**{ZARROW} Type {prefix}antinuke enable**\n"
+         f"**{ZARROW} Antinuke status:** `{prefix}antinuke` · **setup:** `{prefix}antinuke enable`\n"
          f"**{ZARROW} Server Prefix:** `{prefix}`\n"
          f"**{ZARROW} Total Commands:** `{len(set(self.context.bot.walk_commands()))}`\n"),         
         color=0xFF0000)
@@ -254,12 +254,21 @@ class HelpCommand(commands.HelpCommand):
       await self.send_ignore_message(ctx, "command")
       return
 
-    # Interactive Fynox-style Premium category help menu
-    if getattr(cog, "qualified_name", "").lower() in ("premium", "_premium"):
+    # Interactive feature guides use the same detailed CV2 card style.
+    qualified_name = getattr(cog, "qualified_name", "").lower()
+    if qualified_name in ("premium", "_premium"):
       from cogs.commands.premium import PremiumHelpView
       view = PremiumHelpView(ctx.author.id)
       msg = await ctx.reply(embed=view.build_overview_embed(), view=view)
       view.message = msg
+      return
+
+    if qualified_name in ("antinuke", "_antinuke", "security commands"):
+      from cogs.commands.antinuke_help import AntinukeHelpView
+      await ctx.reply(
+        view=AntinukeHelpView(ctx.author.id, prefix=ctx.prefix or ">"),
+        allowed_mentions=discord.AllowedMentions.none(),
+      )
       return
 
     entries = [(

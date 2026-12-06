@@ -114,8 +114,8 @@ class Extraowner(commands.Cog):
         if option is None:
             pre = ctx.prefix
             info_text = (
-                "Extraowners can adjust server antinuke settings & manage whitelist events, "
-                "so careful consideration is essential before assigning it to someone.\n\n"
+                "Extraowners can adjust Antinuke settings and manage whitelist events; legacy Extraowners are also treated as trusted by protection listeners. "
+                "Use `/antinuke extraos add @user` for delegated configuration access without Antinuke event-protection immunity.\n\n"
                 f"**Extraowner Set** — `{pre}extraowner set @user`\n"
                 f"**Extraowner Reset** — `{pre}extraowner reset`\n"
                 f"**Extraowner View** — `{pre}extraowner view`"
