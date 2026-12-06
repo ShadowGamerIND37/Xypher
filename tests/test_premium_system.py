@@ -72,6 +72,14 @@ def test_application_emoji_markup_uses_discord_animation_metadata():
     assert sync_emojis._app_emoji_markup(animated_emoji, "ArrowRed", False) == "<a:ArrowRed:2002>"
 
 
+def test_missing_legacy_emoji_assets_use_hosted_custom_fallbacks():
+    from utils import emoji
+
+    assert emoji.BUG_HUNTER_LVL2 == emoji.BUG_HUNTER
+    assert emoji.ERROR == emoji.CROSS
+    assert emoji.PARTNER_BADGE == emoji.HANDSHAKE
+
+
 def test_parse_duration_and_code_hashing():
     _, pdb, _, _ = _ensure_bot_imports()
 

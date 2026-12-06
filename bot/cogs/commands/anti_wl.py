@@ -76,6 +76,7 @@ class Whitelist(commands.Cog):
     @commands.hybrid_command(
         name='whitelist',
         aliases=['wl'],
+        description="Add a member to the Antinuke whitelist and choose its exempt event filters.",
         help=f"{ZPEOPLE} Add a member (not a role) to the Antinuke whitelist and choose the event filters they should be exempt from. Separate from Automod's whitelist.",
     )
 
@@ -273,6 +274,7 @@ class Whitelist(commands.Cog):
     @commands.hybrid_command(
         name='whitelisted',
         aliases=['wlist'],
+        description="List members on the Antinuke whitelist.",
         help=f"{ZPEOPLE} List members on the Antinuke whitelist. The list does not show per-action filters.",
     )
     @blacklist_check()
@@ -324,6 +326,7 @@ class Whitelist(commands.Cog):
     @commands.hybrid_command(
         name="whitelistreset",
         aliases=['wlreset'],
+        description="Clear this server's Antinuke whitelist.",
         help=f"{ZSAFE} Remove every member from this server's Antinuke whitelist; does not affect Automod's whitelist.",
     )
     @blacklist_check()
