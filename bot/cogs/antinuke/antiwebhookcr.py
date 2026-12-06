@@ -15,6 +15,7 @@
 import discord
 from discord.ext import commands
 import aiosqlite
+from utils.antinuke_config import is_antinuke_protection_enabled
 import asyncio
 import datetime
 import pytz
@@ -73,6 +74,8 @@ class AntiWebhookCreate(commands.Cog):
                 antinuke_status = await cursor.fetchone()
 
             if not antinuke_status or not antinuke_status[0]:
+                return
+            if not await is_antinuke_protection_enabled(guild.id, "anti_webhook_create"):
                 return
 
         if not self.can_fetch_audit(guild.id, 'webhook_create'):

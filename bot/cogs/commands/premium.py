@@ -146,8 +146,8 @@ PREMIUM_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     },
     "perks": {
         "title": "premium perks",
-        "short": "See what Server & User Premium unlocks.",
-        "description": "View all free vs Premium limits and compare Server Premium with personal User Premium.",
+        "short": "See what Server & User Premium unlocks, including advanced Antinuke controls.",
+        "description": "View free vs Premium limits and compare Server Premium with personal User Premium. Active Server Premium also unlocks per-protection Antinuke customization for that guild; core Antinuke remains free.",
         "usage": "`>premium perks` or `/premium perks`",
         "aliases": "`perk`, `benefits`, `features`",
         "permission": "None",
@@ -400,6 +400,8 @@ class PerksPaginationView(AuthorLockedView):
                 f"{EMOJI_ARROW} **Custom Ticket Channel Names:** {DISABLE} Free → {ENABLE} **Premium**\n"
                 f"{EMOJI_ARROW} **Claim / Unclaim Tickets:** {DISABLE} Free → {ENABLE} **Premium**\n"
                 f"{EMOJI_ARROW} **Close Ticket DM Summary:** {DISABLE} Free → {ENABLE} **Premium**\n\n"
+                f"{ZSETTINGS} **Server Security**\n"
+                f"{EMOJI_ARROW} **Advanced Antinuke Protection Controls:** {DISABLE} Free → {ENABLE} **Server Premium**\n\n"
                 f"{ZSETTINGS} **Reminders, AI, Reviews & Customization**\n"
                 f"{EMOJI_ARROW} {TIMER} **Reminders per User:** `{p['reminders_per_user'][0]}` → **`{p['reminders_per_user'][1]}`**\n"
                 f"{EMOJI_ARROW} {TIMER} **Reminder Horizon:** `{p['reminder_days'][0]}` days → **`{p['reminder_days'][1]}`** days\n"
@@ -421,7 +423,8 @@ class PerksPaginationView(AuthorLockedView):
             f"{EMOJI_PREMIUM} **Server Premium (16-digit Codes & Slots)**\n"
             f"{EMOJI_ARROW} {ZROCKET} **How it works:** 1 slot powers 1 server. Duration starts when activated (`>premium activate`).\n"
             f"{EMOJI_ARROW} {NITRO_BOOST} **Stacking:** Activate another slot anytime — new plans queue right after the current end date.\n"
-            f"{EMOJI_ARROW} {ZBOT} **Unlocks:** All server limits above + custom bot nickname, avatar & banner (`>premium profile`).\n\n"
+            f"{EMOJI_ARROW} {ZBOT} **Unlocks:** All server limits above + custom bot nickname, avatar & banner (`>premium profile`) + advanced Antinuke protection controls.\n"
+            f"{EMOJI_ARROW} **Antinuke:** Core enable/disable is free; customizing individual protections requires active Server Premium for that guild.\n\n"
             f"{BLACKCROWN} **User Premium (Personal — All Servers)**\n"
             f"{EMOJI_ARROW} {STAR} **How it works:** Follows *you* across every server you share with Xypher (never upgrades a server or creates a slot).\n"
             f"{EMOJI_ARROW} {THUNDER} **No-Prefix Mode:** Toggle `>premium noprefix on/off` or `>noprefix on/off`.\n"

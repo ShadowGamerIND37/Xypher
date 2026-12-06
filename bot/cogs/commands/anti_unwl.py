@@ -13,11 +13,12 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
-from utils.emoji import CROSS, MANAGER, REDDOT, TICK
+from utils.emoji import CROSS, MANAGER, REDDOT, TICK, ZPEOPLE, ZSAFE
 from discord.ext import commands
 from discord.ui import LayoutView, TextDisplay, Separator, Container
 import aiosqlite
 from utils.Tools import *
+from utils.antinuke_config import AntinukeAccess
 from utils.cv2 import CV2, build_container
 
 
@@ -27,14 +28,33 @@ from utils.cv2 import CV2, build_container
 class Unwhitelist(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self.access = AntinukeAccess()
         self.bot.loop.create_task(self.initialize_db())
+
+    async def _require_config_access(self, ctx):
+        allowed = await self.access.has_config_access(
+            ctx.guild.id,
+            ctx.author.id,
+            ctx.guild.owner_id,
+        )
+        if not allowed:
+            await ctx.send(
+                view=CV2(
+                    f"{CROSS} Access Denied",
+                    "Only the server owner, a legacy Extra Owner, or an authorized ExtraOS delegate can manage Antinuke whitelist settings.",
+                )
+            )
+        return allowed
 
     #@commands.Cog.listener()
     async def initialize_db(self):
         self.db = await aiosqlite.connect('db/anti.db')
 
-    @commands.hybrid_command(name='unwhitelist', aliases=['unwl'], help="Unwhitelist a user from antinuke")
-    @commands.has_permissions(administrator=True)
+    @commands.hybrid_command(
+        name='unwhitelist',
+        aliases=['unwl'],
+        help=f"{ZPEOPLE} Remove a member from the Antinuke whitelist so its selected protections apply to them again; roles are not supported.",
+    )
     @blacklist_check()
     @ignore_check()
     @commands.cooldown(1, 10, commands.BucketType.user)
@@ -45,11 +65,8 @@ class Unwhitelist(commands.Cog):
             view = CV2(f"{CROSS} Error", "Your Server Doesn't Meet My 30 Member Criteria")
             return await ctx.send(view=view)
 
-        async with self.db.execute(
-            "SELECT owner_id FROM extraowners WHERE guild_id = ? AND owner_id = ?",
-            (ctx.guild.id, ctx.author.id)
-        ) as cursor:
-            check = await cursor.fetchone()
+        if not await self._require_config_access(ctx):
+            return
 
         async with self.db.execute(
             "SELECT status FROM antinuke WHERE guild_id = ?",
@@ -57,23 +74,23 @@ class Unwhitelist(commands.Cog):
         ) as cursor:
             antinuke = await cursor.fetchone()
 
-        is_owner = ctx.author.id == ctx.guild.owner_id
-        if not is_owner and not check:
-            view = CV2(f"{CROSS} Access Denied", "Only Server Owner or Extra Owner can Run this Command!")
-            return await ctx.send(view=view)
-
         if not antinuke or not antinuke[0]:
             view = CV2(
                 f"{ctx.guild.name} Security Settings {MANAGER}",
-                f"Ohh NO! looks like your server doesn't enabled security\n\nCurrent Status : {CROSS}\n\nTo enable use `antinuke enable`"
+                f"Ohh NO! looks like your server doesn't have Antinuke enabled.\n\nCurrent Status: {CROSS}\n\nTo enable use `/antinuke enable`"
             )
             return await ctx.send(view=view)
 
         if not member:
+            usage = (
+                "**Usage**\n`/unwhitelist member:@member`"
+                if ctx.interaction
+                else f"**Usage**\n{REDDOT} `{ctx.prefix or '>'}unwhitelist @member`\n{REDDOT} `{ctx.prefix or '>'}unwl @member`"
+            )
             view = CV2(
-                "__Unwhitelist Commands__",
-                "**Removes user from whitelisted users which means that the antinuke module will now take actions on them if they trigger it.**",
-                f"**Usage**\n{REDDOT} `unwhitelist @user/id`\n{REDDOT} `unwl @user`"
+                f"{ZSAFE} Antinuke Unwhitelist",
+                "Removes this member's Antinuke whitelist entry so configured protections can apply to them again. Members only; role whitelists are not supported. This does not affect the separate Automod whitelist.",
+                usage,
             )
             return await ctx.send(view=view)
 

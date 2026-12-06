@@ -88,7 +88,9 @@ Xypher provides both Discord-based controls and a dedicated web dashboard, allow
 
 ### 🛡️ Security & AntiNuke
 
-- AntiNuke protection.
+- Core Antinuke protection with free enable/disable controls.
+- Server Premium-only advanced per-protection switches.
+- Owner-managed `/antinuke extraos add <user>` and `/antinuke extraos remove <user>` delegates for configuration access (no event-protection immunity).
 - Anti-ban flood and anti-kick flood.
 - Channel and role deletion protection.
 - Webhook abuse protection.
