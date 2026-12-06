@@ -186,6 +186,25 @@ def test_extended_cog_registers_event_hooks_for_the_added_protections():
     }.issubset(listener_names)
 
 
+def test_legacy_core_ban_reasons_map_to_antinuke_protection_names():
+    module = _load_extended_module()
+    assert module.AntinukeExtended._legacy_protection_from_ban_reason(
+        "Member Ban | Unwhitelisted User"
+    ) == "anti_ban"
+    assert module.AntinukeExtended._legacy_protection_from_ban_reason(
+        "Member Role Update with Dangerous Permissions | Unwhitelisted User"
+    ) == "anti_dangerous_role_grant"
+    assert module.AntinukeExtended._legacy_protection_from_ban_reason(
+        "Webhook Create | Unwhitelisted User"
+    ) == "anti_webhook_create"
+    assert module.AntinukeExtended._legacy_protection_from_ban_reason(
+        "Manual moderation ban"
+    ) is None
+    assert module.AntinukeExtended._legacy_protection_from_ban_reason(
+        "Antinuke: unauthorized channel update"
+    ) is None
+
+
 def test_audit_target_matching_requires_the_requested_object_or_channel():
     module = _load_extended_module()
     matching = SimpleNamespace(
