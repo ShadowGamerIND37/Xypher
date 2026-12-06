@@ -59,15 +59,29 @@ def _restart() -> None:
     os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
+def _app_emoji_markup(emoji: dict, fallback_name: str, fallback_animated: bool) -> str:
+    """Build a Discord emoji tag from the application's canonical emoji metadata."""
+    name = str(emoji.get("name") or fallback_name)
+    emoji_id = str(emoji["id"])
+    animated = bool(emoji.get("animated", fallback_animated))
+    prefix = "a" if animated else ""
+    return f"<{prefix}:{name}:{emoji_id}>"
+
+
 async def _fetch_emoji_image(session: aiohttp.ClientSession, emoji_id: str, animated: bool):
-    ext = "gif" if animated else "webp"
-    url = f"https://cdn.discordapp.com/emojis/{emoji_id}.{ext}"
-    try:
-        async with session.get(url, allow_redirects=True) as r:
-            if r.status == 200:
-                return await r.read()
-    except Exception:
-        pass
+    """Fetch the emoji asset, falling back to the other format if its tag is stale."""
+    extensions = ("gif", "webp") if animated else ("webp", "gif")
+    for ext in extensions:
+        url = f"https://cdn.discordapp.com/emojis/{emoji_id}.{ext}"
+        try:
+            async with session.get(url, allow_redirects=True) as response:
+                if response.status == 200:
+                    image_data = await response.read()
+                    if image_data:
+                        mime = "image/gif" if ext == "gif" else "image/webp"
+                        return image_data, mime
+        except Exception:
+            continue
     return None
 
 
@@ -141,14 +155,17 @@ async def run_sync(token: str) -> None:
             )
 
             if existing:
-                new_id = existing["id"]
-                if old_id != new_id:
-                    old_str = f"<{animated_str}:{name}:{old_id}>"
-                    new_str = f"<{animated_str}:{existing['name']}:{new_id}>"
+                new_id = str(existing["id"])
+                # Use the metadata returned by Discord, not the source tag's
+                # animation marker. A stale `<a:...>` marker for a static app
+                # emoji (or vice versa) renders as raw text in Discord.
+                old_str = f"<{animated_str}:{name}:{old_id}>"
+                new_str = _app_emoji_markup(existing, name, animated)
+                if old_str != new_str:
                     content = content.replace(old_str, new_str)
                     updated = True
                     fixed += 1
-                    warning(f"Auto-fixing ID: {name} {Fore.LIGHTBLACK_EX}-> {new_id}")
+                    warning(f"Auto-fixing emoji markup: {name} {Fore.LIGHTBLACK_EX}-> {new_str}")
                 else:
                     skipped += 1
                 continue
@@ -156,13 +173,13 @@ async def run_sync(token: str) -> None:
             # Not found — upload it
             info(f"Uploading: {name} {Fore.LIGHTBLACK_EX}(not in application emojis)")
 
-            image_data = await _fetch_emoji_image(session, old_id, animated)
-            if not image_data:
+            fetched_image = await _fetch_emoji_image(session, old_id, animated)
+            if not fetched_image:
                 error(f"Could not download image for {name} [ID: {old_id}]")
                 failed += 1
                 continue
 
-            mime = "image/gif" if animated else "image/webp"
+            image_data, mime = fetched_image
             b64 = base64.b64encode(image_data).decode("utf-8")
             image_uri = f"data:{mime};base64,{b64}"
 
@@ -172,9 +189,9 @@ async def run_sync(token: str) -> None:
             ) as r2:
                 if r2.status in (200, 201):
                     new_emoji = await r2.json()
-                    new_id = new_emoji["id"]
+                    new_id = str(new_emoji["id"])
                     old_str = f"<{animated_str}:{name}:{old_id}>"
-                    new_str = f"<{animated_str}:{new_emoji['name']}:{new_id}>"
+                    new_str = _app_emoji_markup(new_emoji, name, animated)
                     content = content.replace(old_str, new_str)
                     app_emojis.append(new_emoji)
                     updated = True

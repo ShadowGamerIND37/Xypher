@@ -58,7 +58,31 @@ LOG_CHANNEL_ID = 1396794297386532978 # Replace with the channel ID for join/leav
 client = xypher()
 tree = client.tree
 _startup_initialized = False
+_commands_sync_complete = False
 _stats_task: asyncio.Task | None = None
+
+
+async def sync_application_commands() -> None:
+    """Publish registered application commands and verify `/premium profile` is loaded."""
+    global _commands_sync_complete
+    if _commands_sync_complete:
+        return
+
+    premium_group = client.tree.get_command("premium")
+    premium_subcommands = getattr(premium_group, "commands", ()) if premium_group else ()
+    profile_registered = any(command.name == "profile" for command in premium_subcommands)
+    if not profile_registered:
+        print("[Slash Sync] WARNING: /premium profile is missing from the local command tree; check Premium cog loading.")
+
+    try:
+        synced = await client.tree.sync()
+    except Exception as exc:
+        print(f"[Slash Sync] Failed to publish commands: {exc}")
+        return
+
+    _commands_sync_complete = True
+    profile_note = "including `/premium profile`" if profile_registered else "but `/premium profile` is not locally registered"
+    print(f"[Slash Sync] Published {len(synced)} top-level slash commands, {profile_note}.")
 
 # --- Background Task for Stats ---
 async def update_stats():
@@ -91,6 +115,8 @@ async def on_ready():
 
     if _startup_initialized:
         print(f"Reconnected to Discord as: {client.user}")
+        # Retry if the first command sync failed transiently during startup.
+        await sync_application_commands()
         return
     _startup_initialized = True
     
@@ -109,18 +135,11 @@ async def on_ready():
     print(f"Connected to: {len(client.guilds)} guilds")
     print(f"Connected to: {len(client.users)} users")
 
-    # Sync application emojis on startup (once)
+    # Publish slash commands before emoji sync (which may upload assets and restart).
+    await sync_application_commands()
+
+    # Sync application emojis on startup (once).
     await run_sync(TOKEN)
-
-    async def sync_commands():
-        try:
-            synced = await client.tree.sync()
-            all_commands = list(client.commands)
-            print(f"Synced Total {len(all_commands)} Client Commands and {len(synced)} Slash Commands")
-        except Exception as e:
-            print(f"Error syncing command tree: {e}")
-
-    client.loop.create_task(sync_commands())
     if _stats_task is None or _stats_task.done():
         _stats_task = client.loop.create_task(update_stats())
 
@@ -165,7 +184,7 @@ async def on_command_completion(context: commands.Context) -> None:
                 embed.add_field(name="Channel", value=f"{context.channel.mention} (`{context.channel.id}`)", inline=False)
             else:
                 embed.add_field(name="User (DM)", value=f"{context.author.mention} (`{context.author.id}`)", inline=False)
-            
+
             embed.timestamp = discord.utils.utcnow()
             embed.set_footer(text=f"{BRAND_NAME} Development™ ❤️", icon_url=client.user.display_avatar.url)
             await webhook.send(embed=embed)

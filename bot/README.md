@@ -346,7 +346,7 @@ python Xypher.py
 | Music not working | Verify `LAVALINK_HOST`, `LAVALINK_SECURE`, `LAVALINK_PORT` |
 | Dashboard can't reach API | Check `API_ENABLED=true` and `NEXT_PUBLIC_API_URL` in dashboard |
 | CORS errors | Add your Vercel URL to `CORS_ORIGINS` in `.env` |
-| Emojis showing as plain text | Run once with `EMOJI_SYNC=true` to upload and patch IDs |
+| Emojis showing as plain text | Keep `EMOJI_SYNC=true`, restart the bot, and check its startup logs; the sync repairs the emoji ID/name/animation markup and Premium uses the synced catalog IDs. |
 
 ---
 

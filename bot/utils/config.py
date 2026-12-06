@@ -15,6 +15,8 @@
 import os
 from dotenv import load_dotenv
 
+from .emoji import ARROWRED as EMOJI_ARROW, PREMIUM as EMOJI_LOGO
+
 load_dotenv()
 
 TOKEN      = os.environ.get("TOKEN")
@@ -53,8 +55,9 @@ STAFF_IDS         = OWNER_IDS
 STAFF_IDS_STR     = OWNER_IDS_STR
 
 # ── Premium System Configuration ──────────────────────────────────────────────
-EMOJI_LOGO   = "<a:premium:1204110058124873889>"
-EMOJI_ARROW  = "<a:ArrowRed:1448951520077811806>"
+# Keep Premium output on the emoji catalog's single source of truth. The
+# startup emoji sync can replace these IDs in utils/emoji.py when an app emoji
+# is uploaded or repaired; importing here keeps Premium embeds in sync too.
 BRAND_COLOR  = 0x5865F2
 VERSION      = BOT_VERSION.lstrip("v")
 SUPPORT_URL  = SUPPORT_SERVER_URL
