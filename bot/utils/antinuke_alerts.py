@@ -19,8 +19,19 @@ def _actor_label(actor: Any) -> str:
     mention = getattr(actor, "mention", None)
     actor_id = getattr(actor, "id", None)
     name = getattr(actor, "display_name", None) or getattr(actor, "name", None)
-    label = str(mention or name or actor)
+    label = str(mention or name or (type(actor).__name__ if actor_id is not None else actor))
     return f"{label} (`{actor_id}`)" if actor_id is not None else label
+
+
+def _target_label(target: Any) -> str:
+    target_id = getattr(target, "id", None)
+    jump_url = getattr(target, "jump_url", None)
+    channel = getattr(target, "channel", None)
+    channel_mention = getattr(channel, "mention", None)
+    if target_id is not None and jump_url:
+        location = f" in {channel_mention}" if channel_mention else ""
+        return f"[View message]({jump_url}){location} (`{target_id}`)"
+    return _actor_label(target)
 
 
 async def send_antinuke_alert(
@@ -58,7 +69,7 @@ async def send_antinuke_alert(
     embed.add_field(name="Actor", value=_actor_label(actor)[:1024], inline=True)
     embed.add_field(name="Detected action", value=(reason or "Unauthorized activity detected")[:1024], inline=False)
     if target is not None:
-        target_label = _actor_label(target)
+        target_label = _target_label(target)
         embed.add_field(name="Target", value=target_label[:1024], inline=False)
 
     allowed_mentions = discord.AllowedMentions.none()

@@ -438,24 +438,47 @@ class AntinukeExtended(commands.Cog):
         *,
         protection: str,
     ) -> None:
+        deletion_result = "message was deleted"
         try:
             await message.delete(reason=f"Antinuke: {reason}")
-        except (discord.Forbidden, discord.HTTPException):
-            pass
+        except discord.NotFound:
+            deletion_result = "message no longer exists (already removed)"
+        except discord.Forbidden:
+            deletion_result = (
+                "message could not be deleted and may still be visible "
+                "(check Manage Messages and channel access)"
+            )
+        except discord.HTTPException:
+            deletion_result = (
+                "message deletion failed and it may still be visible "
+                "(check Discord status and channel permissions)"
+            )
         except Exception:
-            pass
-        if timeout and isinstance(message.author, discord.Member):
-            try:
-                await message.author.timeout(
-                    dt.timedelta(minutes=1),
-                    reason=f"Antinuke: {reason}",
-                )
-            except (discord.Forbidden, discord.HTTPException):
-                pass
-            except Exception:
-                pass
+            deletion_result = "message deletion failed and it may still be visible"
 
-        outcome = "message was deleted" + (" and its author was timed out" if timeout else "")
+        timed_out: bool | None = None
+        if timeout:
+            timed_out = False
+            if isinstance(message.author, discord.Member):
+                try:
+                    await message.author.timeout(
+                        dt.timedelta(minutes=1),
+                        reason=f"Antinuke: {reason}",
+                    )
+                    timed_out = True
+                except (discord.Forbidden, discord.HTTPException):
+                    pass
+                except Exception:
+                    pass
+
+        outcomes = [deletion_result]
+        if timeout:
+            outcomes.append(
+                "author was timed out"
+                if timed_out
+                else "author timeout failed (check Moderate Members and channel access)"
+            )
+        outcome = "; ".join(outcomes)
         await send_antinuke_alert(
             self.bot,
             message.guild,
