@@ -23,8 +23,8 @@ Commands (single hybrid group `/premium` = 1 top-level slash command):
     - premium activate (apply, use)
     - premium help
   Manage Server:
-    - premium profile (botprofile, customize, appearance)  [PREFIX ONLY]
-    - premium add <code>
+    - premium profile (botprofile, customize, appearance)  [SLASH + PREFIX]
+    - premium add <user> <duration> (Bot Owner only)
   Bot Owner (BOT_OWNER_IDS):
     - premium add <user> <duration>
     - premium create <user> <duration> (generate, gen)
@@ -155,10 +155,10 @@ PREMIUM_HELP_DOCS: Dict[str, Dict[str, Any]] = {
     },
     "profile": {
         "title": "premium profile",
-        "short": "Customize the bot's nickname, avatar, and banner.",
+        "short": "Check Server Premium status and manage the bot's server profile.",
         "description": (
-            "Customize the bot's per-server nickname, avatar, and banner via interactive modals & reset controls.\n"
-            "Works as both `/premium profile` and `>premium profile`. Changing requires Server Premium; resetting to default is always free."
+            "Shows whether this server's Premium is active, then lets you manage Xypher's per-server nickname, avatar, and banner via modals & reset controls.\n"
+            "Works as both `/premium profile` and `>premium profile`. Editing requires active Server Premium; resetting to default is always free."
         ),
         "usage": "`/premium profile` or `>premium profile`",
         "aliases": "`botprofile`, `customize`, `appearance`",
@@ -1156,6 +1156,14 @@ class BotProfileView(AuthorLockedView):
 
     async def build_embed(self) -> discord.Embed:
         prof = await self.db.get_bot_profile(self.guild.id)
+        guild_status = await self.db.get_guild_status(self.guild.id)
+        premium_active = bool(guild_status["active"])
+        # The UI mirrors the actual server entitlement. The callbacks also
+        # re-check it to cover expiry while this menu is open.
+        self.nick_btn.disabled = not premium_active
+        self.avatar_btn.disabled = not premium_active
+        self.banner_btn.disabled = not premium_active
+
         me = self.guild.me
         nick_display = prof["nickname"] or (me.nick if me and me.nick else None) or "`default`"
         if nick_display != "`default`":
@@ -1163,12 +1171,31 @@ class BotProfileView(AuthorLockedView):
         avatar_display = f"{ENABLE} `custom image`" if prof["avatar_set"] else "`default`"
         banner_display = f"{ENABLE} `custom image`" if prof["banner_set"] else "`default`"
 
+        if premium_active:
+            premium_line = (
+                f"{ENABLE} **Server Premium:** Active until "
+                f"{_format_expiry(guild_status['current_end'], 'F')}"
+            )
+            stacked = len(guild_status.get("stacked_plans", []))
+            if stacked:
+                premium_line += f" (`{stacked}` stacked plan{'s' if stacked != 1 else ''})"
+            access_line = f"{EMOJI_ARROW} Premium profile edits are unlocked on this server."
+        else:
+            premium_line = f"{DISABLE} **Server Premium:** Not active"
+            access_line = (
+                f"{EMOJI_ARROW} Nickname, avatar, and banner edits need Server Premium. "
+                "Redeem a code with `/premium redeem <code>`, then run `/premium activate`."
+            )
+
         desc = (
-            f"{ZBOT} Customize how **Xypher** looks in **{self.guild.name}**.\n"
+            f"{ZBOT} Manage how **Xypher** looks in **{self.guild.name}**.\n"
             "────────────────────────\n"
+            f"{EMOJI_ARROW} {premium_line}\n"
+            f"{access_line}\n"
             f"{EMOJI_ARROW} {ZWRENCH} **Nickname:** {nick_display}\n"
             f"{EMOJI_ARROW} {EMOTE} **Avatar:** {avatar_display}\n"
-            f"{EMOJI_ARROW} {CAST} **Banner:** {banner_display}"
+            f"{EMOJI_ARROW} {CAST} **Banner:** {banner_display}\n"
+            f"{EMOJI_ARROW} Resetting to default is always free using the menu below."
         )
         embed = build_premium_embed(
             "Bot Profile",
@@ -1572,7 +1599,7 @@ class Premium(commands.Cog, name="Premium"):
     @premium.command(
         name="profile",
         aliases=["botprofile", "customize", "appearance"],
-        description="Customize the bot's nickname, avatar, and banner in this server.",
+        description="Check Server Premium status and manage the bot's profile in this server.",
     )
     async def premium_profile(self, ctx: commands.Context) -> None:
         if ctx.guild is None:

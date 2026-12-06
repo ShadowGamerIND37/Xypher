@@ -62,6 +62,16 @@ def _ensure_bot_imports():
     )
 
 
+def test_application_emoji_markup_uses_discord_animation_metadata():
+    _ensure_bot_imports()
+    import utils.sync_emojis as sync_emojis
+
+    static_emoji = {"id": "2001", "name": "premium", "animated": False}
+    animated_emoji = {"id": "2002", "name": "ArrowRed", "animated": True}
+    assert sync_emojis._app_emoji_markup(static_emoji, "premium", True) == "<:premium:2001>"
+    assert sync_emojis._app_emoji_markup(animated_emoji, "ArrowRed", False) == "<a:ArrowRed:2002>"
+
+
 def test_parse_duration_and_code_hashing():
     _, pdb, _, _ = _ensure_bot_imports()
 
@@ -263,6 +273,8 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         bot = commands.Bot(command_prefix=">", intents=intents)
         db = pdb.PremiumDatabase(db_path=str(tmp_path / "premium.db"))
         cog = pmod.Premium(bot, db=db)
+        # This registration test does not start a live gateway client.
+        cog.expiry_runner.start = lambda: None
         await bot.add_cog(cog)
 
         # Must use ONLY 1 top-level slash command (/premium)
@@ -325,6 +337,11 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         prof_view = pmod.BotProfileView(bot, db, author_id=42, guild=fake_guild_prof)
         prof_embed = await prof_view.build_embed()
         assert "Bot Profile" in (prof_embed.title or "")
+        assert "Server Premium" in (prof_embed.description or "")
+        assert "Not active" in (prof_embed.description or "")
+        assert prof_view.nick_btn.disabled is True
+        assert prof_view.avatar_btn.disabled is True
+        assert prof_view.banner_btn.disabled is True
         assert prof_view.nick_btn.emoji.is_custom_emoji()
         assert prof_view.avatar_btn.emoji.is_custom_emoji()
         assert prof_view.banner_btn.emoji.is_custom_emoji()
@@ -332,11 +349,24 @@ def test_premium_cog_registration_slash_budget_and_help_menu(tmp_path):
         assert isinstance(pmod.BotImageModal(prof_view, "avatar"), discord.ui.Modal)
         assert isinstance(pmod.BotImageModal(prof_view, "banner"), discord.ui.Modal)
 
+        # Activating a redeemed slot should unlock the profile controls and
+        # make the active Server Premium state visible on the same panel.
+        profile_slot = await db.grant_slot(42, 3600)
+        profile_activation = await db.activate_slot(42, 999, slot_id=profile_slot["slot_id"])
+        assert profile_activation["ok"] is True
+        prof_embed = await prof_view.build_embed()
+        assert "Active until" in (prof_embed.description or "")
+        assert prof_view.nick_btn.disabled is False
+        assert prof_view.avatar_btn.disabled is False
+        assert prof_view.banner_btn.disabled is False
+
         # Verify broken :zArrow: ID is completely gone and replaced by working ARROWRED custom emoji
         cfg, _, _, _ = _ensure_bot_imports()
         import utils.emoji as uemoji
+        assert cfg.EMOJI_ARROW == uemoji.ARROWRED
+        assert cfg.EMOJI_LOGO == uemoji.PREMIUM
         assert cfg.EMOJI_ARROW == "<a:ArrowRed:1448951520077811806>"
-        assert uemoji.ZARROW == "<a:ArrowRed:1448951520077811806>"
+        assert uemoji.ZARROW == uemoji.ARROWRED
         assert "1448951532837015643" not in cfg.EMOJI_ARROW
         assert "1448951532837015643" not in uemoji.ZARROW
 
