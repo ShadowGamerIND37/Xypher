@@ -204,20 +204,11 @@ class XypherAgent:
         if guild_config.memory_enabled:
             await self.memory.add_message(guild_id, author_id, "user", instruction, {"request_id": request_id})
 
-        # Select token-efficient, intent-matched compact tool schemas
-        recent_cats: set[str] = set()
-        if scoped_context:
-            low_ctx = scoped_context.lower()
-            if "channel" in low_ctx:
-                recent_cats.add("channels")
-            if "category" in low_ctx:
-                recent_cats.add("categories")
-            if "role" in low_ctx:
-                recent_cats.add("roles")
+        # Expose the complete enabled tool catalog on every turn. Keep schemas compact
+        # to limit TPM usage, while the registry still enforces per-guild allow/deny and
+        # internet-access settings.
         tools_schema = self.registry.get_openai_schemas(
             guild_config,
-            instruction=instruction,
-            recent_categories=recent_cats,
             compact=True,
         )
 

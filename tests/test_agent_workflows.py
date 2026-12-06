@@ -11,6 +11,24 @@ from conftest import MockCategory, MockChannel
 
 
 @pytest.mark.asyncio
+async def test_agent_exposes_all_enabled_tools_on_every_model_turn(agent_env):
+    guild, _, db, _, make_agent = agent_env
+    channel = guild.channels[1]
+    agent, provider = make_agent([ProviderMessage(content="Hello!", model="mock-model")])
+
+    await agent.handle_instruction("Hello there", guild, channel, guild.owner)
+
+    sent_tools = provider.recorded_calls[0]["tools"]
+    sent_names = {schema["function"]["name"] for schema in sent_tools}
+    guild_config = await db.get_guild_config(guild.id)
+    expected_tools = agent.registry.get_openai_schemas(guild_config, compact=True)
+    expected_names = {schema["function"]["name"] for schema in expected_tools}
+
+    assert len(expected_names) >= 80
+    assert sent_names == expected_names
+
+
+@pytest.mark.asyncio
 async def test_multi_step_shop_setup_workflow(agent_env):
     """
     End-to-end multi-step workflow:
