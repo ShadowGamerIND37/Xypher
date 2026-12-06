@@ -133,6 +133,12 @@ class Unban(commands.Cog):
     def get_user_avatar(self, user):
         return user.avatar.url if user.avatar else user.default_avatar.url
 
+    async def _send_ban_state(self, ctx, user, title: str, description: str) -> None:
+        embed = discord.Embed(description=description, color=self.color)
+        embed.set_author(name=title, icon_url=self.get_user_avatar(user))
+        embed.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
+        await ctx.send(embed=embed)
+
     @commands.hybrid_command(
         name="unban",
         help="Unbans a user from the Server",
@@ -146,37 +152,56 @@ class Unban(commands.Cog):
     @commands.has_permissions(ban_members=True)
     @commands.bot_has_permissions(ban_members=True)
     async def unban(self, ctx, user: discord.User, *, reason=None):
-        bans = [entry async for entry in ctx.guild.bans()]
-        if not any(ban_entry.user.id == user.id for ban_entry in bans):
-            embed = discord.Embed(description="**Requested User is not banned in this server.**", color=self.color)
-           # embed.add_field(name="__Ban__:", value="Click on the `Ban` button to ban the mentioned user.")
-            embed.set_author(name=f"{user.name} is Not Banned!", icon_url=self.get_user_avatar(user))
-            embed.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
-            #view = AlreadyUnbannedView(user=user, author=ctx.author)
-            message = await ctx.send(embed=embed)
-            #view.message = message 
-            return
+        try:
+            await ctx.guild.fetch_ban(user)
+        except discord.NotFound as exc:
+            if getattr(exc, "code", None) == 10026:
+                await self._send_ban_state(
+                    ctx,
+                    user,
+                    f"{user.name} is Not Banned!",
+                    "**Requested user is not currently banned in this server.**",
+                )
+                return
+            raise
+
+        reason_text = reason or "No reason provided"
+        try:
+            await ctx.guild.unban(
+                user,
+                reason=f"Unban requested by {ctx.author} for reason: {reason_text}",
+            )
+        except discord.NotFound as exc:
+            if getattr(exc, "code", None) == 10026:
+                await self._send_ban_state(
+                    ctx,
+                    user,
+                    f"{user.name} is Already Unbanned!",
+                    "This user is no longer banned. Another moderator may have removed the ban before my request completed.",
+                )
+                return
+            raise
 
         try:
-            await user.send(f"{TICK} You have been unbanned from **{ctx.guild.name}** by **{ctx.author}**. Reason: {reason or 'No reason provided'}")
+            await user.send(
+                f"{TICK} You have been unbanned from **{ctx.guild.name}** by **{ctx.author}**. "
+                f"Reason: {reason_text}"
+            )
             dm_status = "Yes"
-        except discord.Forbidden:
-            dm_status = "No"
-        except discord.HTTPException:
+        except (discord.Forbidden, discord.HTTPException):
             dm_status = "No"
 
-        await ctx.guild.unban(user, reason=f"Unban requested by {ctx.author} for reason: {reason or 'No reason provided'}")
-
-        reasonn = reason or "No reason provided"
-        embed = discord.Embed(description=f"**{TICK} | Successfully Unbaned [{user}](https://discord.com/users/{user.id})\nReason {reasonn}**", color=0xFF0000)
+        embed = discord.Embed(
+            description=(
+                f"**{TICK} | Successfully unbanned [{user}](https://discord.com/users/{user.id})**\n"
+                f"**Reason:** {reason_text}\n**DM sent:** {dm_status}"
+            ),
+            color=0xFF0000,
+        )
         embed.set_author(name=f"Successfully Unbanned {user.name}", icon_url=self.get_user_avatar(user))
         embed.set_thumbnail(url=ctx.author.display_avatar.url)
-       # embed.add_field(name=" Moderator:", value=ctx.author.mention, inline=False)
         embed.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
         embed.timestamp = discord.utils.utcnow()
-
-        #view = BanView(user=user, author=ctx.author)
-        message = await ctx.send(embed=embed)
-      #  view.message = message
+        await ctx.send(embed=embed)
 
 
