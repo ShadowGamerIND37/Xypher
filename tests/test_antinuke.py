@@ -401,6 +401,32 @@ def test_hybrid_antinuke_exposes_nested_extraos_slash_paths(monkeypatch):
             choice.value
             for choice in asyncio.run(module._protection_autocomplete(None, "auto recovery"))
         }
+        assert module._resolve_protection_key("anti_links") == "anti_links"
+        assert module._resolve_protection_key("Anti Links") == "anti_links"
+        assert module._resolve_protection_key(" anti-links ") == "anti_links"
+        assert module._resolve_protection_key("not a protection") is None
+
+        async def verify_label_value() -> None:
+            fake_access = SimpleNamespace(set_protection_enabled=AsyncMock())
+            cog = module.Antinuke(SimpleNamespace(), access=fake_access)
+            cog._require_config_access = AsyncMock(return_value=True)
+            cog._require_server_premium = AsyncMock(return_value=True)
+            cog._status_enabled = AsyncMock(return_value=True)
+            ctx = SimpleNamespace(
+                guild=SimpleNamespace(id=777),
+                author=SimpleNamespace(id=778),
+                send=AsyncMock(),
+            )
+            await module.Antinuke.set_protection.callback(
+                cog,
+                ctx,
+                protection="Anti Links",
+                enabled=True,
+            )
+            fake_access.set_protection_enabled.assert_awaited_once_with(777, "anti_links", True, 778)
+            ctx.send.assert_awaited_once()
+
+        asyncio.run(verify_label_value())
         for key in ANTINUKE_PROTECTIONS:
             assert key in {
                 choice.value

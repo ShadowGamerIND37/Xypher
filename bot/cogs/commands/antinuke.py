@@ -45,20 +45,33 @@ from utils.emoji import (
 )
 
 
+def _normalize_protection_name(value: str) -> str:
+    return " ".join(value.casefold().replace("_", " ").replace("-", " ").split())
+
+
+def _resolve_protection_key(value: str) -> str | None:
+    """Accept either a canonical protection key or its displayed autocomplete label."""
+    normalized = _normalize_protection_name(value)
+    for key, label in ANTINUKE_PROTECTIONS.items():
+        if normalized in {
+            _normalize_protection_name(key),
+            _normalize_protection_name(label),
+        }:
+            return key
+    return None
+
+
 async def _protection_autocomplete(
     interaction: discord.Interaction,
     current: str,
 ) -> list[app_commands.Choice[str]]:
     """Offer up to Discord's 25-choice limit while supporting all 51 controls."""
-    def normalize(value: str) -> str:
-        return " ".join(value.casefold().replace("_", " ").replace("-", " ").split())
-
-    query = normalize(current)
+    query = _normalize_protection_name(current)
     query_words = query.split()
     matches: list[tuple[int, int, str, str]] = []
     for index, (key, label) in enumerate(ANTINUKE_PROTECTIONS.items()):
-        normalized_key = normalize(key)
-        normalized_label = normalize(label)
+        normalized_key = _normalize_protection_name(key)
+        normalized_label = _normalize_protection_name(label)
         searchable = f"{normalized_key} {normalized_label}"
         if query_words and not all(word in searchable for word in query_words):
             continue
@@ -458,8 +471,8 @@ class Antinuke(commands.Cog):
             )
             return
 
-        protection_key = protection.strip().lower()
-        if protection_key not in ANTINUKE_PROTECTIONS:
+        protection_key = _resolve_protection_key(protection)
+        if protection_key is None:
             valid = ", ".join(f"`{key}`" for key in ANTINUKE_PROTECTIONS)
             await ctx.send(view=CV2(f"{CROSS} Unknown Protection", f"Choose one of: {valid}"))
             return
