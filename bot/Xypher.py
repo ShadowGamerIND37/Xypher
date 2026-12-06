@@ -34,6 +34,7 @@ from utils.Tools import *
 from utils.config import *
 from utils.emoji import SUCCESS, ERROR, TICK, CROSS, REACTION_TEST_EMOJIS
 from utils.sync_emojis import run_sync
+from utils.app_command_sync import sync_tree_with_retries
 
 import jishaku
 import cogs
@@ -59,30 +60,82 @@ client = xypher()
 tree = client.tree
 _startup_initialized = False
 _commands_sync_complete = False
+_command_sync_lock = asyncio.Lock()
+_command_sync_retry_task: asyncio.Task | None = None
 _stats_task: asyncio.Task | None = None
 
 
-async def sync_application_commands() -> None:
-    """Publish registered application commands and verify `/premium profile` is loaded."""
+def _missing_required_application_commands() -> list[str]:
+    """Avoid replacing the live command set with a partially loaded tree."""
+    required_children = {
+        "premium": {"profile"},
+        "antinuke": {"protections", "protection"},
+    }
+    missing: list[str] = []
+    for group_name, required_names in required_children.items():
+        group = client.tree.get_command(group_name)
+        children = {command.name: command for command in getattr(group, "commands", ())}
+        missing.extend(
+            f"/{group_name} {name}"
+            for name in sorted(required_names - children.keys())
+        )
+
+    antinuke = client.tree.get_command("antinuke")
+    antinuke_children = {command.name: command for command in getattr(antinuke, "commands", ())}
+    protection = antinuke_children.get("protection")
+    if protection is not None and not any(
+        parameter.name == "protection" and parameter.autocomplete
+        for parameter in protection.parameters
+    ):
+        missing.append("/antinuke protection autocomplete")
+    return missing
+
+
+async def sync_application_commands() -> bool:
+    """Publish the complete slash tree, retry transient failures, and verify key commands."""
     global _commands_sync_complete
     if _commands_sync_complete:
-        return
+        return True
 
-    premium_group = client.tree.get_command("premium")
-    premium_subcommands = getattr(premium_group, "commands", ()) if premium_group else ()
-    profile_registered = any(command.name == "profile" for command in premium_subcommands)
-    if not profile_registered:
-        print("[Slash Sync] WARNING: /premium profile is missing from the local command tree; check Premium cog loading.")
+    async with _command_sync_lock:
+        if _commands_sync_complete:
+            return True
 
-    try:
-        synced = await client.tree.sync()
-    except Exception as exc:
-        print(f"[Slash Sync] Failed to publish commands: {exc}")
-        return
+        missing = _missing_required_application_commands()
+        if missing:
+            print(
+                "[Slash Sync] Refusing to publish an incomplete command tree; missing: "
+                + ", ".join(missing)
+            )
+            return False
 
-    _commands_sync_complete = True
-    profile_note = "including `/premium profile`" if profile_registered else "but `/premium profile` is not locally registered"
-    print(f"[Slash Sync] Published {len(synced)} top-level slash commands, {profile_note}.")
+        try:
+            synced = await sync_tree_with_retries(client.tree, log=print)
+        except Exception as exc:
+            print(f"[Slash Sync] Failed to publish the complete command tree: {exc}")
+            return False
+
+        _commands_sync_complete = True
+        print(f"[Slash Sync] Published and verified {len(synced)} top-level slash commands.")
+        return True
+
+
+async def _retry_application_command_sync() -> None:
+    """Retry failed startup synchronization after Discord/network recovery windows."""
+    for delay in (60, 300, 900):
+        await asyncio.sleep(delay)
+        if _commands_sync_complete:
+            return
+        print(f"[Slash Sync] Retrying global command publication after {delay}s.")
+        if await sync_application_commands():
+            return
+    print("[Slash Sync] Automatic retries ended without a successful global sync.")
+
+
+def _schedule_application_command_sync_retry() -> None:
+    global _command_sync_retry_task
+    if _command_sync_retry_task is None or _command_sync_retry_task.done():
+        _command_sync_retry_task = asyncio.create_task(_retry_application_command_sync())
 
 # --- Background Task for Stats ---
 async def update_stats():
@@ -116,7 +169,8 @@ async def on_ready():
     if _startup_initialized:
         print(f"Reconnected to Discord as: {client.user}")
         # Retry if the first command sync failed transiently during startup.
-        await sync_application_commands()
+        if not await sync_application_commands():
+            _schedule_application_command_sync_retry()
         return
     _startup_initialized = True
     
@@ -136,7 +190,8 @@ async def on_ready():
     print(f"Connected to: {len(client.users)} users")
 
     # Publish slash commands before emoji sync (which may upload assets and restart).
-    await sync_application_commands()
+    if not await sync_application_commands():
+        _schedule_application_command_sync_retry()
 
     # Sync application emojis on startup (once).
     await run_sync(TOKEN)

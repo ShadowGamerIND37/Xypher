@@ -50,13 +50,34 @@ async def _protection_autocomplete(
     current: str,
 ) -> list[app_commands.Choice[str]]:
     """Offer up to Discord's 25-choice limit while supporting all 51 controls."""
-    query = current.strip().casefold()
-    matches = [
-        (key, label)
-        for key, label in ANTINUKE_PROTECTIONS.items()
-        if not query or query in key.casefold() or query in label.casefold()
+    def normalize(value: str) -> str:
+        return " ".join(value.casefold().replace("_", " ").replace("-", " ").split())
+
+    query = normalize(current)
+    query_words = query.split()
+    matches: list[tuple[int, int, str, str]] = []
+    for index, (key, label) in enumerate(ANTINUKE_PROTECTIONS.items()):
+        normalized_key = normalize(key)
+        normalized_label = normalize(label)
+        searchable = f"{normalized_key} {normalized_label}"
+        if query_words and not all(word in searchable for word in query_words):
+            continue
+
+        # Keep exact and prefix matches ahead of broader token matches so the
+        # 25 visible choices are useful even though the catalog has 51 entries.
+        if query and query in {normalized_key, normalized_label}:
+            rank = 0
+        elif query and (normalized_key.startswith(query) or normalized_label.startswith(query)):
+            rank = 1
+        else:
+            rank = 2
+        matches.append((rank, index, key, label))
+
+    matches.sort(key=lambda item: (item[0], item[1]))
+    return [
+        app_commands.Choice(name=label, value=key)
+        for _, _, key, label in matches[:25]
     ]
-    return [app_commands.Choice(name=label, value=key) for key, label in matches[:25]]
 
 
 class Antinuke(commands.Cog):
@@ -393,21 +414,23 @@ class Antinuke(commands.Cog):
             )
         if not enabled:
             sections.insert(0, f"{CROSS} **Core Antinuke is disabled.** Enable it with `/antinuke enable`.")
+        sections.append(
+            "Set one switch with `/antinuke protection <protection> <enabled>`. "
+            "Active Server Premium adds per-protection customization while retaining free core controls; free guilds keep core enable/disable and default-on protection behavior."
+        )
         await ctx.send(
             view=CV2(
                 f"{ZBAN} Antinuke Protection Controls · {ctx.guild.name}",
-                *sections,
-                "Set one switch with `/antinuke protection <protection> <enabled>`. "
-                "Active Server Premium adds per-protection customization while retaining free core controls; free guilds keep core enable/disable and default-on protection behavior.",
+                "\n\n".join(sections),
             )
         )
 
     @antinuke.command(
         name="protection",
-        help="Set one Core or Advanced Antinuke protection switch (Server Premium).",
+        help="Search and set one protection. Discord shows 25 suggestions at a time; use /antinuke protections to browse all 51.",
     )
     @app_commands.describe(
-        protection="Choose the event protection to customize.",
+        protection="Search by protection name (type to filter the 51-item catalog).",
         enabled="Turn this protection on or off.",
     )
     @app_commands.autocomplete(protection=_protection_autocomplete)

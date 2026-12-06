@@ -394,6 +394,11 @@ def test_hybrid_antinuke_exposes_nested_extraos_slash_paths(monkeypatch):
             "anti_invite_create",
             "anti_invite_delete",
         }
+        assert len(asyncio.run(module._protection_autocomplete(None, ""))) == 25
+        assert "auto_recovery" in {
+            choice.value
+            for choice in asyncio.run(module._protection_autocomplete(None, "auto recovery"))
+        }
         for key in ANTINUKE_PROTECTIONS:
             assert key in {
                 choice.value
@@ -463,6 +468,19 @@ async def test_antinuke_status_component_fits_all_51_labels(monkeypatch, tmp_pat
         assert len(description) <= 4000
         assert "**Core**" in description and "**Advanced**" in description
         assert all(f"**{label}:**" in description for label in ANTINUKE_PROTECTIONS.values())
+
+        # The detailed free-guild view used to create too many top-level
+        # Component V2 children. Render the entire list in one text display.
+        premium_db.active_guilds.discard(guild_id)
+        access._premium_cache.clear()
+        await type(cog).protections.callback(cog, ctx)
+        protection_view = ctx.send.await_args.kwargs["view"]
+        protection_content = protection_view.children[0].children[2].content
+        assert len(protection_view.children[0].children) == 3
+        assert len(protection_content) <= 4000
+        assert "Premium controls locked" in protection_content
+        assert all(f"**{label}:**" in protection_content for label in ANTINUKE_PROTECTIONS.values())
+
         await cog.cog_unload()
         await access.close()
     finally:
