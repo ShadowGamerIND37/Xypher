@@ -51,6 +51,22 @@ class HelpCommand(commands.HelpCommand):
       await ctx.reply(f"You are ignored.", mention_author=False)
 
   async def on_help_command_error(self, ctx, error):
+    if isinstance(error, commands.CommandInvokeError):
+      original = error.original
+      if isinstance(original, discord.HTTPException) and original.code == 50006:
+        # A component/embed help page can become empty if its source metadata is
+        # unavailable. Reply with a plain, non-empty fallback instead of
+        # allowing Discord's 50006 error to cascade through the command handler.
+        prefix = ctx.prefix or ">"
+        try:
+          await ctx.send(
+            f"The help page could not be rendered. Try `{prefix}help` or `{prefix}help <command>` again.",
+            allowed_mentions=discord.AllowedMentions.none(),
+          )
+        except discord.HTTPException:
+          pass
+        return
+
     errors = [
       commands.CommandOnCooldown, commands.CommandNotFound,
       discord.HTTPException, commands.CommandInvokeError
