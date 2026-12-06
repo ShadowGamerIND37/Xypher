@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import io
+import logging
 import os
 import re
 import time
@@ -28,6 +29,8 @@ from utils.antinuke_config import AntinukeAccess, get_antinuke_access
 
 ANTI_DB_PATH = "db/anti.db"
 BLOCK_DB_PATH = "db/block.db"
+
+logger = logging.getLogger(__name__)
 
 # Keep the legacy whitelist UI useful for the added event families without
 # changing the existing database schema or revoking users' saved exemptions.
@@ -439,22 +442,67 @@ class AntinukeExtended(commands.Cog):
         protection: str,
     ) -> None:
         deletion_result = "message was deleted"
-        try:
-            await message.delete(reason=f"Antinuke: {reason}")
-        except discord.NotFound:
-            deletion_result = "message no longer exists (already removed)"
-        except discord.Forbidden:
-            deletion_result = (
-                "message could not be deleted and may still be visible "
-                "(check Manage Messages and channel access)"
-            )
-        except discord.HTTPException:
-            deletion_result = (
-                "message deletion failed and it may still be visible "
-                "(check Discord status and channel permissions)"
-            )
-        except Exception:
-            deletion_result = "message deletion failed and it may still be visible"
+        channel = message.channel
+        channel_label = getattr(channel, "mention", None)
+        if not channel_label:
+            channel_name = getattr(channel, "name", None)
+            channel_id = getattr(channel, "id", "unknown")
+            channel_label = f"#{channel_name}" if channel_name else f"channel {channel_id}"
+
+        bot_member = getattr(message.guild, "me", None)
+        permissions_for = getattr(channel, "permissions_for", None)
+        missing_manage_messages = False
+        if bot_member is not None and callable(permissions_for):
+            try:
+                permissions = permissions_for(bot_member)
+            except Exception:
+                permissions = None
+            if permissions is not None and not getattr(permissions, "manage_messages", False):
+                missing_manage_messages = True
+                deletion_result = (
+                    f"message was not deleted: bot lacks Manage Messages in {channel_label}; "
+                    "the message remains visible"
+                )
+
+        if not missing_manage_messages:
+            try:
+                await message.delete(reason=f"Antinuke: {reason}")
+            except discord.NotFound:
+                deletion_result = "message no longer exists (already removed)"
+            except discord.Forbidden as exc:
+                logger.warning(
+                    "Antinuke could not delete message %s in guild %s: forbidden",
+                    getattr(message, "id", "unknown"),
+                    getattr(message.guild, "id", "unknown"),
+                    exc_info=True,
+                )
+                deletion_result = (
+                    f"Discord denied message deletion (HTTP {exc.status}, code {exc.code}); "
+                    f"check Manage Messages and channel access in {channel_label}"
+                )
+            except discord.HTTPException as exc:
+                logger.warning(
+                    "Antinuke delete request failed for message %s in guild %s (HTTP %s, code %s)",
+                    getattr(message, "id", "unknown"),
+                    getattr(message.guild, "id", "unknown"),
+                    exc.status,
+                    exc.code,
+                    exc_info=True,
+                )
+                deletion_result = (
+                    f"message deletion failed (Discord HTTP {exc.status}, code {exc.code}) "
+                    "and it may still be visible"
+                )
+            except Exception as exc:
+                logger.exception(
+                    "Unexpected Antinuke delete failure for message %s in guild %s",
+                    getattr(message, "id", "unknown"),
+                    getattr(message.guild, "id", "unknown"),
+                )
+                deletion_result = (
+                    f"message deletion failed ({type(exc).__name__}) and it may still be visible; "
+                    "check the bot logs for details"
+                )
 
         timed_out: bool | None = None
         if timeout:

@@ -270,7 +270,7 @@ class FakeBot:
                 SimpleNamespace(status=403, reason="Forbidden"),
                 "missing Manage Messages permission",
             ),
-            "message could not be deleted",
+            "Discord denied message deletion",
             "message was deleted",
         ),
     ],
@@ -311,6 +311,36 @@ async def test_filter_message_alert_reports_actual_delete_result(
 
 
 @pytest.mark.asyncio
+async def test_filter_message_reports_missing_manage_messages_permission(monkeypatch):
+    module = _load_extended_module()
+    alert = AsyncMock()
+    monkeypatch.setattr(module, "send_antinuke_alert", alert)
+    bot_member = SimpleNamespace(id=91007)
+    channel = SimpleNamespace(
+        id=91008,
+        mention="<#91008>",
+        permissions_for=lambda _: SimpleNamespace(manage_messages=False),
+    )
+    guild = SimpleNamespace(id=FakeGuild.id, me=bot_member)
+    message = SimpleNamespace(
+        id=91009,
+        channel=channel,
+        guild=guild,
+        author=SimpleNamespace(id=91010),
+        delete=AsyncMock(),
+    )
+    cog = module.AntinukeExtended(FakeBot(), FakeProtectionAccess("unused.db", {}))
+
+    await cog._filter_message(message, "unauthorized link", False, protection="anti_links")
+
+    message.delete.assert_not_awaited()
+    reported_reason = alert.await_args.args[4]
+    assert "lacks Manage Messages" in reported_reason
+    assert "<#91008>" in reported_reason
+    assert "remains visible" in reported_reason
+
+
+@pytest.mark.asyncio
 async def test_anti_links_deletes_untrusted_message(tmp_path):
     db_path = str(tmp_path / "anti.db")
     async with aiosqlite.connect(db_path) as db:
@@ -328,6 +358,7 @@ async def test_anti_links_deletes_untrusted_message(tmp_path):
     author = SimpleNamespace(id=91004, bot=False)
     message = SimpleNamespace(
         guild=FakeGuild(),
+        channel=SimpleNamespace(id=91011, mention="<#91011>"),
         author=author,
         content="Read example.test/path",
         mentions=[],
@@ -371,6 +402,7 @@ async def test_anti_role_ping_uses_mention_whitelist_category(
     cog = module.AntinukeExtended(FakeBot(), access)
     message = SimpleNamespace(
         guild=FakeGuild(),
+        channel=SimpleNamespace(id=91505, mention="<#91505>"),
         author=SimpleNamespace(id=user_id, bot=False),
         content="",
         mentions=[],
