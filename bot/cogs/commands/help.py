@@ -72,6 +72,14 @@ class HelpCommand(commands.HelpCommand):
         await self.send_ignore_message(ctx, "command")
         return
 
+    if string.strip().casefold() == "announce":
+      from cogs.commands.owner_help import OwnerHelpView
+      await ctx.reply(
+        view=OwnerHelpView(ctx.author.id, prefix=ctx.prefix or ">", initial_command="announce"),
+        allowed_mentions=discord.AllowedMentions.none(),
+      )
+      return
+
     cmds = (str(cmd) for cmd in self.context.bot.walk_commands())
     matches = get_close_matches(string, cmds)
 
@@ -176,6 +184,20 @@ class HelpCommand(commands.HelpCommand):
       await self.send_ignore_message(ctx, "command")
       return
 
+    from cogs.commands.owner_help import OwnerHelpView, owner_help_key
+    owner_doc_key = owner_help_key(getattr(command, "qualified_name", ""))
+    if owner_doc_key:
+      await ctx.reply(
+        view=OwnerHelpView(
+          ctx.author.id,
+          prefix=ctx.prefix or ">",
+          initial_command=owner_doc_key,
+        ),
+        mention_author=False,
+        allowed_mentions=discord.AllowedMentions.none(),
+      )
+      return
+
     xypher = f">>> {command.help}" if command.help else '>>> No Help Provided...'
     embed = CV2Embed(
         description=f"""{xypher}""",
@@ -254,8 +276,23 @@ class HelpCommand(commands.HelpCommand):
       await self.send_ignore_message(ctx, "command")
       return
 
-    # Interactive feature guides use the same detailed CV2 card style.
+    # Owner-facing tools share a single reference card so owner permissions,
+    # current command names, and API limitations stay visible in one place.
     qualified_name = getattr(cog, "qualified_name", "").lower()
+    if qualified_name in ("owner", "noprefix", "global", "dmall", "namestyle"):
+      from cogs.commands.owner_help import OwnerHelpView
+      initial = {
+        "noprefix": "np",
+        "dmall": "dmall",
+        "namestyle": "namestyle",
+      }.get(qualified_name, "overview")
+      await ctx.reply(
+        view=OwnerHelpView(ctx.author.id, prefix=ctx.prefix or ">", initial_command=initial),
+        allowed_mentions=discord.AllowedMentions.none(),
+      )
+      return
+
+    # Interactive feature guides use the same detailed CV2 card style.
     if qualified_name in ("premium", "_premium"):
       from cogs.commands.premium import PremiumHelpView
       view = PremiumHelpView(ctx.author.id)

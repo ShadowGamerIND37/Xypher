@@ -330,15 +330,32 @@ class Owner(commands.Cog):
 
 
 
-    @commands.command()
+    @commands.command(
+        name="dm",
+        help="Send plain text to one user. Messages over 2,000 characters are split into consecutive parts without changing spaces or line breaks.",
+    )
     @commands.is_owner()
     async def dm(self, ctx, user: discord.User, *, message: str):
-        """ DM the user of your choice """
+        """Send a plain-text DM to one user, preserving the exact message across chunks."""
+        chunks = [message[index : index + 2000] for index in range(0, len(message), 2000)] or [""]
+        sent = 0
         try:
-            await user.send(message)
-            await ctx.send(f"{TICK} | Successfully Sent a DM to **{user}**")
+            for chunk in chunks:
+                await user.send(chunk)
+                sent += 1
         except discord.Forbidden:
-            await ctx.send("This user might be having DMs blocked or it's a bot account...")           
+            if sent:
+                await ctx.send(
+                    f"Only **{sent}/{len(chunks)}** DM part(s) were accepted before Discord refused delivery to **{user}**."
+                )
+            else:
+                await ctx.send("This user might have DMs blocked or be a bot account; Discord refused the message.")
+        except discord.HTTPException as exc:
+            await ctx.send(
+                f"Discord accepted **{sent}/{len(chunks)}** DM part(s) for **{user}**, then returned an error: `{exc}`"
+            )
+        else:
+            await ctx.send(f"{TICK} | Successfully sent **{sent}** plain-text DM part(s) to **{user}**.")
 
 
 
