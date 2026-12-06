@@ -262,6 +262,11 @@ async def test_antinuke_alert_delivery_uses_configured_destinations():
         "anti_links",
         SimpleNamespace(id=8351, mention="<@8351>", display_name="Example Actor"),
         "unauthorized link; message was deleted.",
+        target=SimpleNamespace(
+            id=8352,
+            jump_url="https://discord.com/channels/8348/8353/8352",
+            channel=SimpleNamespace(mention="<#8353>"),
+        ),
         access=access,
     )
 
@@ -272,6 +277,7 @@ async def test_antinuke_alert_delivery_uses_configured_destinations():
     assert embed.title == "Antinuke Alert · Alert Test Guild"
     assert embed.fields[0].value == "Anti Links"
     assert "<@8351>" in embed.fields[1].value
+    assert embed.fields[3].value == "[View message](https://discord.com/channels/8348/8353/8352) in <#8353> (`8352`)"
 
 
 @pytest.mark.asyncio

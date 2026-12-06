@@ -261,6 +261,56 @@ class FakeBot:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("delete_error", "expected_outcome", "unexpected_outcome"),
+    [
+        (None, "message was deleted", "could not be deleted"),
+        (
+            discord.Forbidden(
+                SimpleNamespace(status=403, reason="Forbidden"),
+                "missing Manage Messages permission",
+            ),
+            "message could not be deleted",
+            "message was deleted",
+        ),
+    ],
+)
+async def test_filter_message_alert_reports_actual_delete_result(
+    monkeypatch,
+    delete_error,
+    expected_outcome,
+    unexpected_outcome,
+):
+    module = _load_extended_module()
+    alert = AsyncMock()
+    monkeypatch.setattr(module, "send_antinuke_alert", alert)
+    message = SimpleNamespace(
+        id=91004,
+        jump_url="https://discord.com/channels/91001/91005/91004",
+        channel=SimpleNamespace(mention="<#91005>"),
+        guild=FakeGuild(),
+        author=SimpleNamespace(id=91006),
+        delete=AsyncMock(),
+    )
+    if delete_error is not None:
+        message.delete.side_effect = delete_error
+    cog = module.AntinukeExtended(FakeBot(), FakeProtectionAccess("unused.db", {}))
+
+    await cog._filter_message(
+        message,
+        "unauthorized link",
+        False,
+        protection="anti_links",
+    )
+
+    alert.assert_awaited_once()
+    reported_reason = alert.await_args.args[4]
+    assert expected_outcome in reported_reason
+    assert unexpected_outcome not in reported_reason
+    assert alert.await_args.kwargs["target"] is message
+
+
+@pytest.mark.asyncio
 async def test_anti_links_deletes_untrusted_message(tmp_path):
     db_path = str(tmp_path / "anti.db")
     async with aiosqlite.connect(db_path) as db:
