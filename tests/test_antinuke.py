@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 from discord.ext import commands
 
+from utils.antinuke_alerts import send_antinuke_alert
 from utils.antinuke_config import (
     ANTINUKE_ADVANCED_PROTECTIONS,
     ANTINUKE_CORE_PROTECTIONS,
@@ -241,6 +242,60 @@ async def test_new_premium_guild_uses_the_screenshot_28_of_51_defaults(tmp_path)
 
 
 @pytest.mark.asyncio
+async def test_antinuke_alert_delivery_uses_configured_destinations():
+    channel = SimpleNamespace(send=AsyncMock())
+    owner = SimpleNamespace(send=AsyncMock())
+    guild = SimpleNamespace(
+        id=8348,
+        name="Alert Test Guild",
+        owner_id=8349,
+        owner=owner,
+        get_channel=lambda channel_id: channel if channel_id == 8350 else None,
+    )
+    access = SimpleNamespace(
+        get_antinuke_alert_settings=AsyncMock(return_value=(8350, True)),
+    )
+
+    await send_antinuke_alert(
+        SimpleNamespace(),
+        guild,
+        "anti_links",
+        SimpleNamespace(id=8351, mention="<@8351>", display_name="Example Actor"),
+        "unauthorized link; message was deleted.",
+        access=access,
+    )
+
+    access.get_antinuke_alert_settings.assert_awaited_once_with(guild.id)
+    channel.send.assert_awaited_once()
+    owner.send.assert_awaited_once()
+    embed = channel.send.await_args.kwargs["embed"]
+    assert embed.title == "Antinuke Alert · Alert Test Guild"
+    assert embed.fields[0].value == "Anti Links"
+    assert "<@8351>" in embed.fields[1].value
+
+
+@pytest.mark.asyncio
+async def test_antinuke_alert_settings_persist_independently(tmp_path):
+    db_path = str(tmp_path / "anti.db")
+    access = AntinukeAccess(db_path, premium_db=FakePremiumDatabase())
+    guild_id = 8350
+
+    assert await access.get_antinuke_alert_settings(guild_id) == (None, False)
+    await access.set_antinuke_log_channel(guild_id, 8351)
+    await access.set_antinuke_owner_notifications(guild_id, True)
+    assert await access.get_antinuke_alert_settings(guild_id) == (8351, True)
+    await access.close()
+
+    restarted = AntinukeAccess(db_path, premium_db=FakePremiumDatabase())
+    assert await restarted.get_antinuke_alert_settings(guild_id) == (8351, True)
+    await restarted.set_antinuke_log_channel(guild_id, None)
+    assert await restarted.get_antinuke_alert_settings(guild_id) == (None, True)
+    await restarted.set_antinuke_owner_notifications(guild_id, False)
+    assert await restarted.get_antinuke_alert_settings(guild_id) == (None, False)
+    await restarted.close()
+
+
+@pytest.mark.asyncio
 async def test_advanced_protection_toggles_require_active_server_premium(tmp_path):
     premium_db = FakePremiumDatabase()
     access = AntinukeAccess(str(tmp_path / "anti.db"), premium_db=premium_db)
@@ -377,14 +432,23 @@ def test_hybrid_antinuke_exposes_nested_extraos_slash_paths(monkeypatch):
         assert root.get_command("disable") is not None
         assert root.get_command("protections") is not None
         assert root.get_command("protection") is not None
+        assert root.get_command("logs") is not None
+        assert root.get_command("notify") is not None
         extraos = root.get_command("extraos")
         assert isinstance(extraos, commands.HybridGroup)
         assert extraos.get_command("add") is not None
         assert extraos.get_command("remove") is not None
 
         app_children = {command.name: command for command in root.app_command.commands}
-        assert {"status", "help", "extraos", "enable", "disable", "protections", "protection"}.issubset(app_children)
+        assert {"status", "help", "extraos", "enable", "disable", "protections", "protection", "logs", "notify"}.issubset(app_children)
         assert {command.name for command in app_children["extraos"].commands} == {"add", "remove"}
+        logs = app_children["logs"]
+        notify = app_children["notify"]
+        assert 1 <= len(logs.description) <= 100
+        assert 1 <= len(notify.description) <= 100
+        assert logs.parameters[0].required is False
+        assert 1 <= len(logs.parameters[0].description) <= 100
+        assert 1 <= len(notify.parameters[0].description) <= 100
         protection = app_children["protection"]
         assert 1 <= len(protection.description) <= 100
         assert protection.parameters[0].autocomplete is True
@@ -427,6 +491,39 @@ def test_hybrid_antinuke_exposes_nested_extraos_slash_paths(monkeypatch):
             ctx.send.assert_awaited_once()
 
         asyncio.run(verify_label_value())
+
+        async def verify_alert_commands() -> None:
+            fake_access = SimpleNamespace(
+                set_antinuke_log_channel=AsyncMock(),
+                set_antinuke_owner_notifications=AsyncMock(),
+            )
+            cog = module.Antinuke(SimpleNamespace(user=None), access=fake_access)
+            cog._require_config_access = AsyncMock(return_value=True)
+            guild = SimpleNamespace(id=779, me=SimpleNamespace(id=782), get_member=lambda _: None)
+            ctx = SimpleNamespace(
+                guild=guild,
+                author=SimpleNamespace(id=780),
+                send=AsyncMock(),
+            )
+            channel = SimpleNamespace(
+                guild=guild,
+                id=781,
+                mention="#security-logs",
+                permissions_for=lambda _: SimpleNamespace(
+                    view_channel=True,
+                    send_messages=True,
+                    embed_links=True,
+                ),
+            )
+            await module.Antinuke.antinuke_logs.callback(cog, ctx, channel=channel)
+            fake_access.set_antinuke_log_channel.assert_awaited_once_with(779, 781)
+            await module.Antinuke.antinuke_logs.callback(cog, ctx, channel=None)
+            fake_access.set_antinuke_log_channel.assert_awaited_with(779, None)
+            await module.Antinuke.antinuke_notify.callback(cog, ctx, enabled=True)
+            fake_access.set_antinuke_owner_notifications.assert_awaited_once_with(779, True)
+            assert ctx.send.await_count == 3
+
+        asyncio.run(verify_alert_commands())
         for key in ANTINUKE_PROTECTIONS:
             assert key in {
                 choice.value

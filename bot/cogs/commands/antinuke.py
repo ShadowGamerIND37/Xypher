@@ -197,6 +197,7 @@ class Antinuke(commands.Cog):
         premium = await self.access.is_server_premium(ctx.guild.id)
         states = await self.access.protection_states(ctx.guild.id)
         access_users = await self.access.list_extraos(ctx.guild.id)
+        log_channel_id, owner_notifications = await self.access.get_antinuke_alert_settings(ctx.guild.id)
         owner_or_delegate = await self.access.has_config_access(
             ctx.guild.id,
             ctx.author.id,
@@ -230,9 +231,18 @@ class Antinuke(commands.Cog):
             "immunity from event protections. Only the server owner can change the delegate list.\n\n"
             "**Commands**\n"
             "`/antinuke help` · `/antinuke enable` · `/antinuke disable` · `/antinuke protections`\n"
-            "`/antinuke protection <protection> <enabled>` · `/antinuke extraos add/remove <user>`"
+            "`/antinuke protection <protection> <enabled>` · `/antinuke logs` · `/antinuke notify`\n"
+            "`/antinuke extraos add/remove <user>`"
         )
-        if not owner_or_delegate:
+        if owner_or_delegate:
+            log_destination = f"<#{log_channel_id}>" if log_channel_id else "Disabled"
+            dm_status = "Enabled" if owner_notifications else "Disabled"
+            description += (
+                "\n\n**Alert Routing**\n"
+                f"Private log channel: {log_destination}\n"
+                f"Owner DM alerts: {dm_status}"
+            )
+        else:
             description += "\n\nOnly the server owner or a delegated Antinuke operator can change these settings."
 
         await ctx.send(view=CV2(f"{ZSAFE} {ctx.guild.name} · Antinuke Status", description))
@@ -437,6 +447,86 @@ class Antinuke(commands.Cog):
                 "\n\n".join(sections),
             )
         )
+
+    @antinuke.command(
+        name="logs",
+        help="Set a private Antinuke log channel, or disable channel logging.",
+        description="Set or disable the private Antinuke log channel.",
+    )
+    @app_commands.describe(
+        channel="Private text channel for Antinuke event logs; leave empty to disable."
+    )
+    @commands.guild_only()
+    @blacklist_check()
+    @ignore_check()
+    async def antinuke_logs(
+        self,
+        ctx: commands.Context,
+        channel: discord.TextChannel | None = None,
+    ) -> None:
+        """Configure where Antinuke enforcement alerts are sent."""
+        if not await self._require_config_access(ctx):
+            return
+
+        if channel is None:
+            await self.access.set_antinuke_log_channel(ctx.guild.id, None)
+            await ctx.send(
+                view=CV2(
+                    f"{ZSETTINGS} Antinuke Logs Disabled",
+                    "Private Antinuke channel logging is now disabled. Owner DM alerts are unchanged.",
+                )
+            )
+            return
+
+        if channel.guild.id != ctx.guild.id:
+            await ctx.send(view=CV2(f"{CROSS} Invalid Channel", "Choose a text channel from this server."))
+            return
+        bot_member = ctx.guild.me
+        if bot_member is None and self.bot.user is not None:
+            bot_member = ctx.guild.get_member(self.bot.user.id)
+        if bot_member is None:
+            await ctx.send(view=CV2(f"{CROSS} Channel Unavailable", "I couldn't verify my permissions for that channel."))
+            return
+        permissions = channel.permissions_for(bot_member)
+        if not (permissions.view_channel and permissions.send_messages and permissions.embed_links):
+            await ctx.send(
+                view=CV2(
+                    f"{CROSS} Missing Channel Permissions",
+                    "I need **View Channel**, **Send Messages**, and **Embed Links** in the selected channel to post Antinuke logs.",
+                )
+            )
+            return
+
+        await self.access.set_antinuke_log_channel(ctx.guild.id, channel.id)
+        await ctx.send(
+            view=CV2(
+                f"{TICK} Antinuke Logs Updated",
+                f"Private Antinuke enforcement alerts will be sent to {channel.mention}. Disable them with `/antinuke logs` and no channel.",
+            )
+        )
+
+    @antinuke.command(
+        name="notify",
+        help="Enable or disable direct-message Antinuke alerts to the server owner.",
+        description="Enable or disable direct-message alerts to the server owner.",
+    )
+    @app_commands.describe(enabled="Whether to DM the current server owner for Antinuke alerts.")
+    @commands.guild_only()
+    @blacklist_check()
+    @ignore_check()
+    async def antinuke_notify(self, ctx: commands.Context, enabled: bool) -> None:
+        """Toggle direct-message Antinuke alerts for the current server owner."""
+        if not await self._require_config_access(ctx):
+            return
+
+        await self.access.set_antinuke_owner_notifications(ctx.guild.id, enabled)
+        if enabled:
+            message = "Direct-message alerts are enabled. I will DM the current server owner when Antinuke enforcement triggers."
+            title = f"{TICK} Antinuke Owner Alerts Enabled"
+        else:
+            message = "Direct-message alerts to the server owner are now disabled."
+            title = f"{ZSETTINGS} Antinuke Owner Alerts Disabled"
+        await ctx.send(view=CV2(title, message))
 
     @antinuke.command(
         name="protection",

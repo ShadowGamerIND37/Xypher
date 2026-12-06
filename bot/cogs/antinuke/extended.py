@@ -22,6 +22,7 @@ import aiosqlite
 import discord
 from discord.ext import commands, tasks
 
+from utils.antinuke_alerts import send_antinuke_alert
 from utils.antinuke_config import AntinukeAccess, get_antinuke_access
 
 
@@ -300,13 +301,34 @@ class AntinukeExtended(commands.Cog):
             return None
         return None
 
-    async def _ban_executor(self, guild: discord.Guild, executor: Any, reason: str) -> None:
+    async def _ban_executor(
+        self,
+        guild: discord.Guild,
+        executor: Any,
+        reason: str,
+        *,
+        protection: str,
+        target: Any = None,
+    ) -> None:
+        banned = False
         try:
             await guild.ban(executor, reason=f"Antinuke: {reason}")
+            banned = True
         except (discord.Forbidden, discord.HTTPException, TypeError):
-            return
+            pass
         except Exception:
-            return
+            pass
+
+        outcome = "executor was banned" if banned else "the executor could not be banned"
+        await send_antinuke_alert(
+            self.bot,
+            guild,
+            protection,
+            executor,
+            f"{reason}; {outcome}.",
+            target=target,
+            access=self.access,
+        )
 
     async def _handle_audit_event(
         self,
@@ -357,7 +379,13 @@ class AntinukeExtended(commands.Cog):
         # logging-channel overwrite). Ban once, but still run every relevant
         # recovery callback so the complete pre-event state is restored.
         if not already_punished:
-            await self._ban_executor(guild, executor, reason or protection.replace("_", " "))
+            await self._ban_executor(
+                guild,
+                executor,
+                reason or protection.replace("_", " "),
+                protection=protection,
+                target=getattr(entry, "target", None),
+            )
         should_recover = always_recover
         if recover is not None and not should_recover:
             should_recover = await self._enabled(guild, "auto_recovery")
@@ -377,15 +405,39 @@ class AntinukeExtended(commands.Cog):
             for permission in _DANGEROUS_PERMISSIONS
         )
 
-    async def _kick_member(self, member: discord.Member, reason: str) -> None:
+    async def _kick_member(
+        self,
+        member: discord.Member,
+        reason: str,
+        *,
+        protection: str,
+    ) -> None:
+        kicked = False
         try:
             await member.kick(reason=f"Antinuke: {reason}")
+            kicked = True
         except (discord.Forbidden, discord.HTTPException):
-            return
+            pass
         except Exception:
-            return
+            pass
+        outcome = "member was kicked" if kicked else "the member could not be kicked"
+        await send_antinuke_alert(
+            self.bot,
+            member.guild,
+            protection,
+            member,
+            f"{reason}; {outcome}.",
+            access=self.access,
+        )
 
-    async def _filter_message(self, message: discord.Message, reason: str, timeout: bool) -> None:
+    async def _filter_message(
+        self,
+        message: discord.Message,
+        reason: str,
+        timeout: bool,
+        *,
+        protection: str,
+    ) -> None:
         try:
             await message.delete(reason=f"Antinuke: {reason}")
         except (discord.Forbidden, discord.HTTPException):
@@ -402,6 +454,17 @@ class AntinukeExtended(commands.Cog):
                 pass
             except Exception:
                 pass
+
+        outcome = "message was deleted" + (" and its author was timed out" if timeout else "")
+        await send_antinuke_alert(
+            self.bot,
+            message.guild,
+            protection,
+            message.author,
+            f"{reason}; {outcome}.",
+            target=message,
+            access=self.access,
+        )
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
@@ -477,7 +540,12 @@ class AntinukeExtended(commands.Cog):
 
         reason = applicable[0][2]
         timeout = any(violation[3] for violation in applicable)
-        await self._filter_message(message, reason, timeout)
+        await self._filter_message(
+            message,
+            reason,
+            timeout,
+            protection=applicable[0][0],
+        )
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member) -> None:
@@ -497,7 +565,11 @@ class AntinukeExtended(commands.Cog):
                 self._raid_until[guild.id] = now + dt.timedelta(seconds=60)
             if self._raid_until.get(guild.id, now) > now:
                 if not await self._is_exempt(guild, member, "anti_raid", "kick"):
-                    await self._kick_member(member, "rapid join raid detected")
+                    await self._kick_member(
+                        member,
+                        "rapid join raid detected",
+                        protection="anti_raid",
+                    )
                     return
 
         if getattr(member, "bot", False) or not await self._enabled(guild, "anti_alt"):
@@ -507,7 +579,63 @@ class AntinukeExtended(commands.Cog):
             return
         if await self._is_exempt(guild, member, "anti_alt", "kick"):
             return
-        await self._kick_member(member, "new account age is below seven days")
+        await self._kick_member(
+            member,
+            "new account age is below seven days",
+            protection="anti_alt",
+        )
+
+    @staticmethod
+    def _legacy_protection_from_ban_reason(reason: str) -> str | None:
+        """Map legacy core-cog punishment reasons to their protection names."""
+        normalized = (reason or "").casefold()
+        if "unwhitelisted" not in normalized:
+            return None
+        reason_map = (
+            ("member role update with dangerous permissions", "anti_dangerous_role_grant"),
+            ("member ban", "anti_ban"),
+            ("member kick", "anti_kick"),
+            ("added a bot", "anti_bot_add"),
+            ("channel create", "anti_channel_create"),
+            ("channel delete", "anti_channel_delete"),
+            ("channel update", "anti_channel_update"),
+            ("guild update", "anti_guild_update"),
+            ("integration create", "anti_integration"),
+            ("member prune", "anti_prune"),
+            ("role create", "anti_role_create"),
+            ("role delete", "anti_role_delete"),
+            ("role update", "anti_role_update"),
+            ("webhook create", "anti_webhook_create"),
+            ("webhook delete", "anti_webhook_delete"),
+            ("webhook update", "anti_webhook_update"),
+        )
+        return next((protection for fragment, protection in reason_map if fragment in normalized), None)
+
+    @commands.Cog.listener()
+    async def on_member_ban(self, guild: discord.Guild, user: discord.User) -> None:
+        """Report legacy core-cog actions that ban an unwhitelisted executor."""
+        bot_user_id = self._as_id(getattr(self.bot, "user", None))
+        if bot_user_id is None:
+            return
+        entry = await self._fetch_audit_entry(
+            guild,
+            discord.AuditLogAction.ban,
+            target_id=user.id,
+        )
+        if entry is None or self._as_id(getattr(entry, "user", None)) != bot_user_id:
+            return
+        reason = str(getattr(entry, "reason", "") or "")
+        protection = self._legacy_protection_from_ban_reason(reason)
+        if protection is None:
+            return
+        await send_antinuke_alert(
+            self.bot,
+            guild,
+            protection,
+            user,
+            f"Unauthorized action detected; the legacy Antinuke handler issued this ban ({reason}).",
+            access=self.access,
+        )
 
     @commands.Cog.listener()
     async def on_member_unban(self, guild: discord.Guild, user: discord.User) -> None:
@@ -1403,7 +1531,13 @@ class AntinukeExtended(commands.Cog):
                         recent_entries.append(recent)
                 if len(recent_entries) < 4:
                     return
-                await self._ban_executor(guild, executor, "webhook creation spam")
+                await self._ban_executor(
+                    guild,
+                    executor,
+                    "webhook creation spam",
+                    protection="anti_webhook_spam",
+                    target=channel,
+                )
                 for recent in recent_entries:
                     target_id = self._as_id(getattr(recent, "target", None))
                     if target_id is None:
@@ -1535,7 +1669,13 @@ class AntinukeExtended(commands.Cog):
                     ):
                         changed = True
                         continue
-                    await self._ban_executor(guild, executor, "onboarding configuration changed")
+                    await self._ban_executor(
+                        guild,
+                        executor,
+                        "onboarding configuration changed",
+                        protection="anti_onboarding_change",
+                        target=guild,
+                    )
                     if await self._enabled(guild, "auto_recovery"):
                         try:
                             await guild.edit_onboarding(

@@ -1,0 +1,98 @@
+"""Best-effort delivery for configured Antinuke channel and owner alerts."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+import discord
+
+from utils.antinuke_config import ANTINUKE_PROTECTIONS, AntinukeAccess, get_antinuke_access
+
+
+logger = logging.getLogger(__name__)
+
+
+def _actor_label(actor: Any) -> str:
+    if actor is None:
+        return "Unknown actor"
+    mention = getattr(actor, "mention", None)
+    actor_id = getattr(actor, "id", None)
+    name = getattr(actor, "display_name", None) or getattr(actor, "name", None)
+    label = str(mention or name or actor)
+    return f"{label} (`{actor_id}`)" if actor_id is not None else label
+
+
+async def send_antinuke_alert(
+    bot: Any,
+    guild: Any,
+    protection: str,
+    actor: Any,
+    reason: str,
+    *,
+    target: Any = None,
+    access: AntinukeAccess | None = None,
+) -> None:
+    """Send an event alert to configured destinations without interrupting enforcement."""
+    try:
+        access = access or get_antinuke_access()
+        get_settings = getattr(access, "get_antinuke_alert_settings", None)
+        if not callable(get_settings):
+            return
+        channel_id, notify_owner = await get_settings(guild.id)
+    except Exception:
+        # An alert database error must never prevent a protection or recovery action.
+        logger.exception("Could not load Antinuke alert settings for guild %s", getattr(guild, "id", "?"))
+        return
+
+    if channel_id is None and not notify_owner:
+        return
+
+    label = ANTINUKE_PROTECTIONS.get(protection, protection.replace("_", " ").title())
+    embed = discord.Embed(
+        title=f"Antinuke Alert · {getattr(guild, 'name', 'Server')}",
+        color=discord.Color.red(),
+        timestamp=discord.utils.utcnow(),
+    )
+    embed.add_field(name="Protection", value=label[:1024], inline=True)
+    embed.add_field(name="Actor", value=_actor_label(actor)[:1024], inline=True)
+    embed.add_field(name="Detected action", value=(reason or "Unauthorized activity detected")[:1024], inline=False)
+    if target is not None:
+        target_label = _actor_label(target)
+        embed.add_field(name="Target", value=target_label[:1024], inline=False)
+
+    allowed_mentions = discord.AllowedMentions.none()
+    if channel_id is not None:
+        channel = None
+        try:
+            get_channel = getattr(guild, "get_channel", None)
+            if callable(get_channel):
+                channel = get_channel(channel_id)
+            if channel is None:
+                get_channel = getattr(bot, "get_channel", None)
+                if callable(get_channel):
+                    channel = get_channel(channel_id)
+            if channel is None:
+                fetch_channel = getattr(bot, "fetch_channel", None)
+                if callable(fetch_channel):
+                    channel = await fetch_channel(channel_id)
+            if channel is not None and callable(getattr(channel, "send", None)):
+                await channel.send(embed=embed, allowed_mentions=allowed_mentions)
+        except Exception:
+            logger.debug("Could not send Antinuke log to channel %s", channel_id, exc_info=True)
+
+    if notify_owner:
+        try:
+            owner = getattr(guild, "owner", None)
+            if owner is None:
+                get_member = getattr(guild, "get_member", None)
+                if callable(get_member):
+                    owner = get_member(guild.owner_id)
+            if owner is None:
+                fetch_user = getattr(bot, "fetch_user", None)
+                if callable(fetch_user):
+                    owner = await fetch_user(guild.owner_id)
+            if owner is not None and callable(getattr(owner, "send", None)):
+                await owner.send(embed=embed, allowed_mentions=allowed_mentions)
+        except Exception:
+            logger.debug("Could not DM the owner Antinuke alert for guild %s", guild.id, exc_info=True)

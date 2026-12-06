@@ -39,7 +39,9 @@ class _antinuke(commands.Cog):
             "removes all Antinuke whitelist entries. This is separate from Automod's "
             "role/channel whitelist.\n\n"
             "ExtraOS is managed only by the server owner and grants configuration "
-            "access, not event-protection immunity."
+            "access, not event-protection immunity. `/antinuke logs [channel]` sets "
+            "the private alert channel, and `/antinuke notify <true|false>` controls "
+            "owner DM alerts."
         ),
         description="Antinuke configuration, member-only whitelist filters, and feature scope.",
     )

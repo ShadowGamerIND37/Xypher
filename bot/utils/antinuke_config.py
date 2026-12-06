@@ -205,6 +205,16 @@ class AntinukeAccess:
                 )
                 await db.execute(
                     """
+                    CREATE TABLE IF NOT EXISTS antinuke_alert_settings (
+                        guild_id INTEGER PRIMARY KEY,
+                        log_channel_id INTEGER,
+                        owner_notifications INTEGER NOT NULL DEFAULT 0
+                            CHECK (owner_notifications IN (0, 1))
+                    )
+                    """
+                )
+                await db.execute(
+                    """
                     CREATE TABLE IF NOT EXISTS whitelisted_users (
                         guild_id INTEGER,
                         user_id INTEGER,
@@ -492,6 +502,56 @@ class AntinukeAccess:
             ) as cursor:
                 rows = await cursor.fetchall()
         return [int(row[0]) for row in rows]
+
+    async def get_antinuke_alert_settings(self, guild_id: int) -> tuple[int | None, bool]:
+        """Return the configured log channel ID and owner-DM toggle."""
+        async with self.connection() as db:
+            async with db.execute(
+                """
+                SELECT log_channel_id, owner_notifications
+                FROM antinuke_alert_settings
+                WHERE guild_id = ?
+                """,
+                (guild_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        if row is None:
+            return None, False
+        channel_id = int(row[0]) if row[0] is not None else None
+        return channel_id, bool(row[1])
+
+    async def set_antinuke_log_channel(self, guild_id: int, channel_id: int | None) -> None:
+        """Set or disable the guild's private Antinuke log destination."""
+        if channel_id is not None and int(channel_id) <= 0:
+            raise ValueError("Antinuke log channel IDs must be positive integers")
+        normalized_channel_id = int(channel_id) if channel_id is not None else None
+        async with self._write_lock:
+            async with self.connection() as db:
+                await db.execute(
+                    """
+                    INSERT INTO antinuke_alert_settings (guild_id, log_channel_id)
+                    VALUES (?, ?)
+                    ON CONFLICT(guild_id) DO UPDATE SET
+                        log_channel_id = excluded.log_channel_id
+                    """,
+                    (guild_id, normalized_channel_id),
+                )
+                await db.commit()
+
+    async def set_antinuke_owner_notifications(self, guild_id: int, enabled: bool) -> None:
+        """Enable or disable Antinuke direct-message alerts to the server owner."""
+        async with self._write_lock:
+            async with self.connection() as db:
+                await db.execute(
+                    """
+                    INSERT INTO antinuke_alert_settings (guild_id, owner_notifications)
+                    VALUES (?, ?)
+                    ON CONFLICT(guild_id) DO UPDATE SET
+                        owner_notifications = excluded.owner_notifications
+                    """,
+                    (guild_id, int(bool(enabled))),
+                )
+                await db.commit()
 
     async def protection_states(self, guild_id: int) -> Dict[str, bool]:
         """Return effective protection states, falling back to all-on without Premium."""

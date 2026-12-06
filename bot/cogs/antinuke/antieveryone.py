@@ -14,6 +14,7 @@
 
 import discord
 from discord.ext import commands
+from utils.antinuke_alerts import send_antinuke_alert
 from utils.antinuke_config import (
     antinuke_db_connection,
     is_antinuke_protection_enabled,
@@ -80,6 +81,15 @@ class AntiEveryone(commands.Cog):
                 await self.delete_everyone_messages(message.channel)
             except Exception as e:
                 print(f"An unexpected error occurred while handling {message.author.id}: {e}")
+            else:
+                await send_antinuke_alert(
+                    self.bot,
+                    guild,
+                    "anti_everyone",
+                    message.author,
+                    "Unauthorized @everyone/@here mention detected; timeout and message cleanup were attempted.",
+                    target=message,
+                )
 
     async def timeout_user(self, user):
         retries = 3
