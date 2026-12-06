@@ -386,8 +386,10 @@ def test_hybrid_antinuke_exposes_nested_extraos_slash_paths(monkeypatch):
         assert {"status", "help", "extraos", "enable", "disable", "protections", "protection"}.issubset(app_children)
         assert {command.name for command in app_children["extraos"].commands} == {"add", "remove"}
         protection = app_children["protection"]
+        assert 1 <= len(protection.description) <= 100
         assert protection.parameters[0].autocomplete is True
         assert protection.parameters[0].choices == []
+        assert all(1 <= len(parameter.description) <= 100 for parameter in protection.parameters)
         suggestions = asyncio.run(module._protection_autocomplete(None, "anti_invite"))
         assert {choice.value for choice in suggestions} == {
             "anti_invites",

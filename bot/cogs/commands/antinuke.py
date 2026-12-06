@@ -427,7 +427,8 @@ class Antinuke(commands.Cog):
 
     @antinuke.command(
         name="protection",
-        help="Search and set one protection. Discord shows 25 suggestions at a time; use /antinuke protections to browse all 51.",
+        help="Search and set one protection; use /antinuke protections to browse all 51.",
+        description="Set one Server Premium protection switch.",
     )
     @app_commands.describe(
         protection="Search by protection name (type to filter the 51-item catalog).",
