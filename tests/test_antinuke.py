@@ -116,7 +116,12 @@ def test_antinuke_help_matches_whitelist_support_and_scan_scope():
 
     assert "role whitelisting is not supported" in module.ANTINUKE_HELP_DOCS["whitelist"]["description"]
     assert "separate from Automod" in module.ANTINUKE_HELP_DOCS["whitelist"]["description"]
-    assert "risk scan is not implemented" in module.ANTINUKE_HELP_DOCS["overview"]["description"].lower()
+    overview = module.ANTINUKE_HELP_DOCS["overview"]["description"]
+    assert "risk scan is not implemented" in overview.lower()
+    assert "free for every guild" in overview
+    assert "keeps those free core protections" in overview
+    assert "Individual User Premium does not count" in overview
+    assert "Server Premium keeps those core features" in module.ANTINUKE_HELP_DOCS["protections"]["description"]
     assert "risk scan is not implemented" in module.ANTINUKE_HELP_DOCS["setup"]["description"].lower()
     assert "risks" not in module.ANTINUKE_HELP_ORDER
     view = module.AntinukeHelpView(author_id=123, prefix="!")

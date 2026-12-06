@@ -26,6 +26,7 @@ from typing import Dict, List, Optional
 import aiosqlite
 from utils.config import OWNER_IDS, BotName
 from utils import getConfig, updateConfig
+from utils.prefixes import get_prefixes
 from .Context import Context
 from colorama import Fore, Style, init
 import importlib
@@ -58,6 +59,7 @@ class xypher(commands.AutoShardedBot):
         self.status_index = 0
         self.status_list = []
         self._np_cache: Dict[int, Optional[datetime]] = {}
+        self._np_guild_cache: Dict[tuple[int, int], Optional[datetime]] = {}
         self._np_cache_loaded: bool = False
         self._np_db_path: str = str((Path(__file__).resolve().parents[1] / "db" / "np.db").resolve())
 
@@ -126,10 +128,11 @@ class xypher(commands.AutoShardedBot):
             return None
 
     async def refresh_np_cache(self, db_path: Optional[str] = None) -> Dict[int, Optional[datetime]]:
-        """Load active No-Prefix users into memory (and ensure np table exists)."""
+        """Load active global and per-guild No-Prefix grants into memory."""
         target = db_path or self._np_db_path
         Path(target).parent.mkdir(parents=True, exist_ok=True)
         cache: Dict[int, Optional[datetime]] = {}
+        guild_cache: Dict[tuple[int, int], Optional[datetime]] = {}
         now = datetime.now(timezone.utc)
         try:
             async with aiosqlite.connect(target) as db:
@@ -141,37 +144,71 @@ class xypher(commands.AutoShardedBot):
                     )
                     """
                 )
+                await db.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS np_guild (
+                        guild_id INTEGER NOT NULL,
+                        user_id INTEGER NOT NULL,
+                        expiry_time TEXT NULL,
+                        PRIMARY KEY (guild_id, user_id)
+                    )
+                    """
+                )
                 await db.commit()
                 async with db.execute("SELECT id, expiry_time FROM np") as cursor:
                     for uid, raw_exp in await cursor.fetchall():
                         exp_dt = self._parse_np_expiry(raw_exp)
                         if exp_dt is None or exp_dt > now:
                             cache[int(uid)] = exp_dt
+                async with db.execute("SELECT guild_id, user_id, expiry_time FROM np_guild") as cursor:
+                    for guild_id, uid, raw_exp in await cursor.fetchall():
+                        exp_dt = self._parse_np_expiry(raw_exp)
+                        if exp_dt is None or exp_dt > now:
+                            guild_cache[(int(guild_id), int(uid))] = exp_dt
         except Exception:
             pass
         self._np_cache = cache
+        self._np_guild_cache = guild_cache
         self._np_cache_loaded = True
         return cache
 
-    async def has_no_prefix(self, user_id: int) -> bool:
-        """Return True iff user has active, non-expired Global No-Prefix OR User Premium no-prefix."""
+    async def has_no_prefix(self, user_id: int, guild_id: Optional[int] = None) -> bool:
+        """Return whether a user has active global, guild-scoped, or User Premium No-Prefix."""
         if not self._np_cache_loaded:
             await self.refresh_np_cache()
+        now = datetime.now(timezone.utc)
+
         if user_id in self._np_cache:
             exp_dt = self._np_cache[user_id]
-            if exp_dt is not None and exp_dt <= datetime.now(timezone.utc):
-                # Immediately revoke expired NP without waiting for background loop
-                self._np_cache.pop(user_id, None)
+            if exp_dt is None or exp_dt > now:
+                return True
+            # Immediately revoke expired global NP without waiting for the background loop.
+            self._np_cache.pop(user_id, None)
+            try:
+                async with aiosqlite.connect(self._np_db_path) as db:
+                    await db.execute("DELETE FROM np WHERE id = ?", (user_id,))
+                    await db.commit()
+            except Exception:
+                pass
+
+        if guild_id is not None:
+            grant_key = (int(guild_id), int(user_id))
+            if grant_key in self._np_guild_cache:
+                exp_dt = self._np_guild_cache[grant_key]
+                if exp_dt is None or exp_dt > now:
+                    return True
+                self._np_guild_cache.pop(grant_key, None)
                 try:
                     async with aiosqlite.connect(self._np_db_path) as db:
-                        await db.execute("DELETE FROM np WHERE id = ?", (user_id,))
+                        await db.execute(
+                            "DELETE FROM np_guild WHERE guild_id = ? AND user_id = ?",
+                            grant_key,
+                        )
                         await db.commit()
                 except Exception:
                     pass
-            else:
-                return True
 
-        # Check personal User Premium no-prefix toggle
+        # Check personal User Premium no-prefix toggle (global across servers and DMs).
         try:
             from utils.premium_db import is_user_noprefix_enabled
             if await is_user_noprefix_enabled(user_id):
@@ -181,21 +218,22 @@ class xypher(commands.AutoShardedBot):
         return False
 
     async def get_prefix(self, message: discord.Message):
-        is_np = await self.has_no_prefix(message.author.id)
+        guild_id = message.guild.id if message.guild else None
+        is_np = await self.has_no_prefix(message.author.id, guild_id=guild_id)
         if message.guild:
             try:
                 data = await getConfig(message.guild.id)
-                prefix = data.get("prefix", ">")
+                primary_prefix = data.get("prefix", ">")
             except Exception:
-                prefix = ">"
-            if is_np:
-                return commands.when_mentioned_or(prefix, '')(self, message)
-            return commands.when_mentioned_or(prefix)(self, message)
+                primary_prefix = ">"
+            prefixes = get_prefixes(primary_prefix)
+        else:
+            # DMs use the same four built-in prefixes; only No-Prefix users may omit one.
+            prefixes = get_prefixes()
 
-        # Direct messages: NP users can omit prefix; others use `>` or `?`
         if is_np:
-            return commands.when_mentioned_or('>', '?', '')(self, message)
-        return commands.when_mentioned_or('>', '?')(self, message)
+            prefixes = (*prefixes, "")
+        return commands.when_mentioned_or(*prefixes)(self, message)
 
     async def is_mention_ai_instruction(self, message: discord.Message) -> bool:
         """
@@ -219,13 +257,15 @@ class xypher(commands.AutoShardedBot):
             prefix = ">"
         # If the message begins with the server's text prefix (e.g. `?avatar @Xypher`),
         # keep it as a normal prefix command where the bot is just an argument.
-        if prefix and content.startswith(prefix):
+        if any(content.startswith(candidate) for candidate in get_prefixes(prefix)):
             return False
         # If an NP user runs a real bot command with the bot as an argument (e.g. `avatar @Xypher`),
         # let normal command processing handle it instead of AI mention routing.
         import re
         mention_prefix_re = rf"^<@!?{self.user.id}>"
-        if not re.match(mention_prefix_re, content) and await self.has_no_prefix(message.author.id):
+        if not re.match(mention_prefix_re, content) and await self.has_no_prefix(
+            message.author.id, guild_id=message.guild.id
+        ):
             first_word = content.split()[0].lower()
             if self.get_command(first_word) is not None:
                 return False

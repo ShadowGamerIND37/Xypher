@@ -18,6 +18,7 @@ from discord.utils import *
 from core import xypher, Cog
 from utils.Tools import *
 from utils.config import BotName, serverLink
+from utils.prefixes import DEFAULT_PREFIXES
 from discord.ext import commands
 from discord.ui import Button, View
 
@@ -30,8 +31,9 @@ class Autorole(Cog):
     async def send_msg_to_adder(self, guild: discord.Guild):
         async for entry in guild.audit_logs(limit=3):
             if entry.action == discord.AuditLogAction.bot_add:
+                default_prefixes = ", ".join(f"`{item}`" for item in DEFAULT_PREFIXES)
                 embed = discord.Embed(
-                   description=f"{ZMODULE} **Thanks for adding me.**\n\n{ARROWRED} My default prefix is `>`\n{ARROWRED}> Use the `>help` command to see a list of commands\n{ARROWRED} For detailed guides, FAQ and information, visit our **[Support Server](https://discord.gg/hp3Z8GZeef)**",
+                   description=f"{ZMODULE} **Thanks for adding me.**\n\n{ARROWRED} Default prefixes: {default_prefixes}\n{ARROWRED} Use the prefix command `>help` to see the command list\n{ARROWRED} For detailed guides, FAQ and information, visit our **[Support Server](https://discord.gg/hp3Z8GZeef)**",
                     color=0xFF0000
                )
                 embed.set_thumbnail(url=entry.user.avatar.url if entry.user.avatar else entry.user.default_avatar.url)

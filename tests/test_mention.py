@@ -127,8 +127,8 @@ async def test_bare_mention_sends_custom_emoji_profile_and_live_prefix(monkeypat
     assert "Xypher" in text
     assert "Owner:** Server Owner" in text
     assert "Server Prefix:** `?`" in text
-    assert "Default Prefix:** `>`" in text
-    assert "DMs also accept `>` or `?`" in text
+    assert "Default Prefixes:** `-`, `>`, `!`, `?`" in text
+    assert "accepted in servers and DMs" in text
     assert "Mention Prefix" in text
     assert "setprefix" not in text.lower()
 

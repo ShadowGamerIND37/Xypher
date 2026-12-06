@@ -19,6 +19,7 @@ from utils.emoji import ARROWRED, KING, ZBOT, ZHUMAN, ZROCKET
 import logging
 from discord.ui import View, Button, Select
 from utils.config import *
+from utils.prefixes import DEFAULT_PREFIXES
 
 logging.basicConfig(
     level=logging.INFO,
@@ -99,8 +100,9 @@ Threads : {len(guild.threads)}
             if not guild.chunked:
                 await guild.chunk()
 
+            default_prefixes = ", ".join(f"`{item}`" for item in DEFAULT_PREFIXES)
             embed = discord.Embed(
-                description=f"{ARROWRED} Prefix For This Server is `>`\n{ARROWRED} Get Started with `>help`\n{ARROWRED} For detailed guides, FAQ & information, visit our **[Support Server](https://discord.gg/hp3Z8GZeef)**",
+                description=f"{ARROWRED} Default prefixes: {default_prefixes} (also accepted in this server)\n{ARROWRED} Use prefix-only help with `>help` to get started\n{ARROWRED} For detailed guides, FAQ & information, visit our **[Support Server](https://discord.gg/hp3Z8GZeef)**",
                 color=0xFF0000,
             )
             embed.set_author(

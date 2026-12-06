@@ -59,8 +59,10 @@ class StickyMessageListener(commands.Cog):
         if ignore_bots and message.author.bot:
             return
 
-        if ignore_commands and message.content.startswith(await self.get_prefix(message)):
-            return
+        if ignore_commands:
+            prefixes = await self.get_prefix(message)
+            if any(message.content.startswith(prefix) for prefix in prefixes if prefix):
+                return
 
         self.processing_channels.add(message.channel.id)
 
@@ -105,16 +107,9 @@ class StickyMessageListener(commands.Cog):
             self.processing_channels.discard(message.channel.id)
 
     async def get_prefix(self, message):
-        try:
-            async with aiosqlite.connect("db/prefix.db") as db:
-                cursor = await db.execute(
-                    "SELECT prefix FROM prefix WHERE guild_id = ?",
-                    (message.guild.id,)
-                )
-                result = await cursor.fetchone()
-                return result[0] if result else "!"
-        except:
-            return "!"
+        """Use the bot's configured and built-in accepted prefixes."""
+        prefixes = await self.bot.get_prefix(message)
+        return [prefixes] if isinstance(prefixes, str) else list(prefixes)
 
     async def update_counter(self, guild_id, channel_id, new_count):
         async with aiosqlite.connect("db/stickymessages.db") as db:

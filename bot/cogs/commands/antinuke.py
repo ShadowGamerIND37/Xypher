@@ -130,7 +130,8 @@ class Antinuke(commands.Cog):
                 f"{CROSS} Server Premium Required",
                 "Advanced per-protection controls are available with **active Server Premium** "
                 "for this guild. User Premium does not unlock server features.\n\n"
-                "The core Antinuke enable/disable controls remain free. Activate a Server Premium "
+                "The free core Antinuke controls remain available to every guild; Server Premium "
+                "adds customization without removing the core features. Activate a Server Premium "
                 "slot with `/premium activate`, then retry this command.",
             )
         )
@@ -149,9 +150,9 @@ class Antinuke(commands.Cog):
         core_status = f"{TICK} **Enabled**" if enabled else f"{CROSS} **Disabled**"
         premium_status = f"{TICK} Active" if premium else f"{CROSS} Inactive"
         advanced_line = (
-            "Advanced per-protection controls are ready. Use `/antinuke protections` to review them."
+            "This guild's Server Premium keeps the free core protections and unlocks per-protection customization. Use `/antinuke protections` to review the controls."
             if premium
-            else "Advanced per-protection controls require active Server Premium; core protections remain available."
+            else "Free core protections remain available. Per-protection customization is locked and uses the free default-on behavior until this guild has active Server Premium."
         )
         delegation_line = (
             (", ".join(f"<@{user_id}>" for user_id in access_users) if access_users else "No ExtraOS delegates")
@@ -160,7 +161,7 @@ class Antinuke(commands.Cog):
         )
 
         description = (
-            f"**Core Protection**\n{core_status}\n"
+            f"**Core Protection (free for every guild)**\n{core_status}\n"
             "Enable or disable the complete Antinuke protection set with `/antinuke enable` or `/antinuke disable`.\n\n"
             f"**Advanced Controls**\n{advanced_line}\n"
             f"**Server Premium:** {premium_status}\n\n"
@@ -367,7 +368,7 @@ class Antinuke(commands.Cog):
                 f"{ZBAN} Antinuke Protection Controls · {ctx.guild.name}",
                 "\n".join(lines),
                 "Set one switch with `/antinuke protection <protection> <enabled>`. "
-                "Advanced settings require active Server Premium; core enable/disable remains free.",
+                "Active Server Premium adds customization while retaining free core controls; free guilds keep core enable/disable and default-on protection behavior.",
             )
         )
 
