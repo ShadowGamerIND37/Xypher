@@ -125,6 +125,53 @@ def test_antinuke_help_matches_whitelist_support_and_scan_scope():
     assert "`!antinuke`" in view.children[0].children[4].content
 
 
+def test_whitelist_hybrid_slash_descriptions_fit_discord_limits(monkeypatch):
+    bot_dir = Path(__file__).resolve().parents[1] / "bot"
+    if str(bot_dir) not in sys.path:
+        sys.path.insert(0, str(bot_dir))
+
+    fake_tools = types.ModuleType("utils.Tools")
+    fake_tools.blacklist_check = lambda: commands.check(lambda ctx: True)
+    fake_tools.ignore_check = lambda: commands.check(lambda ctx: True)
+    old_tools = sys.modules.get("utils.Tools")
+    loaded_modules: list[tuple[str, types.ModuleType | None]] = []
+    try:
+        monkeypatch.setitem(sys.modules, "utils.Tools", fake_tools)
+        command_specs = (
+            ("whitelist_slash_descriptions_test", "anti_wl.py", "Whitelist", ("whitelist", "whitelisted", "whitelistreset")),
+            ("unwhitelist_slash_description_test", "anti_unwl.py", "Unwhitelist", ("unwhitelist",)),
+        )
+        descriptions = []
+        for module_name, filename, cog_name, command_names in command_specs:
+            old_module = sys.modules.get(module_name)
+            loaded_modules.append((module_name, old_module))
+            spec = importlib.util.spec_from_file_location(
+                module_name,
+                bot_dir / "cogs" / "commands" / filename,
+            )
+            assert spec is not None and spec.loader is not None
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[module_name] = module
+            spec.loader.exec_module(module)
+            cog_type = getattr(module, cog_name)
+            descriptions.extend(
+                getattr(cog_type, command_name).app_command.description
+                for command_name in command_names
+            )
+
+        assert len(descriptions) == 4
+        assert all(description and len(description) <= 100 for description in descriptions)
+    finally:
+        for module_name, old_module in loaded_modules:
+            sys.modules.pop(module_name, None)
+            if old_module is not None:
+                sys.modules[module_name] = old_module
+        if old_tools is None:
+            sys.modules.pop("utils.Tools", None)
+        else:
+            sys.modules["utils.Tools"] = old_tools
+
+
 def test_hybrid_antinuke_exposes_nested_extraos_slash_paths(monkeypatch):
     bot_dir = Path(__file__).resolve().parents[1] / "bot"
     if str(bot_dir) not in sys.path:

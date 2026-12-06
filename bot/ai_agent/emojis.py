@@ -39,7 +39,7 @@ def _get(name: str, fallback: str) -> str:
 
 TICK = _get("TICK", "<:ztick:1448951767990796298>")
 CROSS = _get("CROSS", "<:zcross:1448951756372443296>")
-ERROR = _get("ERROR", "<:error:1397218903389044776>")
+ERROR = _get("ERROR", CROSS)
 DENIED = _get("DENIED", "<:Denied:1294218790082711553>")
 WARNING = _get("WARNING", "<:warning:1448951779353038949>")
 ZWARNING = _get("ZWARNING", "<:zwarning:1448949627712966717>")

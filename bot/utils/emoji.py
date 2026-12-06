@@ -22,7 +22,8 @@ All emoji definitions are stored here for easy management and consistency.
 # ============================================================================
 BOOST = "<:boost:1448966463586041906>"
 BUG_HUNTER = "<:BugHunterLevel1:1448949674898620518>"
-BUG_HUNTER_LVL2 = "<:BugHunterLvl2:1122549925237375086>"
+# EmojiSync could not fetch the legacy Level 2 asset; reuse the hosted Level 1 badge.
+BUG_HUNTER_LVL2 = BUG_HUNTER
 CAST = "<:zcast:1448951414301655175>"
 CERTIFIED_MODERATOR = "<:CertifiedDiscordModerator:1448949742792085516>"
 CHANNEL = "<:channel:1448951734096625727>"
@@ -38,7 +39,8 @@ DISABLE = "<:Disable:1448949515787964417>"
 DND = "<:dnd:1448951614172954664>"
 EARLY_SUPPORTER = "<:EarlySupporter:1448949719752773703>"
 ENABLE = "<:Enable:1448949527846322296>"
-ERROR = "<:error:1397218903389044776>"
+# EmojiSync could not fetch the standalone error asset; reuse the hosted Xypher cross.
+ERROR = CROSS
 FORWARD = "<:forward:1329361532999569439>"
 GAMES = "<:games:1448951285498777641>"
 HANDSHAKE = "<:handshake:1448949571811282984>"
@@ -75,7 +77,8 @@ NEW = "<:New:1448949337395695616>"
 NEXT = "<:icons_next:1327829470027055184>"
 NEXT_ALT1 = "<:next:1448949316109733920>"
 OFFLINE = "<:offline:1448951625506099261>"
-PARTNER_BADGE = "<:PartneredServerOwner:1122549945532297246>"
+# EmojiSync could not fetch the source badge asset; use the hosted handshake marker.
+PARTNER_BADGE = HANDSHAKE
 PC = "<:pc:1448951637266665542>"
 PIN = "<:zpin:1448949810462855249>"
 PREVIOUS = "<:next:1327829548426854522>"

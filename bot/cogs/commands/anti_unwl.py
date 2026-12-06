@@ -53,6 +53,7 @@ class Unwhitelist(commands.Cog):
     @commands.hybrid_command(
         name='unwhitelist',
         aliases=['unwl'],
+        description="Remove a member from the Antinuke whitelist.",
         help=f"{ZPEOPLE} Remove a member from the Antinuke whitelist so its selected protections apply to them again; roles are not supported.",
     )
     @blacklist_check()
