@@ -3,6 +3,8 @@
 @tailwind utilities;
 
 :root {
+  --font-inter: "Inter Variable";
+  --font-outfit: "Outfit Variable";
   --background: #020617;
   --foreground: #f8fafc;
   --primary: #ef4444;

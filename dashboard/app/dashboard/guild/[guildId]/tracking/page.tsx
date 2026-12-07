@@ -16,7 +16,7 @@
 
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, use } from "react";
 import { Search, Save, RefreshCcw, Bell } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
@@ -26,7 +26,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
-export default function TrackingPage({ params }: { params: { guildId: string } }) {
+export default function TrackingPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = use(props.params);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [channels, setChannels] = useState<any[]>([]);

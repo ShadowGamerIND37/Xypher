@@ -43,7 +43,7 @@ from .emojis import (
     ZWARNING,
 )
 from .models import AgentResponse, ToolResult
-from .output_engine import format_ai_output, paginate_markdown, split_plain_markdown
+from .output_engine import V2PagedOutputView, format_ai_output, paginate_markdown, split_plain_markdown
 from .security import redact_secrets
 
 
@@ -710,8 +710,10 @@ class AgentReportView(discord.ui.View):
         row=1,
     )
     async def inspect_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        from utils.cv2 import CV2Embed
+
         embed = build_steps_detail_embed(self.response)
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(view=CV2Embed.from_embed(embed), ephemeral=True)
 
     @discord.ui.button(
         label="Undo Changes",
@@ -720,6 +722,8 @@ class AgentReportView(discord.ui.View):
         row=1,
     )
     async def undo_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+        from utils.cv2 import CV2Embed
+
         if not self._is_authorized(interaction):
             await interaction.response.send_message(
                 f"{CROSS} Only the requester or a server administrator can undo these changes.",
@@ -762,7 +766,7 @@ class AgentReportView(discord.ui.View):
             timestamp=discord.utils.utcnow(),
         )
         rb_embed.set_footer(text=f"Rolled back by {interaction.user} • {ok_count} OK, {fail_count} failed")
-        await interaction.followup.send(embed=rb_embed)
+        await interaction.followup.send(view=CV2Embed.from_embed(rb_embed))
 
     @discord.ui.button(
         label="Export JSON",
@@ -877,3 +881,260 @@ class AgentReportView(discord.ui.View):
                 await self.message.edit(view=self)
             except Exception:
                 pass
+
+
+def _result_report_text(
+    response: AgentResponse,
+    *,
+    approved_by: Optional[Any] = None,
+) -> Tuple[str, int]:
+    """Build the full Markdown body for a native Components V2 execution report."""
+    mutating = [result for result in response.results if result.operation_id or result.verified]
+    read_only = [result for result in response.results if result not in mutating]
+    ok_count = len(mutating) if mutating else (len(response.results) or len(response.attachments))
+    fail_count = len(response.failed_steps)
+    skip_count = len(response.skipped_steps)
+    total = ok_count + fail_count + skip_count
+    if fail_count == 0 and skip_count == 0:
+        status = "✅ **Completed**"
+    elif ok_count > 0:
+        status = "⚠️ **Completed with issues**"
+    else:
+        status = "❌ **Execution failed**"
+    lines = [
+        f"> {status} · `{ok_count}/{max(total, 1)}` actions verified · `{_format_duration(response.elapsed_ms)}`",
+        f"> {_progress_bar(ok_count, total)}",
+    ]
+    if approved_by is not None:
+        lines.append(f"> {ZSAFE} Approved and executed by {getattr(approved_by, 'mention', str(approved_by))}")
+    if response.instruction:
+        lines.extend(("", f"**Instruction**\n{redact_secrets(response.instruction)}"))
+    summary = format_ai_output((response.text or "").strip())
+    if summary:
+        lines.extend(("", "**Summary**", summary))
+
+    if mutating:
+        lines.extend(("", f"**{TICK} Verified actions ({len(mutating)})**"))
+        for result in mutating:
+            action = _humanize_tool_name(result.tool_name)
+            reversible = f" · {REWIND_ALT1} reversible" if result.reversible and result.operation_id else ""
+            operation = f" · op `{result.operation_id}`" if result.operation_id else ""
+            lines.append(f"• {_tool_domain_emoji(result.tool_name)} **{action}** — {redact_secrets(result.summary)}{reversible}{operation}")
+    if read_only:
+        lines.extend(("", f"**{XYPHER_SEARCH} Read-only tools ({len(read_only)})**"))
+        for result in read_only:
+            lines.append(f"• **{_humanize_tool_name(result.tool_name)}** — {redact_secrets(result.summary)}")
+    mentions = collect_affected_mentions(mutating or response.results, limit=12)
+    if mentions:
+        lines.extend(("", f"**{XYPHERLINKS} Affected resources**", " · ".join(mentions)))
+    if response.failed_steps:
+        lines.extend(("", f"**{CROSS} Failed steps ({len(response.failed_steps)})**"))
+        for result in response.failed_steps:
+            lines.append(f"• **{_humanize_tool_name(result.tool_name)}** — {redact_secrets(result.error or result.summary or 'Unknown error')}")
+    if response.skipped_steps:
+        lines.extend(("", f"**{SKIP} Skipped steps ({len(response.skipped_steps)})**"))
+        for result in response.skipped_steps:
+            lines.append(f"• **{_humanize_tool_name(result.tool_name)}** — {redact_secrets(result.summary)}")
+    reversible_count = len(collect_reversible_operation_ids(response.results))
+    telemetry = [
+        f"{TICK} `{ok_count}` OK",
+        f"{CROSS} `{fail_count}` failed",
+        f"{TIME} `{_format_duration(response.elapsed_ms)}`",
+        f"Policy `{response.policy_used}`",
+        f"Undoable `{reversible_count}`",
+        f"Model `{_short_model_name(response.model_used)}`",
+        f"Turns `{max(1, response.iterations)}`",
+    ]
+    if response.tokens_used:
+        telemetry.append(f"Tokens `{response.tokens_used:,}`")
+    lines.extend(("", "**Execution details**", " · ".join(telemetry)))
+    if response.attachments:
+        lines.extend(("", f"**{ZROCKET} Files ({len(response.attachments)})**"))
+        for item in response.attachments[:10]:
+            lines.append(f"• `{item.filename}` · {item.size_bytes / 1024:.1f} KB" + (f" — {item.description}" if item.description else ""))
+        if len(response.attachments) > 10:
+            lines.append(f"…and {len(response.attachments) - 10} more file(s)")
+    return "\n".join(lines), (0x57F287 if fail_count == 0 and skip_count == 0 else (0xFEE75C if ok_count else 0xED4245))
+
+
+class AgentReportLayoutView(V2PagedOutputView):
+    """Components V2 agent report with retained audit, rollback, file, and rerun actions."""
+
+    def __init__(
+        self,
+        *,
+        response: AgentResponse,
+        requester_id: int,
+        on_undo: Optional[Callable[[discord.Interaction, List[str]], Awaitable[Tuple[int, int, List[str]]]]] = None,
+        on_rerun: Optional[Callable[[discord.Interaction, str], Awaitable[None]]] = None,
+        title_override: Optional[str] = None,
+        approved_by: Optional[Any] = None,
+        timeout: float = 600.0,
+    ):
+        self.response = response
+        self.on_undo = on_undo
+        self.on_rerun = on_rerun
+        self.reversible_op_ids = collect_reversible_operation_ids(response.results)
+        self.undone = False
+        text, accent_color = _result_report_text(response, approved_by=approved_by)
+        title = title_override or "🤖 Xypher AI Agent · Execution Report"
+        extra_actions: List[Tuple[str, discord.ButtonStyle, Optional[str], Callable[[discord.Interaction], Awaitable[None]]]] = []
+
+        async def _inspect(interaction: discord.Interaction) -> None:
+            from utils.cv2 import create_info_box
+
+            detail = build_steps_detail_text(response)
+            await interaction.response.send_message(
+                view=create_info_box("Execution audit", detail, timeout=180.0),
+                ephemeral=True,
+            )
+
+        async def _undo(interaction: discord.Interaction) -> None:
+            from utils.cv2 import create_error_box, create_success_box, create_warning_box
+
+            if not self._is_authorized(interaction):
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "Only the requester or a server administrator can undo these changes."),
+                    ephemeral=True,
+                )
+                return
+            if self.undone or self.on_undo is None:
+                await interaction.response.send_message(
+                    view=create_info_box("Already rolled back", "These changes have already been rolled back."),
+                    ephemeral=True,
+                )
+                return
+            button = self._buttons.get("extra_1")
+            if button is not None:
+                button.disabled = True
+                button.label = "Rolling back…"
+            await interaction.response.defer()
+            try:
+                ok_count, fail_count, details = await self.on_undo(interaction, list(self.reversible_op_ids))
+            except Exception as exc:
+                self.undone = False
+                if button is not None:
+                    button.disabled = False
+                    button.label = f"Undo ({len(self.reversible_op_ids)})"
+                await interaction.followup.send(
+                    view=create_error_box("Rollback failed", redact_secrets(str(exc))[:1200]),
+                    ephemeral=True,
+                )
+                return
+            self.undone = True
+            if button is not None:
+                button.label = "Rolled Back" if fail_count == 0 else "Partially Rolled Back"
+            if interaction.message:
+                try:
+                    await interaction.message.edit(view=self)
+                except (discord.NotFound, discord.HTTPException):
+                    pass
+            result_text = "\n".join(details[:12]) or f"Rolled back {ok_count} operation(s)."
+            result_view = (
+                create_success_box("Rollback complete", result_text)
+                if fail_count == 0
+                else create_warning_box("Partial rollback", result_text)
+            )
+            await interaction.followup.send(view=result_view, ephemeral=True)
+
+        async def _export_json(interaction: discord.Interaction) -> None:
+            from utils.cv2 import create_success_box, create_warning_box
+
+            if not self._is_authorized(interaction):
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "Only the requester or a server administrator can export this audit."),
+                    ephemeral=True,
+                )
+                return
+            payload = build_export_json_bytes(response)
+            file = discord.File(io.BytesIO(payload), filename=f"xypher_report_{response.request_id}.json")
+            await interaction.response.send_message(
+                view=create_success_box("Audit exported", f"Execution report `{response.request_id}` is attached."),
+                file=file,
+                ephemeral=True,
+            )
+
+        async def _rerun(interaction: discord.Interaction) -> None:
+            from utils.cv2 import create_warning_box
+
+            if not self._is_authorized(interaction):
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "Only the requester or a server administrator can re-run this instruction."),
+                    ephemeral=True,
+                )
+                return
+            if self.on_rerun is None:
+                await interaction.response.send_message(view=create_warning_box("Unavailable", "Re-run is not available."), ephemeral=True)
+                return
+            button = self._buttons.get(f"extra_{len(extra_actions) - 1}")
+            if button is not None:
+                button.disabled = True
+                button.label = "Starting…"
+            await interaction.response.defer()
+            if interaction.message:
+                try:
+                    await interaction.message.edit(view=self)
+                except (discord.NotFound, discord.HTTPException):
+                    pass
+            await self.on_rerun(interaction, response.instruction)
+
+        extra_actions.append(("Inspect Steps", discord.ButtonStyle.secondary, INDEX, _inspect))
+        if self.reversible_op_ids and on_undo is not None:
+            undo_label = f"Undo ({len(self.reversible_op_ids)})" if len(self.reversible_op_ids) > 1 else "Undo Change"
+            extra_actions.append((undo_label, discord.ButtonStyle.danger, REWIND_ALT1, _undo))
+        extra_actions.append(("Export JSON", discord.ButtonStyle.secondary, CODEBASE, _export_json))
+        if response.instruction and on_rerun is not None:
+            extra_actions.append(("Re-run", discord.ButtonStyle.primary, ZROCKET, _rerun))
+
+        footer = f"Req: {response.request_id} · Xypher AI V5 Agent report"
+        super().__init__(
+            title=title,
+            full_text=text,
+            requester_id=requester_id,
+            attachments=response.attachments,
+            accent_color=accent_color,
+            footer=footer,
+            extra_actions=extra_actions,
+            timeout=timeout,
+        )
+
+    def _is_authorized(self, interaction: discord.Interaction) -> bool:
+        user = interaction.user
+        if user.id == self.requester_id:
+            return True
+        guild = interaction.guild
+        if guild and getattr(guild, "owner_id", None) == user.id:
+            return True
+        perms = getattr(user, "guild_permissions", None)
+        return bool(perms and (perms.administrator or perms.manage_guild))
+
+
+def build_steps_detail_text(response: AgentResponse) -> str:
+    """Build Markdown audit detail for an ephemeral Components V2 view."""
+    if response.instruction:
+        prompt_preview = response.instruction if len(response.instruction) <= 1000 else response.instruction[:997] + "..."
+        lines = [f"**Instruction**\n> {redact_secrets(prompt_preview)}", ""]
+    else:
+        lines = []
+    steps: List[Tuple[str, ToolResult]] = (
+        [("OK", result) for result in response.results]
+        + [("FAIL", result) for result in response.failed_steps]
+        + [("SKIP", result) for result in response.skipped_steps]
+    )
+    for index, (state, result) in enumerate(steps, start=1):
+        icon = TICK if state == "OK" else (CROSS if state == "FAIL" else SKIP)
+        metadata = []
+        if result.operation_id:
+            metadata.append(f"op `{result.operation_id}`")
+        if result.verified:
+            metadata.append("verified")
+        if result.reversible:
+            metadata.append("reversible")
+        if result.target_ids:
+            metadata.append(f"ids `{','.join(str(value) for value in result.target_ids[:3])}`")
+        suffix = f" · {', '.join(metadata)}" if metadata else ""
+        detail = redact_secrets(result.error or result.summary or "")
+        lines.append(f"**{index}.** {icon} `{result.tool_name}`{suffix}\n{detail}")
+    if not steps:
+        lines.append("No tool steps were recorded.")
+    return "\n\n".join(lines)

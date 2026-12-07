@@ -15,14 +15,12 @@
  */
 
 import type { Metadata } from "next";
-import { Inter, Outfit } from "next/font/google";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/outfit/wght.css";
 import "./globals.css";
 
 import { Toaster } from "@/components/ui/sonner";
 import { AuthProvider } from "@/components/auth-provider";
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const outfit = Outfit({ subsets: ["latin"], variable: "--font-outfit" });
 
 const brandName = process.env.NEXT_PUBLIC_BRAND_NAME || "Xypher™";
 
@@ -37,7 +35,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${outfit.variable}`}>
+    <html lang="en">
       <body className="font-sans antialiased text-slate-200">
         <AuthProvider>
           {children}

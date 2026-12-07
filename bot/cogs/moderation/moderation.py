@@ -24,7 +24,7 @@ from utils.Tools import *
 from core import Cog, xypher, Context
 from discord.ext.commands import Converter
 from discord.ext import commands, tasks
-from discord.ui import Button, View
+from utils.cv2 import ConfirmationLayoutView, CV2Embed, create_error_box, create_info_box, create_processing_box, create_success_box, create_warning_box
 from typing import Union, Optional
 from utils import Paginator, DescriptionEmbedPaginator, FieldPagePaginator, TextPaginator
 from typing import Union, Optional
@@ -41,6 +41,21 @@ from discord.utils import utcnow
 
 time_regex = re.compile(r"(?:(\d{1,5})(h|s|m|d))+?")
 time_dict = {"h": 3600, "s": 1, "m": 60, "d": 86400}
+
+
+def _moderation_confirmation(embed, requester_id, on_confirm, on_cancel, *, timeout=30.0):
+    color = getattr(getattr(embed, "color", None), "value", None) or 0xFEE75C
+    footer = getattr(getattr(embed, "footer", None), "text", None)
+    return ConfirmationLayoutView(
+        title=getattr(embed, "title", None) or "Confirm moderation action",
+        message=getattr(embed, "description", None) or "Continue with this action?",
+        requester_id=requester_id,
+        on_confirm=on_confirm,
+        on_cancel=on_cancel,
+        accent_color=color,
+        timeout=timeout,
+        footer=footer,
+    )
 
 
 def convert(argument):
@@ -138,12 +153,6 @@ class Moderation(commands.Cog):
   @commands.cooldown(1, 15, commands.BucketType.channel)
   async def unlockall(self, ctx):
       if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-          button = Button(label="Confirm",
-                    style=discord.ButtonStyle.green,
-                    emoji=f"{TICK}>")
-          button1 = Button(label="Cancel",
-                     style=discord.ButtonStyle.red,
-                     emoji=ZWARNING)
           async def button_callback(interaction: discord.Interaction):
               a = 0
               if interaction.user == ctx.author:
@@ -151,8 +160,7 @@ class Moderation(commands.Cog):
                       embed1 = discord.Embed(
                      color=self.color,
                     description=f"Unlocking all channels in {ctx.guild.name} .")
-                      await interaction.response.edit_message(
-                       embed=embed1, view=None)
+                      await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                       for channel in interaction.guild.channels:
                           try:
                               await channel.set_permissions(
@@ -163,43 +171,30 @@ class Moderation(commands.Cog):
                               a += 1  
                           except Exception as e:
                               print(e)
-                      await interaction.channel.send(
-                              content=f"{TICK}> | Successfully Unlocked {a} Channels")   
+                      await interaction.channel.send(view=create_success_box("Moderation action complete", f"{TICK}> | Successfully Unlocked {a} Channels"))
                       return
                   else:
-                    await interaction.response.edit_message(
-                         content=
-                           f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage roles` permissions and try again.",
-                              embed=None,
-                                  view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage roles` permissions and try again."), embeds=[])
               else:
-                await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+                    ephemeral=True)
 
           async def button1_callback(interaction: discord.Interaction):   
               if interaction.user == ctx.author:  
                   embed2 = discord.Embed(
                      color=self.color,
                     description=f"Cancelled, I won't proceed with unlocking any channel.")
-                  await interaction.response.edit_message(
-                      embed=embed2, view=None)   
+                  await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
               else:
-                  await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+                  await interaction.response.send_message(
+                      view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+                      ephemeral=True)
           embed = discord.Embed(
                   color=self.color,
                  description=f'**Do you really want to unlock all channels in {ctx.guild.name}**')
-          view = View()
-          button.callback = button_callback
-          button1.callback = button1_callback
-          view.add_item(button)
-          view.add_item(button1)
-          embed.set_footer(text="Please click either 'Confirm' or 'Cancel' to proceed. You have 30 seconds to decide!")
-          await ctx.reply(embed=embed, view=view, mention_author=False,delete_after=30)     
+          view = _moderation_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+          await ctx.reply(view=view, mention_author=False,delete_after=30)
 
 
       else:
@@ -208,7 +203,7 @@ class Moderation(commands.Cog):
                 color=0xFF0000)
           embed5.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                        icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-          await ctx.send(embed=embed5, mention_author=False)  
+          await ctx.send(view=CV2Embed.from_embed(embed5), mention_author=False)
 
 
 
@@ -223,12 +218,6 @@ class Moderation(commands.Cog):
   @commands.cooldown(1, 15, commands.BucketType.channel)
   async def lockall(self, ctx):
       if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-          button = Button(label="Confirm",
-                    style=discord.ButtonStyle.green,
-                    emoji=f"{TICK}>")
-          button1 = Button(label="Cancel",
-                     style=discord.ButtonStyle.red,
-                     emoji=CROSS)
           async def button_callback(interaction: discord.Interaction):
               a = 0
               if interaction.user == ctx.author:
@@ -236,8 +225,7 @@ class Moderation(commands.Cog):
                       embed1 = discord.Embed(
                      color=self.color,
                     description=f"Locking all channels in {ctx.guild.name}...")
-                      await interaction.response.edit_message(
-                       embed=embed1, view=None)
+                      await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                       for channel in interaction.guild.channels:
                           try:
                               await channel.set_permissions(ctx.guild.default_role,
@@ -248,43 +236,30 @@ class Moderation(commands.Cog):
                               a += 1  
                           except Exception as e:
                               print(e)
-                      await interaction.channel.send(
-                              content=f"{TICK}>| Successfully locked {a} Channels")
+                      await interaction.channel.send(view=create_success_box("Moderation action complete", f"{TICK}>| Successfully locked {a} Channels"))
                       return
                   else:
-                    await interaction.response.edit_message(
-                         content=
-                           f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage roles` permissions and try again.",
-                              embed=None,
-                                  view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage roles` permissions and try again."), embeds=[])
               else:
-                await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+                    ephemeral=True)
 
           async def button1_callback(interaction: discord.Interaction):   
               if interaction.user == ctx.author:  
                   embed2 = discord.Embed(
                      color=self.color,
                     description=f"Cancelled, I won't proceed with locking any channel.")
-                  await interaction.response.edit_message(
-                      embed=embed2, view=None)   
+                  await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
               else:
-                  await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+                  await interaction.response.send_message(
+                      view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+                      ephemeral=True)
           embed = discord.Embed(
                   color=self.color,
                  description=f'**Do you really want to lock all channels in {ctx.guild.name}**')
-          view = View()
-          button.callback = button_callback
-          button1.callback = button1_callback
-          view.add_item(button)
-          view.add_item(button1)
-          embed.set_footer(text=f"Please click either 'Confirm' or 'Cancel' to proceed. You have 30 seconds to decide!")
-          await ctx.reply(embed=embed, view=view, mention_author=False,delete_after=30)     
+          view = _moderation_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+          await ctx.reply(view=view, mention_author=False,delete_after=30)
 
       else:
           denied = discord.Embed(title=f"{ZWARNING} Access Denied",
@@ -292,7 +267,7 @@ class Moderation(commands.Cog):
               color=0xFF0000)
           denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                      icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-          await ctx.send(embed=denied, mention_author=False)
+          await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
           
 
   @commands.hybrid_command(name="give",
@@ -318,7 +293,7 @@ class Moderation(commands.Cog):
         error.set_author(name="Error", icon_url=ctx.bot.user.display_avatar.url)
         error.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=error)
+        return await ctx.send(view=CV2Embed.from_embed(error))
 
     if ctx.author != ctx.guild.owner and ctx.author.top_role <= member.top_role:
         error = discord.Embed(
@@ -328,7 +303,7 @@ class Moderation(commands.Cog):
         error.set_author(name="Access Denied", icon_url=ctx.bot.user.display_avatar.url)
         error.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=error)
+        return await ctx.send(view=CV2Embed.from_embed(error))
 
     try:
         if role not in member.roles:
@@ -349,19 +324,19 @@ class Moderation(commands.Cog):
             success.set_author(name="Role Removed", icon_url=ctx.bot.user.display_avatar.url)
             success.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=success)
+        await ctx.send(view=CV2Embed.from_embed(success))
     except discord.Forbidden:
         error = discord.Embed(
             color=self.color,
             description=f"{ZWARNING} I don't have permission to manage roles for this user!"
         )
-        await ctx.send(embed=error)
+        await ctx.send(view=CV2Embed.from_embed(error))
     except Exception as e:
         error = discord.Embed(
             color=self.color,
             description=f"{ZWARNING} An unexpected error occurred: {str(e)}"
         )
-        await ctx.send(embed=error)
+        await ctx.send(view=CV2Embed.from_embed(error))
 
 
 
@@ -375,12 +350,6 @@ class Moderation(commands.Cog):
   @commands.cooldown(1, 15, commands.BucketType.channel)
   async def hideall(self, ctx):
       if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-          button = Button(label="Confirm",
-                    style=discord.ButtonStyle.green,
-                    emoji=f"{TICK}>")
-          button1 = Button(label="Cancel",
-                     style=discord.ButtonStyle.red,
-                     emoji=CROSS)
           async def button_callback(interaction: discord.Interaction):
               a = 0
               if interaction.user == ctx.author:
@@ -388,8 +357,7 @@ class Moderation(commands.Cog):
                       embed1 = discord.Embed(
                      color=self.color,
                     description=f"Hiding all channels in {ctx.guild.name} ...")
-                      await interaction.response.edit_message(
-                       embed=embed1, view=None)
+                      await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                       for channel in interaction.guild.channels:
                           try:
                               await channel.set_permissions(ctx.guild.default_role, view_channel=False,
@@ -397,43 +365,30 @@ class Moderation(commands.Cog):
                               a += 1  
                           except Exception as e:
                               print(e)
-                      await interaction.channel.send(
-                              content=f"{TICK}> | Successfully Hidden {a} Channel(s) .")
+                      await interaction.channel.send(view=create_success_box("Moderation action complete", f"{TICK}> | Successfully Hidden {a} Channel(s) ."))
                       return
                   else:
-                    await interaction.response.edit_message(
-                         content=
-                           f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage channels` permissions and try again.",
-                              embed=None,
-                                  view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage channels` permissions and try again."), embeds=[])
               else:
-                await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+                    ephemeral=True)
 
           async def button1_callback(interaction: discord.Interaction):   
               if interaction.user == ctx.author:  
                   embed2 = discord.Embed(
                      color=self.color,
                     description=f"Cancelled, I won't proceed with hiding any channel.")
-                  await interaction.response.edit_message(
-                      embed=embed2, view=None)   
+                  await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
               else:
-                  await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+                  await interaction.response.send_message(
+                      view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+                      ephemeral=True)
           embed = discord.Embed(
                   color=self.color,
                  description=f'**Do you really want to hide all channels in {ctx.guild.name}**')
-          view = View()
-          button.callback = button_callback
-          button1.callback = button1_callback
-          view.add_item(button)
-          view.add_item(button1)
-          embed.set_footer(text=f"Please click either 'Confirm' or 'Cancel' to proceed. You have 30 seconds to decide!")
-          await ctx.reply(embed=embed, view=view, mention_author=False,delete_after=30)
+          view = _moderation_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+          await ctx.reply(view=view, mention_author=False,delete_after=30)
 
       else:
           denied = discord.Embed(title=f"{ZWARNING} Access Denied",
@@ -441,7 +396,7 @@ class Moderation(commands.Cog):
               color=0xFF0000)
           denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                      icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-          await ctx.send(embed=denied, mention_author=False)
+          await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
   @commands.hybrid_command(name="unhideall", help="Unhides all the channels in the server.",
                     usage="unhideall")
@@ -453,12 +408,6 @@ class Moderation(commands.Cog):
   @commands.cooldown(1, 15, commands.BucketType.channel)
   async def unhideall(self, ctx):
       if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-          button = Button(label="Confirm",
-                    style=discord.ButtonStyle.green,
-                    emoji=f"{TICK}>")
-          button1 = Button(label="Cancel",
-                     style=discord.ButtonStyle.red,
-                     emoji=CROSS)
           async def button_callback(interaction: discord.Interaction):
               a = 0
               if interaction.user == ctx.author:
@@ -466,8 +415,7 @@ class Moderation(commands.Cog):
                       embed1 = discord.Embed(
                      color=self.color,
                     description=f"Unhiding all channels in {ctx.guild.name} .")
-                      await interaction.response.edit_message(
-                       embed=embed1, view=None)
+                      await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                       for channel in interaction.guild.channels:
                           try:
                               await channel.set_permissions(ctx.guild.default_role, view_channel=True,
@@ -475,43 +423,30 @@ class Moderation(commands.Cog):
                               a += 1  
                           except Exception as e:
                               print(e)
-                      await interaction.channel.send(
-                              content=f"{TICK}> | Successfully Unhidden {a} Channel(s) .")
+                      await interaction.channel.send(view=create_success_box("Moderation action complete", f"{TICK}> | Successfully Unhidden {a} Channel(s) ."))
                       return
                   else:
-                    await interaction.response.edit_message(
-                         content=
-                           f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage channels` permissions and try again.",
-                              embed=None,
-                                  view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage channels` permissions and try again."), embeds=[])
               else:
-                await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+                    ephemeral=True)
 
           async def button1_callback(interaction: discord.Interaction):   
               if interaction.user == ctx.author:  
                   embed2 = discord.Embed(
                      color=self.color,
                     description=f"Cancelled, I won't proceed with unhiding any channel.")
-                  await interaction.response.edit_message(
-                      embed=embed2, view=None)   
+                  await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
               else:
-                  await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+                  await interaction.response.send_message(
+                      view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+                      ephemeral=True)
           embed = discord.Embed(
                   color=self.color,
                  description=f'**Do you really want to unhide all channels in {ctx.guild.name}**')
-          view = View()
-          button.callback = button_callback
-          button1.callback = button1_callback
-          view.add_item(button)
-          view.add_item(button1)
-          embed.set_footer(text=f"Please click either 'Confirm' or 'Cancel' to proceed. You have 30 seconds to decide!")
-          await ctx.reply(embed=embed, view=view, mention_author=False,delete_after=30)     
+          view = _moderation_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+          await ctx.reply(view=view, mention_author=False,delete_after=30)
 
       else:
           denied = discord.Embed(title=f"{ZWARNING} Access Denied",
@@ -519,7 +454,7 @@ class Moderation(commands.Cog):
               color=0xFF0000)
           denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                      icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-          await ctx.send(embed=denied, mention_author=False)
+          await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
 
 
@@ -536,10 +471,7 @@ class Moderation(commands.Cog):
   @commands.guild_only()
   async def _prefix(self, ctx: commands.Context, prefix: str):
       if not prefix:
-          await ctx.reply(embed=discord.Embed(title=f"{CROSS} Error",
-                description="Prefix cannot be empty. Please provide a valid prefix.",
-                color=self.color
-            ))
+          await ctx.reply(view=create_error_box("Prefix cannot be empty", "Please provide a valid prefix."))
           return
           
       data = await getConfig(ctx.guild.id)
@@ -550,14 +482,14 @@ class Moderation(commands.Cog):
                 description=f"Changed Prefix For this guild to `{prefix}`\n\nNew Prefix for **{ctx.guild.name}** is : `{prefix}`\nUse `{prefix}help` For More.",
                 color=self.color
                              )
-          await ctx.reply(embed=embed1)
+          await ctx.reply(view=CV2Embed.from_embed(embed1))
       else:
           denied = discord.Embed(title=f"{ZWARNING} Access Denied",
               description="Your role should be above my top role.",
               color=0xFF0000)
           denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                      icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-          await ctx.send(embed=denied, mention_author=False)
+          await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
         
 
 
@@ -575,7 +507,7 @@ class Moderation(commands.Cog):
         error.set_author(name="Error", icon_url=ctx.bot.user.display_avatar.url)
         error.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=error)
+        return await ctx.send(view=CV2Embed.from_embed(error))
 
 
     try:
@@ -588,21 +520,21 @@ class Moderation(commands.Cog):
         success.set_author(name="Success", icon_url=ctx.bot.user.display_avatar.url)
         success.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=success)
+        await ctx.send(view=CV2Embed.from_embed(success))
     except discord.Forbidden:
         error = discord.Embed(
             color=self.color,
             description="I don't have permission to clone channels!"
         )
         error.set_author(name="Error", icon_url=ctx.bot.user.display_avatar.url)
-        await ctx.send(embed=error)
+        await ctx.send(view=CV2Embed.from_embed(error))
     except Exception as e:
         error = discord.Embed(
             color=self.color,
             description=f"An error occurred while trying to clone the channel: {str(e)}"
         )
         error.set_author(name="Error", icon_url=ctx.bot.user.display_avatar.url)
-        await ctx.send(embed=error)
+        await ctx.send(view=CV2Embed.from_embed(error))
         
 
   @commands.hybrid_command(name="nick",
@@ -624,7 +556,7 @@ class Moderation(commands.Cog):
         error.set_author(name="Error", icon_url=ctx.bot.user.display_avatar.url)
         error.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=error)
+        return await ctx.send(view=CV2Embed.from_embed(error))
 
     
     if member.top_role >= ctx.guild.me.top_role:
@@ -635,7 +567,7 @@ class Moderation(commands.Cog):
         error.set_author(name="Error", icon_url=ctx.bot.user.display_avatar.url)
         error.set_footer(text=f"Requested by {ctx.author}",
             icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=error)
+        return await ctx.send(view=CV2Embed.from_embed(error))
 
     
     if ctx.author != ctx.guild.owner and ctx.author.top_role <= member.top_role:
@@ -646,7 +578,7 @@ class Moderation(commands.Cog):
         error.set_author(name="Access Denied", icon_url=ctx.bot.user.display_avatar.url)
         error.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=error)
+        return await ctx.send(view=CV2Embed.from_embed(error))
 
     try:
         await member.edit(nick=name)
@@ -666,19 +598,19 @@ class Moderation(commands.Cog):
             success.set_author(name="Nickname Cleared", icon_url=ctx.bot.user.display_avatar.url)
             success.set_footer(text=f"Requested by {ctx.author}",
                 icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=success)
+        await ctx.send(view=CV2Embed.from_embed(success))
     except discord.Forbidden:
         error = discord.Embed(
             color=self.color,
             description=f"{ZWARNING} | I don't have permission to manage this user's nickname!"
         )
-        await ctx.send(embed=error)
+        await ctx.send(view=CV2Embed.from_embed(error))
     except Exception as e:
         error = discord.Embed(
             color=self.color,
             description=f"{ZWARNING} | An error occurred while trying to change the nickname: {str(e)}"
         )
-        await ctx.send(embed=error)
+        await ctx.send(view=CV2Embed.from_embed(error))
         
 
   @commands.hybrid_command(name="nuke", help="Nukes a channel", usage="nuke")
@@ -688,12 +620,6 @@ class Moderation(commands.Cog):
   @commands.cooldown(1, 7, commands.BucketType.user)
   @commands.has_permissions(manage_channels=True)
   async def _nuke(self, ctx: commands.Context):
-    button = Button(label="Confirm",
-                    style=discord.ButtonStyle.green,
-                    emoji=f"{TICK}>")
-    button1 = Button(label="Cancel",
-                     style=discord.ButtonStyle.red,
-                     emoji=CROSS)
 
     async def button_callback(interaction: discord.Interaction):
       if interaction.user == ctx.author:
@@ -709,39 +635,27 @@ class Moderation(commands.Cog):
           embed.set_author(name="Channel Nuked", icon_url=ctx.bot.user.display_avatar.url)
           embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-          await newchannel.send(embed=embed)
+          await newchannel.send(view=CV2Embed.from_embed(embed))
         else:
-          await interaction.response.edit_message(
-            content=
-            f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage channel` permissions and try again.",
-            embed=None,
-            view=None)
+          await interaction.response.edit_message(view=create_error_box("Missing permissions", f"{ZWARNING} | It seems I'm missing the necessary permissions. Please grant me the `manage channel` permissions and try again."), embeds=[])
       else:
-        await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+        await interaction.response.send_message(
+            view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+            ephemeral=True)
 
     async def button1_callback(interaction: discord.Interaction):
       if interaction.user == ctx.author:
-        await interaction.response.edit_message(
-          content="Cancelled, I won't proceed with nuking channel.", embed=None, view=None)
+        await interaction.response.edit_message(view=create_warning_box("Cancelled", "Cancelled, I won't proceed with nuking channel."), embeds=[])
       else:
-        await interaction.response.send_message("Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+        await interaction.response.send_message(
+            view=create_warning_box("Not allowed", "Oops! It looks like that message isn't from you. You need to run the command yourself to interact with it."),
+            ephemeral=True)
 
     embed = discord.Embed(
       color=self.color, description='**Do you really want to nuke the channel?**')
 
-    view = View()
-    button.callback = button_callback
-    button1.callback = button1_callback
-    view.add_item(button)
-    view.add_item(button1)
-    embed.set_footer(text="Please click either 'Confirm' or 'Cancel' to proceed. You have 30 seconds to decide!")
-    await ctx.reply(embed=embed, view=view, mention_author=False,delete_after=30)
+    view = _moderation_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+    await ctx.reply(view=view, mention_author=False,delete_after=30)
 
 
 
@@ -760,11 +674,10 @@ class Moderation(commands.Cog):
       embed.set_author(name="Error", icon_url=ctx.bot.user.display_avatar.url)
       embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-      return await ctx.send(embed=embed)
+      return await ctx.send(view=CV2Embed.from_embed(embed))
     if seconds == 0:
       await ctx.channel.edit(slowmode_delay=seconds)
-      await ctx.send(embed=discord.Embed(
-        title="Slowmode", description="Slowmode is disabled", color=self.color))
+      await ctx.send(view=create_info_box("Slowmode", "Slowmode is disabled", accent_color=self.color))
     else:
       await ctx.channel.edit(slowmode_delay=seconds)
       embed=discord.Embed(description="Successfully Set slowmode to **`%s`**" % (seconds),
@@ -772,7 +685,7 @@ class Moderation(commands.Cog):
       embed.set_author(name="Slowmode Activated", icon_url=ctx.bot.user.display_avatar.url)
       embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-      await ctx.send(embed=embed)
+      await ctx.send(view=CV2Embed.from_embed(embed))
       
 
   @commands.hybrid_command(name="unslowmode",
@@ -790,7 +703,7 @@ class Moderation(commands.Cog):
     embed.set_author(name="Unslowmode", icon_url=ctx.bot.user.display_avatar.url)
     embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-    await ctx.send(embed=embed)
+    await ctx.send(view=CV2Embed.from_embed(embed))
 
 
 
@@ -883,7 +796,7 @@ class Moderation(commands.Cog):
             text=f"Requested by {ctx.author}",
             icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url
         )
-        return await ctx.send(embed=error_embed)
+        return await ctx.send(view=CV2Embed.from_embed(error_embed))
 
     
     if ctx.author != ctx.guild.owner and ctx.author.top_role.position <= role.position:
@@ -896,7 +809,7 @@ class Moderation(commands.Cog):
             text=f"Requested by {ctx.author}",
             icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url
         )
-        return await ctx.send(embed=error_embed)
+        return await ctx.send(view=CV2Embed.from_embed(error_embed))
 
     
     if icon is None:
@@ -920,7 +833,7 @@ class Moderation(commands.Cog):
                     text=f"Requested by {ctx.author}",
                     icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url
                 )
-                return await ctx.send(embed=success_embed)
+                return await ctx.send(view=CV2Embed.from_embed(success_embed))
             except Exception as e:
                 print(e)
                 return await ctx.reply("Failed to change the icon of the role.")
@@ -935,7 +848,7 @@ class Moderation(commands.Cog):
                 text=f"Requested by {ctx.author}",
                 icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url
             )
-            return await ctx.reply(embed=removal_embed, mention_author=False)
+            return await ctx.reply(view=CV2Embed.from_embed(removal_embed), mention_author=False)
 
     
     if isinstance(icon, discord.Emoji) or isinstance(icon, discord.PartialEmoji):
@@ -953,7 +866,7 @@ class Moderation(commands.Cog):
                 text=f"Requested by {ctx.author}",
                 icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url
             )
-            return await ctx.reply(embed=success_embed, mention_author=False)
+            return await ctx.reply(view=CV2Embed.from_embed(success_embed), mention_author=False)
         except Exception as e:
             print(e)
             return await ctx.reply("Failed to change the icon of the role.")
@@ -970,7 +883,7 @@ class Moderation(commands.Cog):
                 description=f"{TICK}>| Successfully changed the icon for {role.mention}.",
                 color=self.color
             )
-            return await ctx.reply(embed=success_embed, mention_author=False)
+            return await ctx.reply(view=CV2Embed.from_embed(success_embed), mention_author=False)
         except Exception as e:
             print(e)
             return await ctx.reply("An error occurred while changing the icon for the role.")
@@ -989,58 +902,39 @@ class Moderation(commands.Cog):
   @commands.guild_only()
   @commands.has_permissions(ban_members=True)
   async def unbanall(self, ctx):
-    button = Button(label="Confirm",
-                    style=discord.ButtonStyle.green,
-                    emoji=f"{TICK}>")
-    button1 = Button(label="Cancel",
-                     style=discord.ButtonStyle.red,
-                     emoji=CROSS)
 
     async def button_callback(interaction: discord.Interaction):
       a = 0
       if interaction.user == ctx.author:
         if interaction.guild.me.guild_permissions.ban_members:
-          await interaction.response.edit_message(
-            content="Unbanning All Banned Members...", embed=None, view=None)
+          await interaction.response.edit_message(view=create_processing_box("Unbanning members", "Unbanning All Banned Members..."), embeds=[])
           async for idk in interaction.guild.bans(limit=None):
             await interaction.guild.unban(
               user=idk.user,
               reason="Unbanall Command Executed By: {}".format(ctx.author))
             a += 1
-          await interaction.channel.send(
-            content=f"{TICK}> Successfully Unbanned {a} Members")
+          await interaction.channel.send(view=create_success_box("Moderation action complete", f"{TICK}> Successfully Unbanned {a} Members"))
         else:
-          await interaction.response.edit_message(
-            content=
-            "I am missing `ban members` in this Guil.",
-            embed=None,
-            view=None)
+          await interaction.response.edit_message(view=create_error_box("Missing permissions", "I am missing `ban members` in this Guil."), embeds=[])
       else:
-        await interaction.response.send_message("Uh oh! That message doesn't belong to you.\nYou must run this command to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+        await interaction.response.send_message(
+            view=create_warning_box("Not allowed", "Uh oh! That message doesn't belong to you.\nYou must run this command to interact with it."),
+            ephemeral=True)
 
     async def button1_callback(interaction: discord.Interaction):
       if interaction.user == ctx.author:
-        await interaction.response.edit_message(
-          content="Cancelled, I will Not unban anyone.", embed=None, view=None)
+        await interaction.response.edit_message(view=create_warning_box("Cancelled", "Cancelled, I will Not unban anyone."), embeds=[])
       else:
-        await interaction.response.send_message("Uh oh! That message doesn't belong to you.\nYou must run this command to interact with it.",
-                                                embed=None,
-                                                view=None,
-                                                ephemeral=True)
+        await interaction.response.send_message(
+            view=create_warning_box("Not allowed", "Uh oh! That message doesn't belong to you.\nYou must run this command to interact with it."),
+            ephemeral=True)
 
     embed = discord.Embed(
       color=self.color,
       description='**Are you sure you want to unban all members in this guild?**')
 
-    view = View()
-    button.callback = button_callback
-    button1.callback = button1_callback
-    view.add_item(button)
-    view.add_item(button1)
-    await ctx.reply(embed=embed, view=view, mention_author=False)
+    view = _moderation_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+    await ctx.reply(view=view, mention_author=False)
   
   @commands.hybrid_command(name="audit",
                            help="See recents audit log action in the server .")
@@ -1071,5 +965,5 @@ Reason: `{entry.reason}`\n\n''')
                           description=f">>> {str}",
                           color=0xFF0000)
     embed.set_footer(text=f"Audit Log Actions For {ctx.guild.name}")
-    await ctx.reply(embed=embed, mention_author=False)
+    await ctx.reply(view=CV2Embed.from_embed(embed), mention_author=False)
       

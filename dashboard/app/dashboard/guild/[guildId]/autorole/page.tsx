@@ -26,7 +26,8 @@ const AutoRoleForm = dynamic(() => import("@/components/dashboard/autorole-form"
   loading: () => <div className="h-96 w-full animate-pulse bg-slate-800/20 rounded-3xl" />
 });
 
-export default async function AutoRolePage({ params }: { params: { guildId: string } }) {
+export default async function AutoRolePage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const [config, roles] = await Promise.all([
     api.getAutoRole(params.guildId),
     api.getRoles(params.guildId)

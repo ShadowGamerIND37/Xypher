@@ -13,6 +13,7 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
+from utils.cv2 import CV2Embed
 from utils.emoji import TICK
 from discord.ext import commands
 
@@ -43,7 +44,7 @@ class Lock(commands.Cog):
             )
             #embed.set_author(name=f"{c", icon_url="")
             embed.set_footer(text=f"Requested by {ctx.author}", icon_url=ctx.author.avatar.url)
-            await ctx.send(embed=embed)
+            await ctx.send(view=CV2Embed.from_embed(embed))
             return
 
         # Lock the channel by updating permissions for the @everyone role
@@ -60,7 +61,7 @@ class Lock(commands.Cog):
         #embed.set_thumbnail(url=ctx.author.display_avatar.url)
         
         # Send the final message
-        await ctx.send(embed=embed)
+        await ctx.send(view=CV2Embed.from_embed(embed))
 
 # Standard setup function to load the cog
 async def setup(bot):

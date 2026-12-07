@@ -27,7 +27,8 @@ const LoggingForm = dynamic(() => import("@/components/dashboard/logging-form").
   loading: () => <div className="h-96 w-full animate-pulse bg-slate-800/20 rounded-[40px]" />
 });
 
-export default async function LoggingPage({ params }: { params: { guildId: string } }) {
+export default async function LoggingPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const [loggingData, channelsData] = await Promise.all([
     api.getLogging(params.guildId),
     api.getChannels(params.guildId)

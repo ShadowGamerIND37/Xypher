@@ -23,7 +23,8 @@ const AutomodForm = dynamic(() => import("@/components/dashboard/automod-form").
   loading: () => <div className="h-96 w-full animate-pulse bg-slate-800/20 rounded-3xl" />
 });
 
-export default async function AutomodPage({ params }: { params: { guildId: string } }) {
+export default async function AutomodPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const config = await api.getAutomod(params.guildId);
 
   if (!config) return null;

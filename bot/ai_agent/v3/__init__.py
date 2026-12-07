@@ -6,6 +6,7 @@
 from .orchestrator import XypherV3Orchestrator
 from .progress import (
     DiscordProgressTracker,
+    ProjectDeliveryLayoutView,
     ProjectDeliveryView,
     V3CodeActionView,
     V3PaginatedEmbedView,
@@ -17,6 +18,7 @@ __all__ = [
     "XypherV3Orchestrator",
     "DiscordProgressTracker",
     "ProjectDeliveryView",
+    "ProjectDeliveryLayoutView",
     "V3CodeActionView",
     "V3PaginatedEmbedView",
     "attachments_to_discord_files",

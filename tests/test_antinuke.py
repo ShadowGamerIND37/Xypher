@@ -79,6 +79,10 @@ async def test_shared_antinuke_and_block_connections_are_reused_and_closed(tmp_p
     await access.close()
     assert access._db is None
     assert access._block_db is None
+    # aiosqlite signals its worker thread to stop while resolving close(); wait
+    # for the worker to finish before asserting its final liveness state.
+    await asyncio.to_thread(antinuke_thread.join, 1)
+    await asyncio.to_thread(block_thread.join, 1)
     assert not antinuke_thread.is_alive()
     assert not block_thread.is_alive()
 
@@ -273,11 +277,16 @@ async def test_antinuke_alert_delivery_uses_configured_destinations():
     access.get_antinuke_alert_settings.assert_awaited_once_with(guild.id)
     channel.send.assert_awaited_once()
     owner.send.assert_awaited_once()
-    embed = channel.send.await_args.kwargs["embed"]
-    assert embed.title == "Antinuke Alert · Alert Test Guild"
-    assert embed.fields[0].value == "Anti Links"
-    assert "<@8351>" in embed.fields[1].value
-    assert embed.fields[3].value == "[View message](https://discord.com/channels/8348/8353/8352) in <#8353> (`8352`)"
+    import discord
+
+    view = channel.send.await_args.kwargs["view"]
+    assert isinstance(view, discord.ui.LayoutView)
+    assert view.has_components_v2() is True
+    text = "\n".join(item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay))
+    assert "Antinuke Alert · Alert Test Guild" in text
+    assert "Anti Links" in text
+    assert "<@8351>" in text
+    assert "[View message](https://discord.com/channels/8348/8353/8352) in <#8353> (`8352`)" in text
 
 
 @pytest.mark.asyncio

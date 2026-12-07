@@ -29,7 +29,8 @@ import {
   Activity
 } from "lucide-react";
 
-export default function GuildOverviewPage({ params }: { params: { guildId: string } }) {
+export default async function GuildOverviewPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const modules = [
     { title: "Auto Moderation", desc: "Anti-spam, bad words, and links protection.", icon: ShieldCheck, status: "Active" },
     { title: "Ticket System", desc: "Helpdesk for user support and inquiries.", icon: Ticket, status: "Configured" },

@@ -13,6 +13,7 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
+from utils.cv2 import CV2Embed
 from utils.emoji import DELETE, TICK
 from discord.ext import commands
 from discord import ui
@@ -150,7 +151,7 @@ class Warn(commands.Cog):
             embed.timestamp = discord.utils.utcnow()
 
            # view = WarnView(user=user, author=ctx.author)
-            message = await ctx.send(embed=embed)
+            message = await ctx.send(view=CV2Embed.from_embed(embed))
           #  view.message = message
         except Exception as e:
             await ctx.send(f"An error occurred: {str(e)}")
@@ -175,7 +176,7 @@ class Warn(commands.Cog):
             embed.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
             embed.timestamp = discord.utils.utcnow()
 
-            await ctx.send(embed=embed)
+            await ctx.send(view=CV2Embed.from_embed(embed))
         except Exception as e:
             await ctx.send(f"An error occurred: {str(e)}")
             print(f"Error during clearwarns command: {e}")

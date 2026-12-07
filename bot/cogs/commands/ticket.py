@@ -15,7 +15,7 @@
 # cogs/commands/ticket.py
 
 import discord
-from utils.emoji import CROSS, DELETE_ALT1, HANDSHAKE, LOCK, TICK, UNLOCK, ZBAN, ZMODULE, ZWRENCH
+from utils.emoji import CAST, CODEBASE, CROSS, DELETE_ALT1, HANDSHAKE, ICONLOAD, INFO, LOCK, TICK, TICKET, UNLOCK, ZBAN, ZMODULE, ZPLUS, ZSETTINGS, ZWRENCH
 from discord import app_commands
 from discord.ext import commands
 import sqlite3
@@ -25,6 +25,7 @@ import io
 import os
 import re
 from utils.config import *
+from utils.cv2 import CV2Embed, add_action_rows, create_container, create_error_box, create_info_box, create_success_box, create_warning_box
 
 # --- Configurable Variables ---
 EMBED_COLOR = 0xFF0000
@@ -33,8 +34,8 @@ TICKET_CHANNEL_IMAGE_URL = "https://cdn.discordapp.com/attachments/1403014653214
 # --- Emoji Variables ---
 SUCCESS_EMOJI = TICK
 ERROR_EMOJI = CROSS
-LOCK_EMOJI = f"{UNLOCK} "
-UNLOCK_EMOJI = LOCK
+LOCK_EMOJI = LOCK
+UNLOCK_EMOJI = UNLOCK
 CLAIM_EMOJI = HANDSHAKE
 CLOSE_EMOJI = ZBAN
 DELETE_EMOJI = DELETE_ALT1
@@ -86,7 +87,7 @@ async def log_ticket_action(db, guild, user, action, details):
     if log_channel := await get_or_create_log_channel(db, guild):
         embed = discord.Embed(title=f"Ticket Action: {action}", color=EMBED_COLOR, timestamp=datetime.now())
         embed.add_field(name="Action By", value=user.mention).add_field(name="Details", value=details, inline=False)
-        try: await log_channel.send(embed=embed)
+        try: await log_channel.send(view=CV2Embed.from_embed(embed))
         except: pass
 
 async def get_or_create_closed_category(db, guild):
@@ -100,119 +101,213 @@ async def get_or_create_closed_category(db, guild):
     except: return None
 
 # --- Setup Views ---
-class EmbedEditorView(discord.ui.View):
+class EmbedEditorView(discord.ui.LayoutView):
     def __init__(self, cog, ctx, panel_channel, panel_type):
         super().__init__(timeout=600)
         self.cog, self.ctx, self.panel_channel, self.panel_type = cog, ctx, panel_channel, panel_type
         self.message = None
-        self.embed_data = {"title": "Support Tickets", "description": "Click a button or select an option below to create a ticket.", "color": EMBED_COLOR}
+        self.embed_data = {
+            "title": "Support Tickets",
+            "description": "Click a button or select an option below to create a ticket.",
+            "color": EMBED_COLOR,
+        }
+        self._rebuild_layout()
 
-    def _create_preview_embed(self):
-        embed = discord.Embed.from_dict(self.embed_data)
-        if img_url := self.embed_data.get("image", {}).get("url"): embed.set_image(url=img_url)
-        if thumb_url := self.embed_data.get("thumbnail", {}).get("url"): embed.set_thumbnail(url=thumb_url)
-        return embed
+    def _rebuild_layout(self):
+        self.clear_items()
+        title = self.embed_data.get("title", "Support Tickets")[:256]
+        description = self.embed_data.get("description", "")[:4000]
+        parts = [
+            discord.ui.TextDisplay(f"## {TICKET} Ticket Panel Setup"),
+            discord.ui.Separator(visible=True),
+            discord.ui.TextDisplay(f"**{title}**\n{description}"),
+        ]
+        if thumbnail_url := self.embed_data.get("thumbnail", {}).get("url"):
+            parts.append(
+                discord.ui.Section(
+                    discord.ui.TextDisplay("Panel thumbnail"),
+                    accessory=discord.ui.Thumbnail(thumbnail_url),
+                )
+            )
+        if image_url := self.embed_data.get("image", {}).get("url"):
+            parts.append(discord.ui.MediaGallery(discord.MediaGalleryItem(image_url)))
+
+        controls = [
+            discord.ui.Button(label="Title", style=discord.ButtonStyle.success, emoji=CODEBASE, custom_id=f"ticket_setup:{self.ctx.author.id}:title"),
+            discord.ui.Button(label="Description", style=discord.ButtonStyle.success, emoji=INFO, custom_id=f"ticket_setup:{self.ctx.author.id}:description"),
+            discord.ui.Button(label="Image URL", style=discord.ButtonStyle.primary, emoji=CAST, custom_id=f"ticket_setup:{self.ctx.author.id}:image"),
+            discord.ui.Button(label="Thumbnail URL", style=discord.ButtonStyle.primary, emoji=ICONLOAD, custom_id=f"ticket_setup:{self.ctx.author.id}:thumbnail"),
+            discord.ui.Button(label="Submit & Continue", style=discord.ButtonStyle.success, emoji=TICK, custom_id=f"ticket_setup:{self.ctx.author.id}:submit"),
+        ]
+        controls[0].callback = self.edit_title
+        controls[1].callback = self.edit_desc
+        controls[2].callback = self.edit_image
+        controls[3].callback = self.edit_thumb
+        controls[4].callback = self.submit
+
+        container = create_container(*parts, accent_color=EMBED_COLOR)
+        add_action_rows(container, controls)
+        self.add_item(container)
+        self.container = container
 
     async def start(self, interaction):
-        await interaction.response.send_message("Use the buttons to customize the panel embed.", embed=self._create_preview_embed(), view=self, ephemeral=True)
+        await interaction.response.send_message(view=self, ephemeral=True)
         self.message = await interaction.original_response()
 
     async def _prompt(self, inter, prompt):
-        await inter.response.send_message(prompt, ephemeral=True)
+        await inter.response.send_message(view=create_info_box("Ticket panel setup", prompt), ephemeral=True)
         try:
-            msg = await self.cog.bot.wait_for("message", check=lambda m: m.author.id == self.ctx.author.id and m.channel.id == self.ctx.channel.id, timeout=120)
-            try: await msg.delete()
-            except: pass
+            msg = await self.cog.bot.wait_for(
+                "message",
+                check=lambda m: m.author.id == self.ctx.author.id and m.channel.id == self.ctx.channel.id,
+                timeout=120,
+            )
+            try:
+                await msg.delete()
+            except discord.HTTPException:
+                pass
             return msg.content
-        except: return None
+        except asyncio.TimeoutError:
+            return None
 
-    @discord.ui.button(label="Title", style=discord.ButtonStyle.green, row=0)
-    async def edit_title(self, inter, button):
-        if title := await self._prompt(inter, "Enter new title:"):
+    async def edit_title(self, inter):
+        if title := await self._prompt(inter, "Enter new title (up to 256 characters):"):
+            if len(title) > 256:
+                return await inter.followup.send(
+                    view=create_warning_box("Title too long", "Ticket panel titles must be 256 characters or fewer."),
+                    ephemeral=True,
+                )
             self.embed_data["title"] = title
-            await self.message.edit(embed=self._create_preview_embed())
+            self._rebuild_layout()
+            await self.message.edit(view=self)
 
-    @discord.ui.button(label="Description", style=discord.ButtonStyle.green, row=0)
-    async def edit_desc(self, inter, button):
+    async def edit_desc(self, inter):
         if desc := await self._prompt(inter, "Enter new description:"):
             from utils.premium_db import get_limit
             from utils.premium_tasks import build_perk_limit_embed
             max_chars = await get_limit(self.ctx.guild.id, "ticket_panel_chars")
             if len(desc) > max_chars:
-                await inter.followup.send(
-                    embed=build_perk_limit_embed("Ticket Panel Description Length", "2,000 chars", "4,000 chars"),
+                return await inter.followup.send(
+                    view=CV2Embed.from_embed(
+                        build_perk_limit_embed("Ticket Panel Description Length", "2,000 chars", "4,000 chars")
+                    ),
                     ephemeral=True,
                 )
-                return
             self.embed_data["description"] = desc
-            await self.message.edit(embed=self._create_preview_embed())
-    
-    @discord.ui.button(label="Image URL", style=discord.ButtonStyle.blurple, row=1)
-    async def edit_image(self, inter, button):
+            self._rebuild_layout()
+            await self.message.edit(view=self)
+
+    async def edit_image(self, inter):
         if url := await self._prompt(inter, "Enter image URL (`none` to remove):"):
-            self.embed_data["image"] = {"url": url} if url.lower() != 'none' else {}
-            await self.message.edit(embed=self._create_preview_embed())
+            self.embed_data["image"] = {"url": url} if url.lower() != "none" else {}
+            self._rebuild_layout()
+            await self.message.edit(view=self)
 
-    @discord.ui.button(label="Thumbnail URL", style=discord.ButtonStyle.blurple, row=1)
-    async def edit_thumb(self, inter, button):
+    async def edit_thumb(self, inter):
         if url := await self._prompt(inter, "Enter thumbnail URL (`none` to remove):"):
-            self.embed_data["thumbnail"] = {"url": url} if url.lower() != 'none' else {}
-            await self.message.edit(embed=self._create_preview_embed())
+            self.embed_data["thumbnail"] = {"url": url} if url.lower() != "none" else {}
+            self._rebuild_layout()
+            await self.message.edit(view=self)
 
-    @discord.ui.button(label="Submit & Continue", style=discord.ButtonStyle.primary, row=2)
-    async def submit(self, inter, button):
+    async def submit(self, inter):
         await inter.response.defer()
-        for item in self.children: item.disabled = True
-        try: await self.message.edit(view=self)
-        except: pass
-        self.cog.db.execute("INSERT INTO guild_configs (guild_id, panel_channel_id, panel_type, embed_title, embed_description, embed_color, embed_image_url, embed_thumbnail_url) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id) DO UPDATE SET panel_channel_id=excluded.panel_channel_id, panel_type=excluded.panel_type, embed_title=excluded.embed_title, embed_description=excluded.embed_description, embed_color=excluded.embed_color, embed_image_url=excluded.embed_image_url, embed_thumbnail_url=excluded.embed_thumbnail_url", (self.ctx.guild.id, self.panel_channel.id, self.panel_type, self.embed_data["title"], self.embed_data["description"], self.embed_data["color"], self.embed_data.get("image",{}).get("url"), self.embed_data.get("thumbnail",{}).get("url")))
+        for item in self.walk_children():
+            if isinstance(item, discord.ui.Button):
+                item.disabled = True
+        try:
+            await self.message.edit(view=self)
+        except discord.HTTPException:
+            pass
+        self.cog.db.execute(
+            "INSERT INTO guild_configs (guild_id, panel_channel_id, panel_type, embed_title, embed_description, embed_color, embed_image_url, embed_thumbnail_url) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id) DO UPDATE SET panel_channel_id=excluded.panel_channel_id, panel_type=excluded.panel_type, embed_title=excluded.embed_title, embed_description=excluded.embed_description, embed_color=excluded.embed_color, embed_image_url=excluded.embed_image_url, embed_thumbnail_url=excluded.embed_thumbnail_url",
+            (
+                self.ctx.guild.id,
+                self.panel_channel.id,
+                self.panel_type,
+                self.embed_data["title"],
+                self.embed_data["description"],
+                self.embed_data["color"],
+                self.embed_data.get("image", {}).get("url"),
+                self.embed_data.get("thumbnail", {}).get("url"),
+            ),
+        )
         await CategoryConfigView(self.cog, self.ctx).start(inter)
         self.stop()
 
-class CategoryConfigView(discord.ui.View):
+
+class CategoryConfigView(discord.ui.LayoutView):
     def __init__(self, cog, ctx):
         super().__init__(timeout=900)
         self.cog, self.ctx, self.message, self.categories = cog, ctx, None, []
-        self._setup_buttons()
+        self._rebuild_layout()
 
-    def _setup_buttons(self):
-        panel_type = self.cog.db.fetchone("SELECT panel_type FROM guild_configs WHERE guild_id=?", (self.ctx.guild.id,))['panel_type']
-        self.add_item(discord.ui.Button(label=f"Add Category", style=discord.ButtonStyle.success, custom_id="add_cat"))
-        self.remove_select = discord.ui.Select(placeholder="Select a category to remove...", custom_id="remove_cat")
-        self.add_item(self.remove_select)
-        self.add_item(discord.ui.Button(label="Finish Setup", style=discord.ButtonStyle.primary, custom_id="finish_setup", row=2))
+    def _rebuild_layout(self):
+        self.clear_items()
+        options = [
+            discord.SelectOption(label=category["name"][:100], value=str(index), emoji=category.get("emoji") or TICKET)
+            for index, category in enumerate(self.categories)
+        ] or [discord.SelectOption(label="No categories to remove", value="placeholder")]
+        self.add_button = discord.ui.Button(
+            label="Add Category", style=discord.ButtonStyle.success, emoji=ZPLUS, custom_id="add_cat"
+        )
+        self.remove_select = discord.ui.Select(
+            placeholder="Select a category to remove...", custom_id="remove_cat", options=options
+        )
+        self.finish_button = discord.ui.Button(
+            label="Finish Setup", style=discord.ButtonStyle.primary, emoji=TICK, custom_id="finish_setup"
+        )
+        self.add_button.callback = self._add_category_flow
+        self.remove_select.callback = self._remove_selected_category
+        self.finish_button.callback = self._finish_setup
+
+        names = "\n".join(
+            f"{category.get('emoji') or TICKET} {category['name']}"
+            for category in self.categories
+        ) or "None yet. Click **Add Category** to begin."
+        container = create_container(
+            discord.ui.TextDisplay(f"## {ZSETTINGS} Category Configuration"),
+            discord.ui.Separator(visible=True),
+            discord.ui.TextDisplay("Add or remove ticket categories for your panel."),
+            discord.ui.Separator(visible=True),
+            discord.ui.TextDisplay(f"**Current Categories**\n{names}"),
+            accent_color=EMBED_COLOR,
+        )
+        add_action_rows(container, [self.remove_select, self.add_button, self.finish_button])
+        self.add_item(container)
+        self.container = container
 
     async def start(self, interaction):
-        self._update_remove_select()
-        await interaction.followup.send(embed=self._update_embed(), view=self, ephemeral=True)
-        self.message = await interaction.original_response()
-    
-    def _update_embed(self):
-        embed = discord.Embed(title="Category Configuration", description="Add or remove ticket categories for your panel.", color=EMBED_COLOR)
-        embed.add_field(name="Current Categories", value="\n".join([f"{c['emoji'] or ''} {c['name']}" for c in self.categories]) or "None yet. Click 'Add Category' to begin.")
-        return embed
-
-    def _update_remove_select(self):
-        self.remove_select.options = [discord.SelectOption(label=c['name'], value=str(i), emoji=c.get('emoji')) for i, c in enumerate(self.categories)] or [discord.SelectOption(label="No categories to remove", value="placeholder")]
+        self.message = await interaction.followup.send(view=self, ephemeral=True, wait=True)
 
     async def _prompt(self, inter: discord.Interaction, prompt_text: str, followup: bool = False):
         send_method = inter.followup.send if followup else inter.response.send_message
-        await send_method(prompt_text, ephemeral=True)
+        await send_method(view=create_info_box("Ticket setup", prompt_text), ephemeral=True)
         try:
-            msg = await self.cog.bot.wait_for("message", check=lambda m: m.author.id == self.ctx.author.id and m.channel.id == inter.channel.id, timeout=120.0)
-            try: await msg.delete()
-            except discord.HTTPException: pass
+            msg = await self.cog.bot.wait_for(
+                "message",
+                check=lambda m: m.author.id == self.ctx.author.id and m.channel.id == inter.channel.id,
+                timeout=120.0,
+            )
+            try:
+                await msg.delete()
+            except discord.HTTPException:
+                pass
             return msg.content
         except asyncio.TimeoutError:
             return None
 
     async def interaction_check(self, interaction):
-        if interaction.user.id != self.ctx.author.id: return False
-        custom_id = interaction.data["custom_id"]
-        if custom_id == "add_cat": await self._add_category_flow(interaction)
-        elif custom_id == "remove_cat": await self._remove_category(interaction, interaction.data["values"][0])
-        elif custom_id == "finish_setup": await self._finish_setup(interaction)
+        if interaction.user.id != self.ctx.author.id:
+            await interaction.response.send_message(
+                view=create_warning_box("Not allowed", "Only the person who started this setup can use it."),
+                ephemeral=True,
+            )
+            return False
         return True
+
+    async def _remove_selected_category(self, interaction: discord.Interaction):
+        value = interaction.data["values"][0]
+        await self._remove_category(interaction, value)
 
     async def _add_category_flow(self, inter: discord.Interaction):
         await inter.response.defer()
@@ -222,73 +317,94 @@ class CategoryConfigView(discord.ui.View):
         max_cats = await get_limit(self.ctx.guild.id, "ticket_categories")
         if len(self.categories) >= max_cats:
             return await inter.followup.send(
-                embed=build_perk_limit_embed("Ticket Categories", "10 categories", "25 categories"),
+                view=CV2Embed.from_embed(build_perk_limit_embed("Ticket Categories", "10 categories", "25 categories")),
                 ephemeral=True,
             )
 
         cat_name = await self._prompt(inter, "Please type the name for the new category (e.g., General Support).", followup=True)
-        if not cat_name: return await inter.followup.send("Timed out.", ephemeral=True)
+        if not cat_name:
+            return await inter.followup.send(view=create_warning_box("Timed out", "No category name was received."), ephemeral=True)
 
-        emoji = await self._prompt(inter, 'Please provide an emoji for the category, or type `skip`.', followup=True)
-        if not emoji: return await inter.followup.send("Timed out.", ephemeral=True)
-        if emoji.lower() == 'skip': emoji = None
+        emoji = await self._prompt(inter, "Please provide an emoji for the category, or type `skip`.", followup=True)
+        if not emoji:
+            return await inter.followup.send(view=create_warning_box("Timed out", "No category emoji was received."), ephemeral=True)
+        if emoji.lower() == "skip":
+            emoji = None
 
-        role_input = await self._prompt(inter, 'Please mention one or more staff roles to ping, separated by spaces (e.g., `@Ticket Support @Moderator`), or type `none`.', followup=True)
-        if not role_input: return await inter.followup.send("Timed out.", ephemeral=True)
-        
+        role_input = await self._prompt(
+            inter,
+            "Please mention one or more staff roles to ping, separated by spaces, or type `none`.",
+            followup=True,
+        )
+        if not role_input:
+            return await inter.followup.send(view=create_warning_box("Timed out", "No staff role selection was received."), ephemeral=True)
+
         role_ids = []
-        if role_input.lower() != 'none':
-            role_mentions = re.findall(r'<@&(\d+)>', role_input)
-            for role_id_str in role_mentions:
-                role_ids.append(int(role_id_str))
+        if role_input.lower() != "none":
+            role_ids = [int(role_id) for role_id in re.findall(r"<@&(\d+)>", role_input)]
 
         max_pings = await get_limit(self.ctx.guild.id, "staff_pings")
         if len(role_ids) > max_pings:
             return await inter.followup.send(
-                embed=build_perk_limit_embed("Staff Ping Roles", "3 roles", "5 roles"),
+                view=CV2Embed.from_embed(build_perk_limit_embed("Staff Ping Roles", "3 roles", "5 roles")),
                 ephemeral=True,
             )
-        
+
         self.categories.append({
-            "name": cat_name, 
+            "name": cat_name,
             "emoji": emoji,
-            "notified_roles": ",".join(map(str, role_ids)) if role_ids else None, 
-            "button_style": discord.ButtonStyle.secondary.value
+            "notified_roles": ",".join(map(str, role_ids)) if role_ids else None,
+            "button_style": discord.ButtonStyle.secondary.value,
         })
-        self._update_remove_select()
-        await self.message.edit(embed=self._update_embed(), view=self)
-        await inter.followup.send(f"Category '{cat_name}' added/removed successfully.", ephemeral=True)
+        self._rebuild_layout()
+        await self.message.edit(view=self)
+        await inter.followup.send(view=create_success_box("Category added", f"Category **{cat_name}** was added."), ephemeral=True)
 
     async def _remove_category(self, inter, value):
-        if value == "placeholder": return await inter.response.defer()
-        try:
-            idx = int(value)
-            if 0 <= idx < len(self.categories):
-                self.categories.pop(idx)
-        except ValueError:
-            pass
-        self._update_remove_select()
-        await self.message.edit(embed=self._update_embed(), view=self)
         await inter.response.defer()
+        if value != "placeholder":
+            try:
+                idx = int(value)
+                if 0 <= idx < len(self.categories):
+                    self.categories.pop(idx)
+            except ValueError:
+                pass
+        self._rebuild_layout()
+        await self.message.edit(view=self)
 
     async def _finish_setup(self, inter):
-        if not self.categories: return await inter.response.send_message("Add at least one category.", ephemeral=True)
+        if not self.categories:
+            return await inter.response.send_message(
+                view=create_warning_box("Add a category", "Add at least one category before finishing setup."),
+                ephemeral=True,
+            )
         await inter.response.defer()
         db, guild_id = self.cog.db, self.ctx.guild.id
         db.execute("DELETE FROM ticket_categories WHERE guild_id = ?", (guild_id,))
         for cat in self.categories:
-            try: cat_ch = await self.ctx.guild.create_category(f"{cat['name']} Tickets", overwrites={self.ctx.guild.default_role: discord.PermissionOverwrite(view_channel=False)})
-            except: return await inter.followup.send(f"Can't create category for `{cat['name']}`.", ephemeral=True)
-            db.execute('INSERT INTO ticket_categories (guild_id, name, emoji, notified_roles, button_style, discord_category_id) VALUES (?,?,?,?,?,?)', (guild_id,cat['name'],cat['emoji'],cat['notified_roles'],cat['button_style'],cat_ch.id))
+            try:
+                cat_ch = await self.ctx.guild.create_category(
+                    f"{cat['name']} Tickets",
+                    overwrites={self.ctx.guild.default_role: discord.PermissionOverwrite(view_channel=False)},
+                )
+            except discord.HTTPException:
+                return await inter.followup.send(
+                    view=create_error_box("Category creation failed", f"I could not create a category for **{cat['name']}**."),
+                    ephemeral=True,
+                )
+            db.execute(
+                "INSERT INTO ticket_categories (guild_id, name, emoji, notified_roles, button_style, discord_category_id) VALUES (?,?,?,?,?,?)",
+                (guild_id, cat["name"], cat["emoji"], cat["notified_roles"], cat["button_style"], cat_ch.id),
+            )
         config = db.fetchone("SELECT * FROM guild_configs WHERE guild_id=?", (guild_id,))
-        panel_ch = self.ctx.guild.get_channel(config['panel_channel_id'])
-        panel_embed = discord.Embed(title=config['embed_title'], description=config['embed_description'], color=config['embed_color'])
-        if img_url := config['embed_image_url']: panel_embed.set_image(url=img_url)
-        if thumb_url := config['embed_thumbnail_url']: panel_embed.set_thumbnail(url=thumb_url)
+        panel_ch = self.ctx.guild.get_channel(config["panel_channel_id"])
         final_view = self.cog.create_panel_view(guild_id)
-        msg = await panel_ch.send(embed=panel_embed, view=final_view)
+        msg = await panel_ch.send(view=final_view)
         db.execute("UPDATE guild_configs SET panel_message_id = ? WHERE guild_id = ?", (msg.id, guild_id))
-        await self.message.edit(content=f"{SUCCESS_EMOJI} Setup complete! Panel sent to {panel_ch.mention}.", view=None, embed=None)
+        await self.message.edit(
+            view=create_success_box("Ticket setup complete", f"Panel sent to {panel_ch.mention}."),
+            embeds=[],
+        )
         self.stop()
 
 class TicketCog(commands.Cog, name="Ticket System"):
@@ -302,54 +418,241 @@ class TicketCog(commands.Cog, name="Ticket System"):
             if view := self.create_panel_view(config['guild_id']): self.bot.add_view(view, message_id=config['panel_message_id'])
 
     def create_panel_view(self, guild_id):
-        config = self.db.fetchone("SELECT panel_type FROM guild_configs WHERE guild_id=?", (guild_id,))
+        config = self.db.fetchone("SELECT * FROM guild_configs WHERE guild_id=?", (guild_id,))
         categories = self.db.fetchall("SELECT * FROM ticket_categories WHERE guild_id=?", (guild_id,))
-        if not config or not categories: return None
-        view_class = TicketPanelSelect if config['panel_type'] == 'dropdown' else TicketPanelButtons
-        view = view_class(self)
-        if config['panel_type'] == 'dropdown':
-            view.children[0].options = [discord.SelectOption(label=c['name'], value=str(c['category_id']), emoji=c['emoji']) for c in categories]
-        else:
-            for c in categories: view.add_item(discord.ui.Button(label=c['name'], style=discord.ButtonStyle(c['button_style']), emoji=c['emoji'], custom_id=f"create_ticket_{c['category_id']}"))
-        return view
+        if not config or not categories:
+            return None
+        view_class = TicketPanelSelect if config["panel_type"] == "dropdown" else TicketPanelButtons
+        return view_class(self, config, categories)
 
     def cog_unload(self): self.db.close()
-
-    @commands.Cog.listener()
-    async def on_interaction(self, inter):
-        if inter.type == discord.InteractionType.component and (cid := inter.data.get("custom_id","")).startswith("create_ticket_"): await self.create_ticket_flow(inter, int(cid.split("_")[-1]))
 
     async def create_ticket_flow(self, inter, cat_id):
         await inter.response.defer(ephemeral=True)
         guild, user = inter.guild, inter.user
-        if (count := self.db.fetchone("SELECT ticket_count FROM user_ticket_counts WHERE guild_id=? AND user_id=?",(guild.id,user.id))) and count['ticket_count'] >= TICKET_LIMIT_PER_USER: return await inter.followup.send(f"You have reached the max of {TICKET_LIMIT_PER_USER} open tickets.",ephemeral=True)
-        
+        count = self.db.fetchone(
+            "SELECT ticket_count FROM user_ticket_counts WHERE guild_id=? AND user_id=?",
+            (guild.id, user.id),
+        )
+        if count and count["ticket_count"] >= TICKET_LIMIT_PER_USER:
+            return await inter.followup.send(
+                view=create_warning_box(
+                    "Ticket limit reached",
+                    f"You have reached the maximum of {TICKET_LIMIT_PER_USER} open tickets.",
+                ),
+                ephemeral=True,
+            )
+
         cat_info = self.db.fetchone("SELECT * FROM ticket_categories WHERE category_id=?", (cat_id,))
-        disc_cat = guild.get_channel(cat_info['discord_category_id'])
-        if not cat_info or not disc_cat: return await inter.followup.send("This ticket category has been deleted or is misconfigured.", ephemeral=True)
-        
-        t_num = (self.db.fetchone("SELECT MAX(ticket_number) as n FROM open_tickets WHERE guild_id=?", (guild.id,))['n'] or 0) + 1
-        
-        overwrites = {guild.default_role:discord.PermissionOverwrite(view_channel=False), user:discord.PermissionOverwrite(view_channel=True), guild.me:discord.PermissionOverwrite(view_channel=True, manage_channels=True)}
-        
+        if not cat_info:
+            return await inter.followup.send(
+                view=create_error_box("Category unavailable", "This ticket category has been deleted or misconfigured."),
+                ephemeral=True,
+            )
+        disc_cat = guild.get_channel(cat_info["discord_category_id"])
+        if not disc_cat:
+            return await inter.followup.send(
+                view=create_error_box("Category unavailable", "The Discord category for this ticket no longer exists."),
+                ephemeral=True,
+            )
+
+        t_num = (self.db.fetchone(
+            "SELECT MAX(ticket_number) as n FROM open_tickets WHERE guild_id=?", (guild.id,)
+        )["n"] or 0) + 1
+        overwrites = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            user: discord.PermissionOverwrite(view_channel=True),
+            guild.me: discord.PermissionOverwrite(view_channel=True, manage_channels=True),
+        }
         pings = [user.mention]
-        if cat_info['notified_roles']:
-            for role_id in cat_info['notified_roles'].split(','):
+        if cat_info["notified_roles"]:
+            for role_id in cat_info["notified_roles"].split(","):
                 if role := guild.get_role(int(role_id)):
                     overwrites[role] = discord.PermissionOverwrite(view_channel=True)
                     pings.append(role.mention)
-        
-        try: ch = await disc_cat.create_text_channel(name=f"ticket-{t_num:04d}-{user.name.lower()}", overwrites=overwrites)
-        except: return await inter.followup.send("I lack permissions to create a channel.", ephemeral=True)
-        
-        self.db.execute('INSERT INTO open_tickets VALUES (?,?,?,?,?,?,?,?,?,?,?)', (ch.id,t_num,guild.id,user.id,cat_id,datetime.now().isoformat(),None,None,False,False,None))
-        self.db.execute('INSERT INTO user_ticket_counts VALUES (?,?,1) ON CONFLICT(guild_id,user_id) DO UPDATE SET ticket_count=ticket_count+1', (guild.id,user.id))
-        await log_ticket_action(self.db, guild, user, "Ticket Created", f"Ticket {ch.mention} by {user.mention} (Category: {cat_info['name']}).")
-        
-        ticket_embed = discord.Embed(title=f"Welcome to your Ticket ( #{t_num:04d} )", description="Thank you for reaching out for support. Our staff team has been notified and will be with you as soon as possible.\n\nPlease describe your issue in detail while you wait.", color=EMBED_COLOR)
-        ticket_embed.set_image(url=TICKET_CHANNEL_IMAGE_URL)
-        await ch.send(content=" ".join(pings), embed=ticket_embed, view=TicketActionsView(self, ch.id, cat_id))
-        await inter.followup.send(f"Your ticket has been successfully created: {ch.mention}", ephemeral=True)
+
+        try:
+            channel = await disc_cat.create_text_channel(
+                name=f"ticket-{t_num:04d}-{user.name.lower()}",
+                overwrites=overwrites,
+            )
+        except discord.HTTPException:
+            return await inter.followup.send(
+                view=create_error_box("Ticket creation failed", "I lack permission to create the ticket channel."),
+                ephemeral=True,
+            )
+
+        self.db.execute(
+            "INSERT INTO open_tickets VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (channel.id, t_num, guild.id, user.id, cat_id, datetime.now().isoformat(), None, None, False, False, None),
+        )
+        self.db.execute(
+            "INSERT INTO user_ticket_counts VALUES (?,?,1) ON CONFLICT(guild_id,user_id) DO UPDATE SET ticket_count=ticket_count+1",
+            (guild.id, user.id),
+        )
+        await log_ticket_action(
+            self.db,
+            guild,
+            user,
+            "Ticket Created",
+            f"Ticket {channel.mention} by {user.mention} (Category: {cat_info['name']}).",
+        )
+
+        await channel.send(
+            view=TicketActionsView(
+                self,
+                channel.id,
+                cat_id,
+                heading=f"Welcome to your Ticket (#{t_num:04d})",
+                description=(
+                    "Thank you for reaching out for support. Our staff team has been notified and will be with you as soon as possible.\n\n"
+                    "Please describe your issue in detail while you wait."
+                ),
+                image_url=TICKET_CHANNEL_IMAGE_URL,
+                mentions=pings,
+            )
+        )
+        await inter.followup.send(
+            view=create_success_box("Ticket created", f"Your ticket is ready: {channel.mention}"),
+            ephemeral=True,
+        )
+
+    async def _dispatch_action(self, ctx, action):
+        """Run a ticket control from either a prefix or slash command context."""
+        action = str(action).lower()
+        if action not in {"close", "lock", "unlock", "claim"}:
+            return await ctx.send(view=create_error_box("Unknown ticket action", "That ticket action is not supported."))
+
+        interaction = getattr(ctx, "interaction", None)
+        if interaction is not None and not interaction.response.is_done():
+            await interaction.response.defer(ephemeral=True)
+
+        async def respond(view):
+            kwargs = {"view": view}
+            if interaction is not None:
+                kwargs["ephemeral"] = True
+            return await ctx.send(**kwargs)
+
+        guild = getattr(ctx, "guild", None)
+        channel = getattr(ctx, "channel", None)
+        if guild is None or channel is None:
+            return await respond(create_warning_box("Server ticket required", "Use this command inside a ticket channel."))
+
+        ticket = self.db.fetchone(
+            "SELECT * FROM open_tickets WHERE channel_id=? AND guild_id=?",
+            (channel.id, guild.id),
+        )
+        if ticket is None:
+            return await respond(create_warning_box("Not a ticket", "This channel is not registered as a ticket."))
+
+        is_closed = bool(ticket["closed_at"] or ticket["closed_by_id"])
+        if is_closed:
+            return await respond(create_info_box("Ticket already closed", "This ticket has already been archived."))
+
+        creator = guild.get_member(ticket["creator_id"])
+        actor = ctx.author
+
+        if action == "lock":
+            if ticket["is_locked"]:
+                return await respond(create_info_box("Already locked", "This ticket is already locked."))
+            try:
+                if creator:
+                    await channel.set_permissions(creator, send_messages=False)
+            except discord.Forbidden:
+                return await respond(create_error_box("Could not lock ticket", "I do not have permission to update this ticket's permissions."))
+            except discord.HTTPException:
+                return await respond(create_error_box("Could not lock ticket", "Discord rejected the permission update. Please try again."))
+            self.db.execute("UPDATE open_tickets SET is_locked=1 WHERE channel_id=?", (channel.id,))
+            await log_ticket_action(self.db, guild, actor, "Locked", f"{channel.mention}")
+            return await respond(create_success_box("Ticket locked", f"Ticket locked by {actor.mention}."))
+
+        if action == "unlock":
+            if not ticket["is_locked"]:
+                return await respond(create_info_box("Already unlocked", "This ticket is already unlocked."))
+            try:
+                if creator:
+                    await channel.set_permissions(creator, send_messages=True)
+            except discord.Forbidden:
+                return await respond(create_error_box("Could not unlock ticket", "I do not have permission to update this ticket's permissions."))
+            except discord.HTTPException:
+                return await respond(create_error_box("Could not unlock ticket", "Discord rejected the permission update. Please try again."))
+            self.db.execute("UPDATE open_tickets SET is_locked=0 WHERE channel_id=?", (channel.id,))
+            await log_ticket_action(self.db, guild, actor, "Unlocked", f"{channel.mention}")
+            return await respond(create_success_box("Ticket unlocked", f"Ticket unlocked by {actor.mention}."))
+
+        if action == "claim":
+            from utils.premium_db import get_limit
+
+            if not await get_limit(guild.id, "ticket_claim"):
+                from utils.premium_tasks import build_perk_limit_embed
+
+                return await respond(
+                    CV2Embed.from_embed(build_perk_limit_embed("Claim / Unclaim Tickets", "Disabled", "Enabled"))
+                )
+            if ticket["is_claimed"]:
+                return await respond(
+                    create_info_box("Already claimed", f"This ticket is already claimed by <@{ticket['claimed_by_id']}>.")
+                )
+            self.db.execute(
+                "UPDATE open_tickets SET is_claimed=1, claimed_by_id=? WHERE channel_id=?",
+                (actor.id, channel.id),
+            )
+            await log_ticket_action(self.db, guild, actor, "Claimed", f"{channel.mention}")
+            return await respond(
+                create_success_box("Ticket claimed", f"Ticket claimed by {actor.mention}. They will now handle this request.")
+            )
+
+        category_info = self.db.fetchone(
+            "SELECT name FROM ticket_categories WHERE category_id=?",
+            (ticket["category_db_id"],),
+        )
+        category_name = category_info["name"] if category_info else "Unknown"
+        closed_category = await get_or_create_closed_category(self.db, guild)
+        if closed_category:
+            await channel.edit(category=closed_category)
+
+        self.db.execute(
+            "UPDATE user_ticket_counts SET ticket_count=MAX(0,ticket_count-1) WHERE guild_id=? AND user_id=?",
+            (guild.id, ticket["creator_id"]),
+        )
+        if creator:
+            await channel.set_permissions(creator, send_messages=False, view_channel=False)
+        closed_at = datetime.now().isoformat()
+        self.db.execute(
+            "UPDATE open_tickets SET closed_by_id=?, closed_at=? WHERE channel_id=?",
+            (actor.id, closed_at, channel.id),
+        )
+        await log_ticket_action(
+            self.db,
+            guild,
+            actor,
+            "Closed",
+            f"Ticket {channel.mention} (Category: {category_name})",
+        )
+        await channel.send(
+            view=ClosedTicketActionsView(
+                self,
+                channel.id,
+                ticket["category_db_id"],
+                creator_id=ticket["creator_id"],
+                closed_by=actor,
+                category_name=category_name,
+            )
+        )
+        try:
+            from utils.premium_db import get_limit
+
+            if creator and await get_limit(guild.id, "ticket_close_dm"):
+                closed_dm = discord.Embed(
+                    title=f"Ticket Closed — {guild.name}",
+                    description=f"Your ticket in **{guild.name}** (`{category_name}`) was closed by {actor.mention}.",
+                    color=EMBED_COLOR,
+                    timestamp=datetime.now(),
+                )
+                await creator.send(view=CV2Embed.from_embed(closed_dm))
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+        return await respond(create_success_box("Ticket closed", "The ticket was archived."))
 
     @commands.hybrid_group(name="ticket", description="Main command group for the ticket system.")
     @commands.guild_only()
@@ -382,188 +685,401 @@ class TicketCog(commands.Cog, name="Ticket System"):
     @ticket.command(name="transcript", description="Generate a transcript of a closed ticket.")
     @commands.has_permissions(manage_channels=True)
     async def transcript(self, ctx):
-        if not ctx.interaction: return await ctx.send("Please use the slash command version of this command.")
+        if not ctx.interaction:
+            return await ctx.send(view=create_warning_box("Slash command required", "Please use the slash command version of this command."))
         await ClosedTicketActionsView(self, ctx.channel.id)._generate_transcript(ctx.interaction, False)
 
-class TicketPanelSelect(discord.ui.View):
-    def __init__(self, cog): super().__init__(timeout=None); self.cog = cog
-    @discord.ui.select(placeholder="Select a category to open a ticket...", custom_id="ticket_panel_select")
-    async def select_ticket(self, inter, select): await self.cog.create_ticket_flow(inter, int(select.values[0]))
+def _ticket_panel_parts(config):
+    title = (config["embed_title"] or "Support Tickets")[:256]
+    description = (config["embed_description"] or "")[:4000]
+    parts = [
+        discord.ui.TextDisplay(f"## {TICKET} {title}"),
+        discord.ui.Separator(visible=True),
+        discord.ui.TextDisplay(description or "\u200b"),
+    ]
+    if thumbnail_url := config["embed_thumbnail_url"]:
+        parts.append(
+            discord.ui.Section(
+                discord.ui.TextDisplay("Ticket panel thumbnail"),
+                accessory=discord.ui.Thumbnail(thumbnail_url),
+            )
+        )
+    if image_url := config["embed_image_url"]:
+        parts.append(discord.ui.MediaGallery(discord.MediaGalleryItem(image_url)))
+    return parts
 
-class TicketPanelButtons(discord.ui.View):
-    def __init__(self, cog): super().__init__(timeout=None); self.cog = cog
 
-class TicketActionsView(discord.ui.View):
-    def __init__(self, cog, ch_id, cat_id):
+class TicketPanelSelect(discord.ui.LayoutView):
+    def __init__(self, cog, config, categories):
+        super().__init__(timeout=None)
+        self.cog = cog
+        self.category_select = discord.ui.Select(
+            placeholder="Select a category to open a ticket...",
+            custom_id="ticket_panel_select",
+            options=[
+                discord.SelectOption(
+                    label=category["name"][:100],
+                    value=str(category["category_id"]),
+                    emoji=category["emoji"] or TICKET,
+                )
+                for category in categories
+            ],
+        )
+        self.category_select.callback = self.select_ticket
+        self.container = create_container(*_ticket_panel_parts(config), accent_color=config["embed_color"] or EMBED_COLOR)
+        add_action_rows(self.container, [self.category_select])
+        self.add_item(self.container)
+
+    async def select_ticket(self, interaction):
+        await self.cog.create_ticket_flow(interaction, int(interaction.data["values"][0]))
+
+
+class TicketPanelButtons(discord.ui.LayoutView):
+    def __init__(self, cog, config, categories):
+        super().__init__(timeout=None)
+        self.cog = cog
+        self.category_buttons = []
+        for category in categories:
+            try:
+                style = discord.ButtonStyle(category["button_style"] or discord.ButtonStyle.secondary.value)
+            except ValueError:
+                style = discord.ButtonStyle.secondary
+            button = discord.ui.Button(
+                label=category["name"][:80],
+                style=style,
+                emoji=category["emoji"] or TICKET,
+                custom_id=f"create_ticket_{category['category_id']}",
+            )
+            category_id = int(category["category_id"])
+
+            async def create_ticket(interaction, selected_category_id=category_id):
+                await self.cog.create_ticket_flow(interaction, selected_category_id)
+
+            button.callback = create_ticket
+            self.category_buttons.append(button)
+        self.container = create_container(*_ticket_panel_parts(config), accent_color=config["embed_color"] or EMBED_COLOR)
+        add_action_rows(self.container, self.category_buttons)
+        self.add_item(self.container)
+
+
+class TicketActionsView(discord.ui.LayoutView):
+    def __init__(self, cog, ch_id, cat_id, *, heading="Ticket controls", description="", image_url=None, mentions=None):
         super().__init__(timeout=None)
         self.cog, self.ch_id, self.cat_id = cog, ch_id, cat_id
+        parts = []
+        if mentions:
+            parts.append(discord.ui.TextDisplay(" ".join(mentions)))
+        parts.extend((discord.ui.TextDisplay(f"## {TICKET} {heading}"), discord.ui.Separator(visible=True)))
+        if description:
+            parts.append(discord.ui.TextDisplay(description[:4000]))
+        if image_url:
+            parts.append(discord.ui.MediaGallery(discord.MediaGalleryItem(image_url)))
+
+        self.lock_button = discord.ui.Button(
+            label="Lock", emoji=LOCK_EMOJI, custom_id="t_lock", style=discord.ButtonStyle.secondary
+        )
+        self.unlock_button = discord.ui.Button(
+            label="Unlock", emoji=UNLOCK_EMOJI, custom_id="t_unlock", style=discord.ButtonStyle.secondary
+        )
+        self.claim_button = discord.ui.Button(
+            label="Claim", emoji=CLAIM_EMOJI, custom_id="t_claim", style=discord.ButtonStyle.primary
+        )
+        self.close_button = discord.ui.Button(
+            label="Close", emoji=CLOSE_EMOJI, custom_id="t_close", style=discord.ButtonStyle.danger
+        )
+        self.lock_button.callback = self.b_lock
+        self.unlock_button.callback = self.b_unlock
+        self.claim_button.callback = self.b_claim
+        self.close_button.callback = self.b_close
+
+        self.container = create_container(*parts, accent_color=EMBED_COLOR)
+        add_action_rows(
+            self.container,
+            [self.lock_button, self.unlock_button, self.claim_button, self.close_button],
+        )
+        self.add_item(self.container)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        cat_info = self.cog.db.fetchone("SELECT notified_roles FROM ticket_categories WHERE category_id=?", (self.cat_id,))
-        if not cat_info or not cat_info['notified_roles']:
-            await interaction.response.send_message("This ticket is misconfigured; no staff roles are assigned.", ephemeral=True)
+        ticket = self.cog.db.fetchone("SELECT closed_at, closed_by_id FROM open_tickets WHERE channel_id=?", (self.ch_id,))
+        if ticket is None or ticket["closed_at"] or ticket["closed_by_id"]:
+            await interaction.response.send_message(
+                view=create_info_box("Ticket closed", "These controls are no longer active because this ticket is closed."),
+                ephemeral=True,
+            )
             return False
-        
-        allowed_role_ids = {int(r_id) for r_id in cat_info['notified_roles'].split(',')}
+        cat_info = self.cog.db.fetchone(
+            "SELECT notified_roles FROM ticket_categories WHERE category_id=?", (self.cat_id,)
+        )
+        if not cat_info or not cat_info["notified_roles"]:
+            await interaction.response.send_message(
+                view=create_warning_box("Ticket misconfigured", "No staff roles are assigned to this ticket category."),
+                ephemeral=True,
+            )
+            return False
+
+        allowed_role_ids = {int(role_id) for role_id in cat_info["notified_roles"].split(",")}
         user_role_ids = {role.id for role in interaction.user.roles}
-        
         if not user_role_ids.intersection(allowed_role_ids):
-            await interaction.response.send_message("You do not have the required role to perform this action.", ephemeral=True)
+            await interaction.response.send_message(
+                view=create_warning_box("Not allowed", "You do not have the required role to perform this action."),
+                ephemeral=True,
+            )
             return False
         return True
 
-    @discord.ui.button(label="Lock", emoji=LOCK_EMOJI, custom_id="t_lock", style=discord.ButtonStyle.secondary)
-    async def b_lock(self, i, b):
-        t = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
-        if t['is_locked']: return await i.response.send_message("This ticket is already locked.", ephemeral=True)
-        creator = i.guild.get_member(t['creator_id'])
-        if creator: await i.channel.set_permissions(creator, send_messages=False)
+    async def b_lock(self, interaction):
+        ticket = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
+        if ticket["is_locked"]:
+            return await interaction.response.send_message(
+                view=create_info_box("Already locked", "This ticket is already locked."), ephemeral=True
+            )
+        creator = interaction.guild.get_member(ticket["creator_id"])
+        if creator:
+            await interaction.channel.set_permissions(creator, send_messages=False)
         self.cog.db.execute("UPDATE open_tickets SET is_locked=1 WHERE channel_id=?", (self.ch_id,))
-        await i.response.send_message(f"{LOCK_EMOJI} Ticket locked by {i.user.mention}.")
-        await log_ticket_action(self.cog.db, i.guild, i.user, "Locked", f"{i.channel.mention}")
+        await interaction.response.send_message(
+            view=create_success_box("Ticket locked", f"Ticket locked by {interaction.user.mention}.")
+        )
+        await log_ticket_action(self.cog.db, interaction.guild, interaction.user, "Locked", f"{interaction.channel.mention}")
 
-    @discord.ui.button(label="Unlock", emoji=UNLOCK_EMOJI, custom_id="t_unlock", style=discord.ButtonStyle.secondary)
-    async def b_unlock(self, i, b):
-        t = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
-        if not t['is_locked']: return await i.response.send_message("This ticket is already unlocked.", ephemeral=True)
-        creator = i.guild.get_member(t['creator_id'])
-        if creator: await i.channel.set_permissions(creator, send_messages=True)
+    async def b_unlock(self, interaction):
+        ticket = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
+        if not ticket["is_locked"]:
+            return await interaction.response.send_message(
+                view=create_info_box("Already unlocked", "This ticket is already unlocked."), ephemeral=True
+            )
+        creator = interaction.guild.get_member(ticket["creator_id"])
+        if creator:
+            await interaction.channel.set_permissions(creator, send_messages=True)
         self.cog.db.execute("UPDATE open_tickets SET is_locked=0 WHERE channel_id=?", (self.ch_id,))
-        await i.response.send_message(f"{UNLOCK_EMOJI} Ticket unlocked by {i.user.mention}.")
-        await log_ticket_action(self.cog.db, i.guild, i.user, "Unlocked", f"{i.channel.mention}")
+        await interaction.response.send_message(
+            view=create_success_box("Ticket unlocked", f"Ticket unlocked by {interaction.user.mention}.")
+        )
+        await log_ticket_action(self.cog.db, interaction.guild, interaction.user, "Unlocked", f"{interaction.channel.mention}")
 
-    @discord.ui.button(label="Claim", emoji=CLAIM_EMOJI, custom_id="t_claim", style=discord.ButtonStyle.primary)
-    async def b_claim(self, i, b):
+    async def b_claim(self, interaction):
         from utils.premium_db import get_limit
         from utils.premium_tasks import build_perk_limit_embed
 
-        if not await get_limit(i.guild.id, "ticket_claim"):
-            return await i.response.send_message(
-                embed=build_perk_limit_embed("Claim / Unclaim Tickets", "Disabled", "Enabled"),
+        if not await get_limit(interaction.guild.id, "ticket_claim"):
+            return await interaction.response.send_message(
+                view=CV2Embed.from_embed(build_perk_limit_embed("Claim / Unclaim Tickets", "Disabled", "Enabled")),
                 ephemeral=True,
             )
-        t = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
-        if t['is_claimed']: return await i.response.send_message(f"This ticket is already claimed by <@{t['claimed_by_id']}>.", ephemeral=True)
-        self.cog.db.execute("UPDATE open_tickets SET is_claimed=1, claimed_by_id=? WHERE channel_id=?", (i.user.id, self.ch_id))
-        await i.response.send_message(f"{CLAIM_EMOJI} Ticket claimed by {i.user.mention}. They will now handle this request.")
-        await log_ticket_action(self.cog.db, i.guild, i.user, "Claimed", f"{i.channel.mention}")
-
-    @discord.ui.button(label="Close", emoji=CLOSE_EMOJI, style=discord.ButtonStyle.danger, custom_id="t_close")
-    async def b_close(self, i, b):
-        await i.response.defer(ephemeral=True)
-        t = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
-        creator = i.guild.get_member(t['creator_id'])
-        if creator:
-            self.cog.db.execute("UPDATE user_ticket_counts SET ticket_count=MAX(0,ticket_count-1) WHERE guild_id=? AND user_id=?", (i.guild.id, creator.id))
-            await i.channel.set_permissions(creator, send_messages=False, view_channel=False)
-        
-        category_info = self.cog.db.fetchone("SELECT name FROM ticket_categories WHERE category_id=?", (self.cat_id,))
-        category_name = category_info['name'] if category_info else "Unknown"
-
-        closed_category = await get_or_create_closed_category(self.cog.db, i.guild)
-        if closed_category: await i.channel.edit(category=closed_category)
-        
-        self.cog.db.execute("UPDATE open_tickets SET closed_by_id=?, closed_at=? WHERE channel_id=?", (i.user.id, datetime.now().isoformat(), self.ch_id))
-        await log_ticket_action(self.cog.db, i.guild, i.user, "Closed", f"Ticket {i.channel.mention} (Category: {category_name})")
-        
-        closed_embed = discord.Embed(
-            title="Ticket Closed",
-            description=f"This ticket has been officially closed and archived by {i.user.mention}.\nThe user has been removed from the channel.\n\nStaff can use the buttons below to reopen, create a transcript, or permanently delete the channel.",
-            color=EMBED_COLOR,
-            timestamp=datetime.now()
+        ticket = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
+        if ticket["is_claimed"]:
+            return await interaction.response.send_message(
+                view=create_info_box("Already claimed", f"This ticket is already claimed by <@{ticket['claimed_by_id']}>."),
+                ephemeral=True,
+            )
+        self.cog.db.execute(
+            "UPDATE open_tickets SET is_claimed=1, claimed_by_id=? WHERE channel_id=?",
+            (interaction.user.id, self.ch_id),
         )
-        closed_embed.add_field(name="Ticket Creator", value=f"<@{t['creator_id']}>", inline=True)
-        closed_embed.add_field(name="Closed By", value=i.user.mention, inline=True)
-        closed_embed.add_field(name="Original Category", value=category_name, inline=True)
-        
-        await i.channel.send(embed=closed_embed, view=ClosedTicketActionsView(self.cog, self.ch_id, self.cat_id))
-        await i.message.edit(view=None)
+        await interaction.response.send_message(
+            view=create_success_box(
+                "Ticket claimed",
+                f"Ticket claimed by {interaction.user.mention}. They will now handle this request.",
+            )
+        )
+        await log_ticket_action(self.cog.db, interaction.guild, interaction.user, "Claimed", f"{interaction.channel.mention}")
 
-        # Premium perk: send close summary DM to ticket creator
+    async def b_close(self, interaction):
+        await interaction.response.defer(ephemeral=True)
+        ticket = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
+        creator = interaction.guild.get_member(ticket["creator_id"])
+        if creator:
+            self.cog.db.execute(
+                "UPDATE user_ticket_counts SET ticket_count=MAX(0,ticket_count-1) WHERE guild_id=? AND user_id=?",
+                (interaction.guild.id, creator.id),
+            )
+            await interaction.channel.set_permissions(creator, send_messages=False, view_channel=False)
+
+        category_info = self.cog.db.fetchone("SELECT name FROM ticket_categories WHERE category_id=?", (self.cat_id,))
+        category_name = category_info["name"] if category_info else "Unknown"
+        closed_category = await get_or_create_closed_category(self.cog.db, interaction.guild)
+        if closed_category:
+            await interaction.channel.edit(category=closed_category)
+
+        self.cog.db.execute(
+            "UPDATE open_tickets SET closed_by_id=?, closed_at=? WHERE channel_id=?",
+            (interaction.user.id, datetime.now().isoformat(), self.ch_id),
+        )
+        await log_ticket_action(
+            self.cog.db,
+            interaction.guild,
+            interaction.user,
+            "Closed",
+            f"Ticket {interaction.channel.mention} (Category: {category_name})",
+        )
+
+        await interaction.channel.send(
+            view=ClosedTicketActionsView(
+                self.cog,
+                self.ch_id,
+                self.cat_id,
+                creator_id=ticket["creator_id"],
+                closed_by=interaction.user,
+                category_name=category_name,
+            )
+        )
+        await interaction.message.edit(view=None)
+
         try:
             from utils.premium_db import get_limit
-            if creator and await get_limit(i.guild.id, "ticket_close_dm"):
-                await creator.send(
-                    embed=discord.Embed(
-                        title=f"Ticket Closed — {i.guild.name}",
-                        description=(
-                            f"Your ticket in **{i.guild.name}** (`{category_name}`) was closed by {i.user.mention}."
-                        ),
-                        color=EMBED_COLOR,
-                        timestamp=datetime.now(),
-                    )
+            if creator and await get_limit(interaction.guild.id, "ticket_close_dm"):
+                closed_dm = discord.Embed(
+                    title=f"Ticket Closed — {interaction.guild.name}",
+                    description=f"Your ticket in **{interaction.guild.name}** (`{category_name}`) was closed by {interaction.user.mention}.",
+                    color=EMBED_COLOR,
+                    timestamp=datetime.now(),
                 )
+                await creator.send(view=CV2Embed.from_embed(closed_dm))
         except (discord.Forbidden, discord.HTTPException):
             pass
 
-        await i.followup.send("Ticket successfully closed and archived.", ephemeral=True)
+        await interaction.followup.send(
+            view=create_success_box("Ticket closed", "The ticket was archived."), ephemeral=True
+        )
         self.stop()
 
-class ClosedTicketActionsView(discord.ui.View):
-    def __init__(self, cog, ch_id, cat_id):
+
+class ClosedTicketActionsView(discord.ui.LayoutView):
+    def __init__(self, cog, ch_id, cat_id, *, creator_id=None, closed_by=None, category_name="Unknown"):
         super().__init__(timeout=None)
         self.cog, self.ch_id, self.cat_id = cog, ch_id, cat_id
-    
+        parts = [
+            discord.ui.TextDisplay(f"## {TICKET} Ticket Closed"),
+            discord.ui.Separator(visible=True),
+            discord.ui.TextDisplay(
+                f"This ticket has been officially closed and archived by {getattr(closed_by, 'mention', 'a staff member')}.\n"
+                "The ticket creator has been removed from the channel. Staff can reopen the ticket, generate a transcript, or permanently delete it."
+            ),
+        ]
+        details = [f"**Original Category:** {category_name}"]
+        if creator_id is not None:
+            details.insert(0, f"**Ticket Creator:** <@{creator_id}>")
+        if closed_by is not None:
+            details.append(f"**Closed By:** {closed_by.mention}")
+        parts.extend((discord.ui.Separator(visible=True), discord.ui.TextDisplay("\n".join(details))))
+
+        self.reopen_button = discord.ui.Button(
+            label="Reopen", emoji=REOPEN_EMOJI, style=discord.ButtonStyle.success, custom_id="ticket_closed:reopen"
+        )
+        self.transcript_button = discord.ui.Button(
+            label="Transcript", emoji=TRANSCRIPT_EMOJI, style=discord.ButtonStyle.primary, custom_id="ticket_closed:transcript"
+        )
+        self.delete_button = discord.ui.Button(
+            label="Delete", emoji=DELETE_EMOJI, style=discord.ButtonStyle.danger, custom_id="ticket_closed:delete"
+        )
+        self.reopen_button.callback = self.b_reopen
+        self.transcript_button.callback = self.b_transcript
+        self.delete_button.callback = self.b_delete
+        self.container = create_container(*parts, accent_color=EMBED_COLOR)
+        add_action_rows(self.container, [self.reopen_button, self.transcript_button, self.delete_button])
+        self.add_item(self.container)
+
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        cat_info = self.cog.db.fetchone("SELECT notified_roles FROM ticket_categories WHERE category_id=?", (self.cat_id,))
-        if not cat_info or not cat_info['notified_roles']: return False
-        allowed_role_ids = {int(r_id) for r_id in cat_info['notified_roles'].split(',')}
+        cat_info = self.cog.db.fetchone(
+            "SELECT notified_roles FROM ticket_categories WHERE category_id=?", (self.cat_id,)
+        )
+        if not cat_info or not cat_info["notified_roles"]:
+            await interaction.response.send_message(
+                view=create_warning_box("Ticket misconfigured", "No staff roles are assigned to this ticket category."),
+                ephemeral=True,
+            )
+            return False
+        allowed_role_ids = {int(role_id) for role_id in cat_info["notified_roles"].split(",")}
         user_role_ids = {role.id for role in interaction.user.roles}
         if not user_role_ids.intersection(allowed_role_ids):
-            await interaction.response.send_message("You do not have the required role for this action.", ephemeral=True)
+            await interaction.response.send_message(
+                view=create_warning_box("Not allowed", "You do not have the required role for this action."),
+                ephemeral=True,
+            )
             return False
         return True
 
-    @discord.ui.button(label="Reopen", emoji=REOPEN_EMOJI, style=discord.ButtonStyle.success)
-    async def b_reopen(self, i: discord.Interaction, button: discord.ui.Button):
-        await i.response.defer(ephemeral=True)
-        t = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
-        cat_info = self.cog.db.fetchone("SELECT discord_category_id FROM ticket_categories WHERE category_id=?", (self.cat_id,))
-        
-        original_category = i.guild.get_channel(cat_info['discord_category_id'])
-        if original_category: await i.channel.edit(category=original_category)
+    async def b_reopen(self, interaction):
+        await interaction.response.defer(ephemeral=True)
+        ticket = self.cog.db.fetchone("SELECT * FROM open_tickets WHERE channel_id=?", (self.ch_id,))
+        category_info = self.cog.db.fetchone(
+            "SELECT discord_category_id FROM ticket_categories WHERE category_id=?", (self.cat_id,)
+        )
+        original_category = interaction.guild.get_channel(category_info["discord_category_id"]) if category_info else None
+        if original_category:
+            await interaction.channel.edit(category=original_category)
 
-        creator = i.guild.get_member(t['creator_id'])
+        creator = interaction.guild.get_member(ticket["creator_id"])
         if creator:
-            await i.channel.set_permissions(creator, view_channel=True, send_messages=True)
-            self.cog.db.execute("INSERT INTO user_ticket_counts VALUES (?,?,1) ON CONFLICT(guild_id,user_id) DO UPDATE SET ticket_count=ticket_count+1", (i.guild.id, creator.id))
-        
+            await interaction.channel.set_permissions(creator, view_channel=True, send_messages=True)
+            self.cog.db.execute(
+                "INSERT INTO user_ticket_counts VALUES (?,?,1) ON CONFLICT(guild_id,user_id) DO UPDATE SET ticket_count=ticket_count+1",
+                (interaction.guild.id, creator.id),
+            )
+
         self.cog.db.execute("UPDATE open_tickets SET closed_by_id=NULL, closed_at=NULL WHERE channel_id=?", (self.ch_id,))
-        
-        reopen_embed = discord.Embed(title="Ticket Reopened", description=f"This ticket has been reopened by {i.user.mention}.", color=EMBED_COLOR)
-        await i.channel.send(embed=reopen_embed, view=TicketActionsView(self.cog, self.ch_id, self.cat_id))
-        await i.message.edit(view=None)
-        await log_ticket_action(self.cog.db, i.guild, i.user, "Reopened", f"{i.channel.mention}")
+        await interaction.channel.send(
+            view=TicketActionsView(
+                self.cog,
+                self.ch_id,
+                self.cat_id,
+                heading="Ticket Reopened",
+                description=f"This ticket has been reopened by {interaction.user.mention}.",
+            )
+        )
+        await interaction.message.edit(view=None)
+        await log_ticket_action(self.cog.db, interaction.guild, interaction.user, "Reopened", f"{interaction.channel.mention}")
+        await interaction.followup.send(
+            view=create_success_box("Ticket reopened", "The ticket is open again."), ephemeral=True
+        )
         self.stop()
-        
-    @discord.ui.button(label="Transcript", emoji=TRANSCRIPT_EMOJI, style=discord.ButtonStyle.primary)
-    async def b_transcript(self, i, b): await self._generate_transcript(i, False)
 
-    @discord.ui.button(label="Delete", emoji=DELETE_EMOJI, style=discord.ButtonStyle.danger)
-    async def b_delete(self, i, b): await self._generate_transcript(i, True)
+    async def b_transcript(self, interaction):
+        await self._generate_transcript(interaction, False)
 
-    async def _generate_transcript(self, i, delete_after):
-        await i.response.defer(ephemeral=True, thinking=True)
-        ch = i.guild.get_channel(self.ch_id)
-        if not ch: return await i.followup.send("Channel not found.", ephemeral=True)
-        
-        messages = [m async for m in ch.history(limit=None, oldest_first=True)]
-        content = f"Transcript for ticket #{ch.name} in {i.guild.name}\n\n"
-        for m in messages:
-            content += f"[{m.created_at.strftime('%Y-%m-%d %H:%M:%S')}] {m.author.display_name}: {m.clean_content}\n"
-            for attachment in m.attachments: content += f"  [Attachment: {attachment.url}]\n"
-        file = discord.File(io.BytesIO(content.encode()), filename=f"transcript-{ch.name}.txt")
+    async def b_delete(self, interaction):
+        await self._generate_transcript(interaction, True)
+
+    async def _generate_transcript(self, interaction, delete_after):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        channel = interaction.guild.get_channel(self.ch_id)
+        if not channel:
+            return await interaction.followup.send(
+                view=create_error_box("Channel not found", "The ticket channel no longer exists."), ephemeral=True
+            )
+
+        messages = [message async for message in channel.history(limit=None, oldest_first=True)]
+        content = f"Transcript for ticket #{channel.name} in {interaction.guild.name}\n\n"
+        for message in messages:
+            content += f"[{message.created_at.strftime('%Y-%m-%d %H:%M:%S')}] {message.author.display_name}: {message.clean_content}\n"
+            for attachment in message.attachments:
+                content += f"  [Attachment: {attachment.url}]\n"
+        file = discord.File(io.BytesIO(content.encode()), filename=f"transcript-{channel.name}.txt")
 
         try:
-            await i.user.send(f"Transcript for ticket {ch.mention} in {i.guild.name}:", file=file)
-            await i.followup.send(f"Transcript sent to your DMs.", ephemeral=True)
-        except: await i.followup.send("Could not DM you the transcript. Do you have DMs disabled?", file=file, ephemeral=True)
-        
+            await interaction.user.send(
+                view=create_info_box("Ticket transcript", f"Transcript for {channel.mention} in {interaction.guild.name}."),
+                file=file,
+            )
+            await interaction.followup.send(
+                view=create_success_box("Transcript sent", "The transcript was delivered to your DMs."),
+                ephemeral=True,
+            )
+        except (discord.Forbidden, discord.HTTPException):
+            await interaction.followup.send(
+                view=create_warning_box("Could not DM transcript", "Your DMs may be disabled; the transcript is attached here."),
+                file=file,
+                ephemeral=True,
+            )
+
         if delete_after:
-            await i.followup.send("This ticket channel will be permanently deleted in 10 seconds...", ephemeral=True)
-            await log_ticket_action(self.cog.db, i.guild, i.user, "Deletion Scheduled", f"{ch.mention}")
+            await interaction.followup.send(
+                view=create_warning_box("Ticket scheduled for deletion", "This ticket channel will be permanently deleted in 10 seconds."),
+                ephemeral=True,
+            )
+            await log_ticket_action(self.cog.db, interaction.guild, interaction.user, "Deletion Scheduled", f"{channel.mention}")
             await asyncio.sleep(10)
-            await ch.delete()
+            await channel.delete()
             self.cog.db.execute("DELETE FROM open_tickets WHERE channel_id=?", (self.ch_id,))
 
 async def setup(bot):

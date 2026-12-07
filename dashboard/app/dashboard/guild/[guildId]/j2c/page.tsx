@@ -26,7 +26,8 @@ const J2CForm = dynamic(() => import("@/components/dashboard/j2c-form").then(mod
   loading: () => <div className="h-96 w-full animate-pulse bg-slate-800/20 rounded-3xl" />
 });
 
-export default async function J2CPage({ params }: { params: { guildId: string } }) {
+export default async function J2CPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const [config, channels] = await Promise.all([
     api.getJ2C(params.guildId),
     api.getChannels(params.guildId),

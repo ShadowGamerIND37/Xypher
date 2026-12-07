@@ -28,6 +28,7 @@ from ..emojis import (
     ZWARNING,
 )
 from ..models import GeneratedAttachment
+from ..output_engine import V2PagedOutputView
 from .task_manager import TaskState, V3TaskRecord
 
 
@@ -103,6 +104,44 @@ class DiscordProgressTracker:
         embed.set_footer(text=footer)
         return embed
 
+    def build_view(self, stage: str, detail: str, step: int, total: int, finished: bool = False, failed: bool = False) -> discord.ui.LayoutView:
+        """Build the same live task status as a native Components V2 card."""
+        from utils.cv2 import create_error_box, create_processing_box, create_success_box
+
+        elapsed_s = self.record.elapsed_ms / 1000.0
+        title = f"{THUNDER} {self.title}"
+        footer = f"Task: {self.record.task_id}"
+        if not finished and not failed:
+            footer += f" · Cancel anytime with `ai cancel {self.record.task_id}`"
+        history = self._history[-6:]
+        details = [f"> {_render_bar(step, total)} · {TIME} `{elapsed_s:.1f}s`", *history]
+        if failed:
+            return create_error_box(
+                f"{title} · {stage.capitalize()}",
+                detail,
+                sections=details,
+                footer=footer,
+                timeout=None,
+            )
+        if finished:
+            return create_success_box(
+                f"{title} · {stage.capitalize()}",
+                detail,
+                sections=details,
+                footer=footer,
+                timeout=None,
+            )
+        return create_processing_box(
+            title,
+            f"**{stage.capitalize()}** — {detail}",
+            step=step,
+            total_steps=total,
+            elapsed=f"{elapsed_s:.1f}s",
+            details=history,
+            footer=footer,
+            timeout=None,
+        )
+
     async def update(self, stage: str, detail: str, step: int, total: int, force: bool = False) -> None:
         self.record.current_step = step
         self.record.total_steps = total
@@ -125,9 +164,12 @@ class DiscordProgressTracker:
             return
         self._last_edit_monotonic = now
         try:
-            embed = self.build_embed(stage, detail, step, total)
-            await self.message.edit(embed=embed)
-        except Exception:
+            view = self.build_view(stage, detail, step, total)
+            # A message edited into LayoutView mode must explicitly clear legacy
+            # message fields according to discord.py's Components V2 edit contract.
+            await self.message.edit(content=None, embeds=[], attachments=[], view=view)
+        except discord.HTTPException:
+            # Progress updates are best-effort; a later forced/final update can still land.
             pass
 
 
@@ -356,3 +398,95 @@ class ProjectDeliveryView(discord.ui.View):
         except Exception:
             pass
         self.stop()
+
+
+class ProjectDeliveryLayoutView(V2PagedOutputView):
+    """Components V2 project-result card with file preview and retained downloads."""
+
+    def __init__(
+        self,
+        requester_id: int,
+        attachments: List[GeneratedAttachment],
+        generated_files: Optional[List[object]] = None,
+        *,
+        title: str = "Project ready",
+        full_text: str = "Your generated project is ready.",
+        accent_color: int = 0x57F287,
+        footer: str = "",
+        timeout: float = 600.0,
+    ):
+        from utils.cv2 import add_action_rows
+
+        super().__init__(
+            title=title,
+            full_text=full_text,
+            requester_id=requester_id,
+            attachments=attachments,
+            accent_color=accent_color,
+            footer=footer,
+            timeout=timeout,
+        )
+        self.generated_files = list(generated_files or [])
+        self._file_select: Optional[discord.ui.Select] = None
+        if self.generated_files:
+            options = []
+            for index, generated in enumerate(self.generated_files[:25]):
+                path = str(getattr(generated, "path", f"file_{index}"))
+                size = max(0, int(getattr(generated, "size_bytes", 0)))
+                size_text = f"{size / 1024:.1f} KB" if size >= 1024 else f"{size} B"
+                options.append(
+                    discord.SelectOption(
+                        label=path[:100],
+                        value=str(index),
+                        description=f"Preview file · {size_text}"[:100],
+                        emoji=_partial_emoji(CODEBASE),
+                    )
+                )
+            self._file_select = discord.ui.Select(
+                placeholder="Inspect a generated project file…",
+                min_values=1,
+                max_values=1,
+                options=options,
+                custom_id=f"{self._custom_id_prefix}:project-file",
+            )
+            self._file_select.callback = self._preview_file
+            add_action_rows(self.container, [self._file_select])
+
+    async def _preview_file(self, interaction: discord.Interaction) -> None:
+        from utils.cv2 import create_info_box
+
+        if interaction.user.id != self.requester_id:
+            from utils.cv2 import create_warning_box
+
+            await interaction.response.send_message(
+                view=create_warning_box("Not allowed", "Only the requester can preview project files."),
+                ephemeral=True,
+            )
+            return
+        try:
+            index = int(self._file_select.values[0]) if self._file_select else -1
+            generated = self.generated_files[index]
+        except (ValueError, IndexError, TypeError):
+            from utils.cv2 import create_warning_box
+
+            await interaction.response.send_message(
+                view=create_warning_box("File unavailable", "That generated file could not be found."),
+                ephemeral=True,
+            )
+            return
+        path = str(getattr(generated, "path", "file.txt"))
+        content = str(getattr(generated, "content", ""))
+        extension = path.rsplit(".", 1)[-1].lower() if "." in path else "txt"
+        language = {
+            "py": "python", "js": "javascript", "ts": "typescript", "tsx": "tsx",
+            "html": "html", "css": "css", "json": "json", "yml": "yaml", "yaml": "yaml",
+            "sh": "bash", "md": "markdown", "sql": "sql", "rs": "rust", "go": "go",
+        }.get(extension, extension)
+        preview = content if len(content) <= 3000 else content[:2800] + "\n… preview shortened; the complete file is attached."
+        view = create_info_box(f"Project file · {path[:160]}", f"```{language}\n{preview}\n```", timeout=180.0)
+        if len(content) <= 3000:
+            await interaction.response.send_message(view=view, ephemeral=True)
+            return
+        file_name = path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1][:120] or "project_file.txt"
+        output_file = discord.File(io.BytesIO(content.encode("utf-8")), filename=file_name)
+        await interaction.response.send_message(view=view, file=output_file, ephemeral=True)

@@ -4,7 +4,7 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 from .agent import XypherAgent
-from .approvals import ApprovalManager, ApprovalView, requires_confirmation
+from .approvals import ApprovalLayoutView, ApprovalManager, ApprovalView, requires_confirmation
 from .audit import AuditLogger, OperationHistoryManager
 from .config import AgentGlobalConfig, ProviderEndpointConfig
 from .context import ServerContextBuilder
@@ -58,7 +58,9 @@ from .models import (
     ToolResult,
 )
 from .output_engine import (
+    AIChatOutputLayoutView,
     AIChatOutputView,
+    V2PagedOutputView,
     ExtractedCodeBlock,
     OutputTheme,
     build_output_embeds,
@@ -83,7 +85,7 @@ from .provider import (
     ProviderError,
     create_provider,
 )
-from .report_ui import AgentReportView, build_result_embed, build_result_embeds, build_steps_detail_embed
+from .report_ui import AgentReportLayoutView, AgentReportView, build_result_embed, build_result_embeds, build_steps_detail_embed, build_steps_detail_text
 from .sandbox import DockerSandboxRunner, SandboxExecutionResult, SandboxPolicy, SandboxWorkspace
 from .tool_registry import ToolRegistry
 from .tools import register_all_tools
@@ -92,6 +94,7 @@ from .tools.github_tools import GitHubAnalysisResult, GitHubAnalyzer
 from .tools.research import ResearchReport, WebResearchEngine
 from .v3 import (
     DiscordProgressTracker,
+    ProjectDeliveryLayoutView,
     ProjectDeliveryView,
     TaskManager,
     TaskState,
@@ -119,8 +122,13 @@ __all__ = [
     "XypherV3Orchestrator",
     "ApprovalManager",
     "ApprovalView",
+    "ApprovalLayoutView",
     "AgentReportView",
+    "AgentReportLayoutView",
+    "build_steps_detail_text",
     "AIChatOutputView",
+    "AIChatOutputLayoutView",
+    "V2PagedOutputView",
     "ExtractedCodeBlock",
     "OutputTheme",
     "build_output_embeds",
@@ -193,6 +201,7 @@ __all__ = [
     "V3TaskRecord",
     "DiscordProgressTracker",
     "ProjectDeliveryView",
+    "ProjectDeliveryLayoutView",
     "V3CodeActionView",
     "V3PaginatedEmbedView",
     "attachments_to_discord_files",

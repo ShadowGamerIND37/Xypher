@@ -14,6 +14,7 @@
 
 import discord
 from utils.emoji import TICK
+from utils.cv2 import create_error_box, create_success_box
 from discord.ext import commands
 from utils.Tools import * # Assuming these decorators exist as provided
 
@@ -40,16 +41,16 @@ class Kick(commands.Cog):
 
         # --- Hierarchy and permission checks ---
         if member == ctx.author:
-            return await ctx.send("You cannot kick yourself.")
+            return await ctx.send(view=create_error_box("Kick denied", "You cannot kick yourself."))
 
         if member == self.bot.user:
-            return await ctx.send("You cannot kick me.")
+            return await ctx.send(view=create_error_box("Kick denied", "You cannot kick the bot."))
 
         if ctx.author.top_role <= member.top_role and ctx.guild.owner != ctx.author:
-            return await ctx.send("You cannot kick a member with a higher or equal role than you.")
+            return await ctx.send(view=create_error_box("Kick denied", "Your top role must be higher than the member's role."))
 
         if ctx.guild.me.top_role <= member.top_role:
-            return await ctx.send("My role is not high enough to kick this member.")
+            return await ctx.send(view=create_error_box("Kick unavailable", "The bot's top role must be higher than the member's role."))
 
         # --- Attempt to DM the user ---
         try:
@@ -62,22 +63,14 @@ class Kick(commands.Cog):
         # --- Kick the member ---
         await member.kick(reason=f"Action by {ctx.author.name} | Reason: {reason}")
         
-        # --- Create and send the simplified confirmation embed ---
-        member_avatar_url = member.avatar.url if member.avatar else None
-
-        embed = discord.Embed(
-            description=(
-                f"**{TICK} | {member.mention} has been kicked successfully\nReason:{reason}**"
-            ),
-            color=self.color # Uses the red color 0xFF0000
+        await ctx.send(
+            view=create_success_box(
+                f"{TICK} Successfully Kicked {member.display_name}",
+                f"{member.mention} has been removed from the server.",
+                sections=[f"**Reason:** {reason}", f"**Moderator:** {ctx.author.mention}"],
+                accent_color=0x57F287,
+            )
         )
-        embed.set_author(name=f"Successfully Kicked {member.name}")
-        embed.set_footer(text=f"Action by {ctx.author.name}", icon_url=ctx.author.avatar.url if ctx.author.avatar else None)
-        
-        if member_avatar_url:
-            embed.set_thumbnail(url=member_avatar_url)
-
-        await ctx.send(embed=embed)
 
 # Function to add the cog to your bot
 async def setup(bot):

@@ -46,18 +46,24 @@ async def test_internet_access_logic_fixed(monkeypatch):
     disabled_msg = await ai_utils.duckduckgotool("discord.py docs", internet_override=False)
     assert "disabled" in disabled_msg.lower()
 
-    # When enabled, must actually invoke AsyncDDGS instead of saying disabled!
+    # When enabled, must invoke the synchronous DDGS client off the event loop.
     called_queries = []
 
     class FakeDDGS:
         def __init__(self, proxy=None):
             pass
 
-        async def text(self, query, max_results=4):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def text(self, query, max_results=4):
             called_queries.append((query, max_results))
             return [{"title": "Xypher Docs", "body": "Discord bot framework", "href": "https://example.com"}]
 
-    monkeypatch.setattr(ai_utils, "AsyncDDGS", FakeDDGS)
+    monkeypatch.setattr(ai_utils, "DDGS", FakeDDGS)
     enabled_result = await ai_utils.duckduckgotool("xypher bot", max_results=2, internet_override=True)
     assert "Xypher Docs" in enabled_result
     assert called_queries == [("xypher bot", 2)]
@@ -601,8 +607,3 @@ async def test_multi_provider_auto_discovery_and_automatic_failover(monkeypatch)
     st = {s["name"]: s for s in router.get_provider_status()}
     assert st["groq"]["cooldown_remaining"] > 0
     assert st["gemini"]["successes"] == 1
-
-
-
-
-

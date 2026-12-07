@@ -9,7 +9,7 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import discord
 
@@ -31,6 +31,7 @@ from .emojis import (
     ZWARNING,
 )
 from .models import AgentResponse, GeneratedAttachment
+from .release_info import BOT_FULL_VERSION
 from .security import redact_secrets
 
 
@@ -351,7 +352,7 @@ def classify_response(
     if tool_names & {"generate_banner", "generate_logo", "generate_gif", "generate_image"}:
         return OutputTheme("media", title_override or "Xypher AI • Media Studio", ZROCKET, 0xEC4899)
     if tool_names & {"get_bot_version_and_changelog"}:
-        return OutputTheme("release", title_override or "Xypher v2.3B • Release Notes", STAR, 0x5865F2)
+        return OutputTheme("release", title_override or f"{BOT_FULL_VERSION} • Release Notes", STAR, 0x5865F2)
     if tool_names & {"get_weather", "get_live_weather", "get_world_time", "convert_currency", "get_crypto_price", "get_live_news", "get_news_headlines", "get_wikipedia_summary", "wikipedia_lookup"}:
         return OutputTheme("live_data", title_override or "Xypher AI • Live Intelligence", THUNDER, 0x0EA5E9)
     if tool_names & {"analyze_data_table", "generate_chart_image", "scientific_calculate", "convert_units", "convert_data_format"}:
@@ -482,7 +483,7 @@ def paginate_markdown(text: str, page_limit: int = 3900) -> List[str]:
     while preserving 100% of characters, avoiding mid-sentence cuts, and balancing
     open ```lang code fences across every page boundary.
     """
-    content = (text or "").strip()
+    content = text or ""
     if not content:
         return ["Done!"]
     if len(content) <= page_limit:
@@ -504,10 +505,9 @@ def paginate_markdown(text: str, page_limit: int = 3900) -> List[str]:
         if cut <= 0:
             cut = max_body
 
-        segment = remaining[:cut].rstrip()
-        tail = remaining[cut:]
-        # Avoid eating meaningful whitespace/chars; only trim leading blank newlines between pages
-        remaining = tail.lstrip("\r\n") if tail.startswith(("\n", "\r")) else tail.lstrip(" ")
+        # Keep every source character, including the whitespace around page boundaries.
+        segment = remaining[:cut]
+        remaining = remaining[cut:]
 
         # Safety guard: ensure forward progress even on pathological input
         if not segment:
@@ -657,10 +657,386 @@ def build_output_embeds(
     return embeds, theme, code_blocks
 
 
-# ── Interactive Conversational AI Action Bar ─────────────────────────
+# ── Native Components V2 AI Output & Interactive Action Bar ──────────
 
 TransformCallback = Callable[[discord.Interaction, str], Awaitable[None]]
 RegenerateCallback = Callable[[discord.Interaction], Awaitable[None]]
+
+
+class V2PagedOutputView(discord.ui.LayoutView):
+    """Markdown-capable, paginated Components V2 output with wired controls.
+
+    The class deliberately builds buttons/selects explicitly: discord.py's classic
+    ``@ui.button`` decorators populate ``View`` but are not instantiated by
+    ``LayoutView``. All controls live in native ActionRows nested in a Container.
+    """
+
+    def __init__(
+        self,
+        *,
+        title: str,
+        full_text: str,
+        requester_id: int,
+        attachments: Optional[List[GeneratedAttachment]] = None,
+        code_blocks: Optional[List[ExtractedCodeBlock]] = None,
+        accent_color: int = 0x5865F2,
+        footer: str = "",
+        attachment_details: Optional[str] = None,
+        on_transform: Optional[TransformCallback] = None,
+        on_regenerate: Optional[RegenerateCallback] = None,
+        extra_actions: Optional[List[Tuple[str, discord.ButtonStyle, Optional[str], Callable[[discord.Interaction], Awaitable[None]]]]] = None,
+        timeout: float = 420.0,
+    ) -> None:
+        from utils.cv2 import MAX_CONTAINER_CHILDREN, add_action_rows, create_container
+
+        super().__init__(timeout=timeout)
+        self.title = (title or "Xypher AI")[:250]
+        self.full_text = full_text or ""
+        self.requester_id = requester_id
+        self.attachments = list(attachments or [])
+        self.code_blocks = list(code_blocks or [])
+        self.accent_color = accent_color
+        self.footer = footer
+        self.attachment_details = attachment_details
+        self.on_transform = on_transform
+        self.on_regenerate = on_regenerate
+        self.message: Optional[discord.Message] = None
+        self.index = 0
+        self._custom_id_prefix = f"xyv2:{id(self):x}"
+        self.pages = paginate_markdown(self.full_text or "Done!", page_limit=3500)
+        self._extra_actions = list(extra_actions or [])
+        self._buttons: Dict[str, discord.ui.Button] = {}
+        self._page_select: Optional[discord.ui.Select] = None
+
+        self._title_display = discord.ui.TextDisplay(f"## {self.title}")
+        self._body_display = discord.ui.TextDisplay(self.pages[0])
+        self._file_display: Optional[discord.ui.TextDisplay] = None
+        self._footer_display = discord.ui.TextDisplay("")
+        base_items: List[discord.ui.Item[Any]] = [
+            self._title_display,
+            discord.ui.Separator(visible=True),
+            self._body_display,
+        ]
+        details = self._make_attachment_details()
+        if details:
+            self._file_display = discord.ui.TextDisplay(details)
+            base_items.append(self._file_display)
+        self._footer_display.content = self._page_footer()
+        base_items.append(self._footer_display)
+        container = create_container(*base_items, accent_color=accent_color)
+        self.container = container
+        self.add_item(container)
+
+        nav_buttons: List[discord.ui.Item[Any]] = []
+        if len(self.pages) > 1:
+            nav_buttons.extend(
+                [
+                    self._make_button("first", "⏮", discord.ButtonStyle.secondary, self._go_first),
+                    self._make_button("prev", "◀ Prev", discord.ButtonStyle.secondary, self._go_prev),
+                    self._make_button("page", "1 / 1", discord.ButtonStyle.secondary, self._page_noop, disabled=True),
+                    self._make_button("next", "Next ▶", discord.ButtonStyle.secondary, self._go_next),
+                    self._make_button("last", "⏭", discord.ButtonStyle.secondary, self._go_last),
+                ]
+            )
+            add_action_rows(container, nav_buttons)
+
+        if len(self.pages) >= 3:
+            options = [
+                discord.SelectOption(
+                    label=f"Page {idx + 1}: {_extract_page_label(page, idx + 1)}"[:100],
+                    value=str(idx),
+                    default=idx == 0,
+                )
+                for idx, page in enumerate(self.pages[:25])
+            ]
+            self._page_select = discord.ui.Select(
+                placeholder="Jump to page...",
+                min_values=1,
+                max_values=1,
+                options=options,
+                custom_id=f"{self._custom_id_prefix}:jump",
+            )
+            self._page_select.callback = self._jump_to_page
+            add_action_rows(container, [self._page_select])
+
+        action_buttons: List[discord.ui.Item[Any]] = [
+            self._make_button("read_all", "Read All", discord.ButtonStyle.primary, self._read_all, emoji=_partial_emoji(ZAI)),
+        ]
+        if self.attachments or self.code_blocks:
+            action_buttons.append(self._make_button("download", self._download_label(), discord.ButtonStyle.success, self._download, emoji=_partial_emoji(ZROCKET if self.attachments else CODEBASE)))
+        if self.on_transform is not None:
+            action_buttons.append(self._make_button("tldr", "TL;DR", discord.ButtonStyle.primary, self._tldr, emoji=_partial_emoji(THUNDER)))
+            action_buttons.append(self._make_button("deep_dive", "Deep Dive", discord.ButtonStyle.secondary, self._deep_dive, emoji=_partial_emoji(STAR)))
+        action_buttons.append(self._make_button("save_md", "Save .md", discord.ButtonStyle.secondary, self._save_markdown, emoji=_partial_emoji(SYSTEM)))
+        action_buttons.append(self._make_button("plain_text", "Plain Text", discord.ButtonStyle.secondary, self._plain_text, emoji=_partial_emoji(INFO)))
+        if self.on_regenerate is not None:
+            action_buttons.append(self._make_button("regenerate", "Regenerate", discord.ButtonStyle.secondary, self._regenerate, emoji=_partial_emoji(ZROCKET)))
+        for idx, (label, style, emoji, callback) in enumerate(self._extra_actions[:8]):
+            key = f"extra_{idx}"
+            action_buttons.append(
+                self._make_button(key, label[:80], style, callback, emoji=_partial_emoji(emoji) if emoji else None)
+            )
+        action_buttons.append(self._make_button("dismiss", "Dismiss", discord.ButtonStyle.secondary, self._dismiss, emoji=_partial_emoji(DELETE_ALT1)))
+        add_action_rows(container, action_buttons)
+
+        if len(container.children) > MAX_CONTAINER_CHILDREN:
+            raise ValueError(
+                "AI output controls exceed the Components V2 Container limit; "
+                "reduce optional actions or split the message into a separate control panel."
+            )
+        self._sync_controls()
+
+    def _make_button(
+        self,
+        key: str,
+        label: str,
+        style: discord.ButtonStyle,
+        callback: Callable[[discord.Interaction], Awaitable[None]],
+        *,
+        emoji: Optional[discord.PartialEmoji] = None,
+        disabled: bool = False,
+    ) -> discord.ui.Button:
+        button = discord.ui.Button(
+            label=label,
+            style=style,
+            emoji=emoji,
+            disabled=disabled,
+            custom_id=f"{self._custom_id_prefix}:{key}",
+        )
+        button.callback = callback
+        self._buttons[key] = button
+        return button
+
+    def _make_attachment_details(self) -> str:
+        if self.attachment_details:
+            return self.attachment_details[:3500]
+        if not self.attachments:
+            return ""
+        lines = ["**Files attached**"]
+        for attachment in self.attachments[:10]:
+            size = max(0, int(getattr(attachment, "size_bytes", 0)))
+            desc = getattr(attachment, "description", None)
+            line = f"• `{attachment.filename}` · {size / 1024:.1f} KB"
+            if desc:
+                line += f" — {str(desc)[:240]}"
+            lines.append(line)
+        if len(self.attachments) > 10:
+            lines.append(f"…and {len(self.attachments) - 10} more file(s)")
+        lines.append("Use the download action below to re-send the files privately.")
+        return "\n".join(lines)[:3500]
+
+    def _download_label(self) -> str:
+        if self.attachments:
+            zipped = any(item.filename.lower().endswith(".zip") for item in self.attachments)
+            if zipped:
+                return "Download ZIP"
+            if len(self.attachments) == 1:
+                return f"Download {self.attachments[0].filename}"[:80]
+            return f"Download ({len(self.attachments)})"
+        if len(self.code_blocks) > 1:
+            return "Export Code (.zip)"
+        return f"Download {self.code_blocks[0].filename}"[:80]
+
+    def _page_footer(self) -> str:
+        parts = []
+        if len(self.pages) > 1:
+            parts.append(f"Page {self.index + 1}/{len(self.pages)}")
+        if self.footer:
+            parts.append(self.footer[:1200])
+        return "-# " + " • ".join(parts) if parts else "-# Xypher AI • Components V2"
+
+    def _sync_controls(self) -> None:
+        if "first" in self._buttons:
+            self._buttons["first"].disabled = self.index <= 0
+            self._buttons["prev"].disabled = self.index <= 0
+            self._buttons["next"].disabled = self.index >= len(self.pages) - 1
+            self._buttons["last"].disabled = self.index >= len(self.pages) - 1
+            self._buttons["page"].label = f"{self.index + 1} / {len(self.pages)}"
+        if self._page_select is not None:
+            for option in self._page_select.options:
+                option.default = option.value == str(self.index)
+        self._body_display.content = self.pages[self.index]
+        self._footer_display.content = self._page_footer()
+
+    async def _edit_page(self, interaction: discord.Interaction, page: int) -> None:
+        self.index = max(0, min(page, len(self.pages) - 1))
+        self._sync_controls()
+        await interaction.response.edit_message(view=self)
+
+    async def _go_first(self, interaction: discord.Interaction) -> None:
+        await self._edit_page(interaction, 0)
+
+    async def _go_prev(self, interaction: discord.Interaction) -> None:
+        await self._edit_page(interaction, self.index - 1)
+
+    async def _go_next(self, interaction: discord.Interaction) -> None:
+        await self._edit_page(interaction, self.index + 1)
+
+    async def _go_last(self, interaction: discord.Interaction) -> None:
+        await self._edit_page(interaction, len(self.pages) - 1)
+
+    async def _page_noop(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
+
+    async def _jump_to_page(self, interaction: discord.Interaction) -> None:
+        try:
+            selected = int(self._page_select.values[0]) if self._page_select else 0
+        except (TypeError, ValueError, IndexError):
+            selected = 0
+        await self._edit_page(interaction, selected)
+
+    @staticmethod
+    def _can_manage(interaction: discord.Interaction, requester_id: int) -> bool:
+        if interaction.user.id == requester_id or requester_id == 0:
+            return True
+        perms = getattr(interaction.user, "guild_permissions", None)
+        return bool(perms and (perms.administrator or perms.manage_messages))
+
+    async def _send_v2_text(self, interaction: discord.Interaction, title: str, text: str) -> None:
+        from utils.cv2 import create_info_box
+
+        chunks = split_plain_markdown(text or "Done!", limit=1800)
+        first = create_info_box(title, chunks[0], timeout=180.0)
+        await interaction.response.send_message(view=first, ephemeral=True)
+        for chunk in chunks[1:5]:
+            await interaction.followup.send(view=create_info_box(title, chunk, timeout=180.0), ephemeral=True)
+        if len(chunks) > 5:
+            payload = text.encode("utf-8")
+            file = discord.File(io.BytesIO(payload), filename="xypher_full_response.md")
+            await interaction.followup.send(
+                view=create_info_box("Full response attached", f"The complete response has {len(text):,} characters."),
+                file=file,
+                ephemeral=True,
+            )
+
+    async def _read_all(self, interaction: discord.Interaction) -> None:
+        await self._send_v2_text(interaction, "Full AI response", self.full_text)
+
+    async def _download(self, interaction: discord.Interaction) -> None:
+        from utils.cv2 import create_success_box, create_warning_box
+
+        if self.attachments:
+            files = [discord.File(io.BytesIO(item.content), filename=item.filename) for item in self.attachments[:10]]
+            names = ", ".join(f"`{item.filename}`" for item in self.attachments[:5])
+            await interaction.response.send_message(
+                view=create_success_box("Download ready", f"Re-sending: {names}"),
+                files=files,
+                ephemeral=True,
+            )
+            return
+        dfile = package_code_blocks_as_file(self.code_blocks, base_name="xypher_code")
+        if dfile is None:
+            await interaction.response.send_message(view=create_warning_box("No downloadable files", "No code blocks were found."), ephemeral=True)
+            return
+        await interaction.response.send_message(
+            view=create_success_box("Code export ready", f"Packaged {len(self.code_blocks)} code block(s) into `{dfile.filename}`."),
+            file=dfile,
+            ephemeral=True,
+        )
+
+    async def _tldr(self, interaction: discord.Interaction) -> None:
+        if self.on_transform is None:
+            await interaction.response.send_message("Summary action is unavailable.", ephemeral=True)
+            return
+        await self.on_transform(interaction, "tldr")
+
+    async def _deep_dive(self, interaction: discord.Interaction) -> None:
+        if self.on_transform is None:
+            await interaction.response.send_message("Deep-dive action is unavailable.", ephemeral=True)
+            return
+        await self.on_transform(interaction, "deep_dive")
+
+    async def _save_markdown(self, interaction: discord.Interaction) -> None:
+        from utils.cv2 import create_success_box
+
+        payload = self.full_text.encode("utf-8")
+        file = discord.File(io.BytesIO(payload), filename="xypher_ai_response.md")
+        await interaction.response.send_message(
+            view=create_success_box("Markdown saved", f"Full response attached (`{len(payload) / 1024:.1f} KB`)."),
+            file=file,
+            ephemeral=True,
+        )
+
+    async def _plain_text(self, interaction: discord.Interaction) -> None:
+        from utils.cv2 import create_info_box, create_success_box
+
+        plain = strip_markdown_for_plain_copy(self.full_text)
+        if len(plain) <= 1800:
+            await interaction.response.send_message(view=create_info_box("Plain text", plain or "(empty)"), ephemeral=True)
+            return
+        file = discord.File(io.BytesIO(plain.encode("utf-8")), filename="xypher_ai_plain.txt")
+        await interaction.response.send_message(
+            view=create_success_box("Plain text attached", f"The response contains {len(plain):,} characters."),
+            file=file,
+            ephemeral=True,
+        )
+
+    async def _regenerate(self, interaction: discord.Interaction) -> None:
+        from utils.cv2 import create_warning_box
+
+        if not self._can_manage(interaction, self.requester_id):
+            await interaction.response.send_message(view=create_warning_box("Not allowed", "Only the requester can regenerate this answer."), ephemeral=True)
+            return
+        if self.on_regenerate is None:
+            await interaction.response.send_message(view=create_warning_box("Unavailable", "Regenerate is not available for this response."), ephemeral=True)
+            return
+        await self.on_regenerate(interaction)
+
+    async def _dismiss(self, interaction: discord.Interaction) -> None:
+        from utils.cv2 import create_warning_box
+
+        if not self._can_manage(interaction, self.requester_id):
+            await interaction.response.send_message(view=create_warning_box("Not allowed", "Only the requester or a moderator can dismiss this response."), ephemeral=True)
+            return
+        try:
+            await interaction.response.defer()
+            if interaction.message:
+                await interaction.message.delete()
+        except (discord.NotFound, discord.HTTPException):
+            pass
+        self.stop()
+
+    async def on_timeout(self) -> None:
+        for item in self.walk_children():
+            if isinstance(item, (discord.ui.Button, discord.ui.Select)):
+                item.disabled = True
+        if self.message is not None:
+            try:
+                await self.message.edit(view=self)
+            except (discord.NotFound, discord.HTTPException):
+                pass
+
+
+class AIChatOutputLayoutView(V2PagedOutputView):
+    """Components V2 conversational AI response with pagination and retained actions."""
+
+    def __init__(
+        self,
+        *,
+        title: str,
+        full_text: str,
+        requester_id: int,
+        attachments: Optional[List[GeneratedAttachment]] = None,
+        code_blocks: Optional[List[ExtractedCodeBlock]] = None,
+        footer: str = "",
+        on_transform: Optional[TransformCallback] = None,
+        on_regenerate: Optional[RegenerateCallback] = None,
+        timeout: float = 420.0,
+    ) -> None:
+        super().__init__(
+            title=title,
+            full_text=full_text,
+            requester_id=requester_id,
+            attachments=attachments,
+            code_blocks=code_blocks,
+            footer=footer,
+            on_transform=on_transform,
+            on_regenerate=on_regenerate,
+            timeout=timeout,
+        )
+
+
+# ── Legacy embed-backed conversational AI action bar ─────────────────
 
 
 class _PageJumpSelect(discord.ui.Select):
