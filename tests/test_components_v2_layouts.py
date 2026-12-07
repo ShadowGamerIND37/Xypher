@@ -147,6 +147,30 @@ def test_layout_builders_split_long_text_and_enforce_discord_container_limits():
         create_container(*(discord.ui.TextDisplay(str(index)) for index in range(11)))
 
 
+def test_logging_emoji_layout_splits_children_across_valid_containers(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = Path(__file__).resolve().parents[1] / "bot" / "cogs" / "commands" / "logging.py"
+    spec = importlib.util.spec_from_file_location("xypher_logging_layout_test", source)
+    assert spec and spec.loader
+    logging_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(logging_module)
+
+    view = logging_module.CV2EmbedAdapter("Emoji Added")
+    view.add_field("Emoji", "<:wave:123456789012345678> :wave:", inline=True)
+    view.add_field("ID", "123456789012345678", inline=True)
+    view.add_field("Animated", "No", inline=True)
+    view.add_field("Created by", "@moderator", inline=True)
+    view.set_footer(text="Emoji ID: 123456789012345678")
+
+    assert view.has_components_v2()
+    assert len(view.children) == 2
+    assert all(len(container.children) <= 10 for container in view.children)
+    content = _text_content(view)
+    assert "Emoji Added" in content
+    assert "Created by" in content
+    assert "Emoji ID: 123456789012345678" in content
+
+
 def test_confirmation_layout_wires_callbacks_and_restricts_interaction_owner():
     confirmed = AsyncMock()
     cancelled = AsyncMock()

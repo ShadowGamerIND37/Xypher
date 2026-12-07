@@ -53,7 +53,7 @@ MAX_SEARCH_RESULTS = 100
 
 Path(LOGS_DIR).mkdir(exist_ok=True)
 
-from utils.cv2 import CV2, build_container
+from utils.cv2 import CV2, add_container_groups
 from discord.ui import TextDisplay, Separator, ActionRow, LayoutView, Container, Select
 
 
@@ -185,15 +185,16 @@ class CV2EmbedAdapter(CV2):
         if self._footer:
             sections.append(f"*{self._footer}*")
 
-        container = build_container(
+        items = [
             TextDisplay(f"**{self._title}**"),
             *[
                 item
-                for s in sections
-                for item in (Separator(visible=True), TextDisplay(str(s)))
+                for section in sections
+                for item in (Separator(visible=True), TextDisplay(str(section)))
             ],
-        )
-        self.add_item(container)
+        ]
+        self.containers = add_container_groups(self, items, accent_color=self.color)
+        self.container = self.containers[0]
 
     def add_field(self, name, value, inline=False, **kwargs):
         self._fields.append((name, value))
