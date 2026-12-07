@@ -85,7 +85,7 @@ from .provider import (
     ProviderError,
     create_provider,
 )
-from .report_ui import AgentReportLayoutView, AgentReportView, build_result_embed, build_result_embeds, build_steps_detail_embed, build_steps_detail_text
+from .report_ui import AgentReportLayoutView, AgentReportView, build_result_embed, build_result_embeds, build_steps_detail_embed, build_steps_detail_text, should_show_execution_report
 from .sandbox import DockerSandboxRunner, SandboxExecutionResult, SandboxPolicy, SandboxWorkspace
 from .tool_registry import ToolRegistry
 from .tools import register_all_tools
@@ -142,6 +142,7 @@ __all__ = [
     "should_use_rich_embed",
     "strip_markdown_for_plain_copy",
     "build_result_embed",
+    "should_show_execution_report",
     "build_steps_detail_embed",
     "requires_confirmation",
     "AuditLogger",

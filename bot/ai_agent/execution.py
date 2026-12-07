@@ -22,7 +22,7 @@ from .models import (
     ToolContext,
     ToolResult,
 )
-from .permissions import PermissionChecker
+from .permissions import PermissionChecker, format_permission_list
 from .security import GuildLockManager, IdempotencyGuard, redact_secrets
 from .tool_registry import ToolRegistry
 
@@ -115,6 +115,25 @@ class ToolExecutor:
                         timeout=min(45.0, float(guild_config.max_execution_seconds)),
                     )
                     return result
+                except discord.Forbidden as exc:
+                    details = redact_secrets(str(exc))
+                    if tool.name == "move_role_position":
+                        hint = (
+                            "Discord denied the role move. Confirm the bot has Manage Roles and that its "
+                            "highest role is above the role being moved and the requested position."
+                        )
+                    elif tool.bot_permissions:
+                        hint = f"Discord denied this action. Check the bot's required permission(s): {format_permission_list(tool.bot_permissions)}."
+                    else:
+                        hint = "Discord denied this action because the bot lacks permission."
+                    message = f"{hint} Discord reported: {details}"
+                    return ToolResult(
+                        tool_name=tool.name,
+                        success=False,
+                        summary=message,
+                        error=message,
+                        status=StepStatus.DENIED,
+                    )
                 except discord.HTTPException as exc:
                     status_code = getattr(exc, "status", None)
                     if status_code == 429 and attempt < max_retries:
@@ -129,14 +148,6 @@ class ToolExecutor:
                         tool_name=tool.name,
                         success=False,
                         summary=f"Discord API error during `{tool.name}`: {redact_secrets(str(exc))}",
-                        error=redact_secrets(str(exc)),
-                        status=StepStatus.FAILED,
-                    )
-                except discord.Forbidden as exc:
-                    return ToolResult(
-                        tool_name=tool.name,
-                        success=False,
-                        summary=f"Discord permission denied during `{tool.name}`: {redact_secrets(str(exc))}",
                         error=redact_secrets(str(exc)),
                         status=StepStatus.FAILED,
                     )

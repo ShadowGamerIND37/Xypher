@@ -291,6 +291,35 @@ def test_dynamic_compact_tool_selection_slashes_token_usage():
     assert len(json.dumps(mod_schemas)) < full_chars * 0.25
 
 
+def test_punctuated_follow_up_inherits_recent_category_without_bypassing_tool_policy():
+    from ai_agent.models import GuildAgentConfig
+    from ai_agent.tool_registry import ToolRegistry
+    from ai_agent.tools import register_all_tools
+
+    registry = register_all_tools(ToolRegistry())
+    cfg = GuildAgentConfig(guild_id=1)
+    schemas = registry.get_openai_schemas(
+        cfg,
+        instruction="Could you do that again?",
+        recent_categories={"roles"},
+        compact=True,
+    )
+    names = {schema["function"]["name"] for schema in schemas}
+    assert "create_role" in names
+    assert "delete_message" not in names
+
+    restricted_cfg = GuildAgentConfig(guild_id=1, disabled_tools=["create_role"])
+    restricted_schemas = registry.get_openai_schemas(
+        restricted_cfg,
+        instruction="Could you do that again?",
+        recent_categories={"roles"},
+        compact=True,
+    )
+    restricted_names = {schema["function"]["name"] for schema in restricted_schemas}
+    assert "create_role" not in restricted_names
+    assert "list_roles" in restricted_names
+
+
 @pytest.mark.asyncio
 async def test_rich_execution_report_embed_and_interactive_view():
     from ai_agent.models import AgentResponse, ToolResult

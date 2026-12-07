@@ -113,7 +113,8 @@ ZCIRCLE = "<:zcircle:1448964410155470848>"
 ZCIRCLE_ALT1 = "<:zcircle:1448951351601270814>"
 ZCLOUD = "<:zCloud:1448951498213032036>"
 ZCOUNTING = "<:zcounting:1448949348103749713>"
-ZCROSS = "<:zcross:1448951767990796298>"
+# Keep the compatibility cross alias bound to the canonical cross emoji ID.
+ZCROSS = CROSS
 ZDIL = "<:zdil:1448949605676093540>"
 ZHUMAN = "<:zHuman:1448951509235531869>"
 ZMODULE = "<:zmodule:1448951340716785744>"
@@ -135,10 +136,11 @@ XYPHERHAMMER = "<:xypherhammer:1448949447617806458>"
 XYPHERLINKS = "<:xypherlinks:1448949436939239495>"
 XYPHERSYS = "<:xyphersys:1448949469650620426>"
 XYPHER_CODE = "<:xypher_code:1448949381436014662>"
-XYPHER_COMMAND = "<:xypher_command:1448949381436014662>"
+# These compatibility names share the same application emoji ID; keep its canonical name.
+XYPHER_COMMAND = XYPHER_CODE
 XYPHER_GLOBAL = "<:xypher_global:1448949370539217026>"
-XYPHER_OWNER = "<:xypher_owner:1448949381436014662>"
-XYPHER_SEARCH = "<:xypher_search:1448949381436014662>"
+XYPHER_OWNER = XYPHER_CODE
+XYPHER_SEARCH = XYPHER_CODE
 
 # ============================================================================
 # DISCORD CUSTOM EMOJIS (Animated)

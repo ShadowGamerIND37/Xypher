@@ -129,6 +129,7 @@ from ai_agent import (
     render_bar_chart,
     render_histogram_chart,
     render_line_chart,
+    should_show_execution_report,
     should_use_rich_embed,
     split_plain_markdown,
     text_crypto_utility,
@@ -2462,13 +2463,26 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             await self ._dispatch_agent_response (interaction .channel ,new_resp )
 
         first_embed =embeds [0 ] if embeds else None
+        title =getattr (first_embed ,"title",None ) or "Xypher AI"
+        title =re .sub (r"\s+\(\d+/\d+\)$","",title )
+        footer_text =getattr (getattr (first_embed ,"footer",None ),"text","") or ""
+        footer_parts =[part .strip ()for part in footer_text .split ("•")if part .strip ()]
+        metadata_parts =[
+            part for part in footer_parts
+            if not re .fullmatch (r"Page\s+\d+(?:/\d+)?",part ,flags =re .IGNORECASE )
+            and not part .startswith ("Xypher AI V5")
+        ]
+        metadata =" · " .join (metadata_parts )[:240]
+        colour =getattr (getattr (first_embed ,"colour",None ),"value",0x5865F2)
         return AIChatOutputLayoutView (
-            title =(getattr (first_embed ,"title",None ) or "Xypher AI"),
+            title =title ,
             full_text =full_text ,
             requester_id =requester_id ,
             attachments =attachments ,
             code_blocks =code_blocks ,
-            footer =getattr (getattr (first_embed ,"footer",None ),"text","") or "",
+            accent_color =colour or 0x5865F2 ,
+            metadata =metadata ,
+            footer ="Xypher AI V5" ,
             on_transform =_handle_transform ,
             on_regenerate =_handle_regenerate if original_instruction else None ,
         )
@@ -2597,12 +2611,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
 
         # If mutating tools were executed, files generated, or errors occurred, show rich interactive Execution Report
         discord_files =attachments_to_discord_files (response .attachments )if getattr (response ,"attachments",None )else []
-        has_agent_report = bool(
-            response.attachments
-            or response.failed_steps
-            or response.skipped_steps
-            or any(result.operation_id or result.verified for result in response.results)
-        )
+        has_agent_report = should_show_execution_report(response)
         if has_agent_report:
             report_view =self ._build_report_view (response, requester_id=requester_id)
             send_kwargs ={"view":report_view ,"allowed_mentions":mentions }
@@ -3705,8 +3714,8 @@ Support server: https://discord.gg/hp3Z8GZeef"""
 
         file =discord .File (io .BytesIO (png ),filename =fname )
         embed =discord .Embed (
-            title =f"{INDEX} {title}",
-            color =0x5865F2 ,
+            title =f"{STAR} Data Visualization · {title}",
+            color =0xF59E0B ,
             timestamp =discord .utils .utcnow (),
         )
         embed .set_image (url =f"attachment://{fname}")
@@ -3999,6 +4008,8 @@ Support server: https://discord.gg/hp3Z8GZeef"""
             full_text=summary,
             requester_id=ctx .author .id,
             attachments=[att],
+            accent_color=0xEC4899,
+            metadata=f"{result.width}×{result.height} · {result.engine} · {att.size_bytes / 1024:.1f} KB",
             footer=f"{BOT_FULL_VERSION} · Xypher Media Studio",
         )
         sent =await ctx .send (view=view,files=dfiles)

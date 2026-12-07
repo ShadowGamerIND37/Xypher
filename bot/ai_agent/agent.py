@@ -12,7 +12,7 @@ import re
 import sys
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import discord
 
@@ -33,6 +33,7 @@ from .context import ServerContextBuilder
 from .database import AgentDatabase
 from .emojis import CROSS, SKIP, THUNDER, TICK, ZAI, ZARROW, ZWARNING
 from .execution import ToolExecutor
+from .intent import is_role_reorder_request
 from .memory import AgentMemory
 from .models import (
     AgentResponse,
@@ -103,7 +104,43 @@ class XypherAgent:
             idempotency=self.idempotency,
         )
         self.rate_limiter = SlidingWindowRateLimiter(window_seconds=60)
+        self._recent_tool_categories: Dict[Tuple[int, int], Tuple[float, Tuple[str, ...]]] = {}
         self._initialized = False
+
+    def _recent_categories_for(self, guild_id: int, user_id: int) -> Set[str]:
+        """Return short-lived tool categories for ambiguous follow-up requests."""
+        key = (int(guild_id), int(user_id))
+        cached = self._recent_tool_categories.get(key)
+        if cached is None:
+            return set()
+        recorded_at, categories = cached
+        if time.monotonic() - recorded_at > 1800:
+            self._recent_tool_categories.pop(key, None)
+            return set()
+        return set(categories)
+
+    def _remember_tool_category(self, guild_id: int, user_id: int, tool_name: str) -> None:
+        """Keep only the three most recent categories to route terse follow-ups safely."""
+        tool = self.registry.get(tool_name)
+        if tool is None:
+            return
+        key = (int(guild_id), int(user_id))
+        now = time.monotonic()
+        cached = self._recent_tool_categories.pop(key, None)
+        categories = list(cached[1]) if cached and now - cached[0] <= 1800 else []
+        categories = [category for category in categories if category != tool.category]
+        categories.append(tool.category)
+        self._recent_tool_categories[key] = (now, tuple(categories[-3:]))
+
+        expired = [
+            cache_key
+            for cache_key, (recorded_at, _) in self._recent_tool_categories.items()
+            if now - recorded_at > 1800
+        ]
+        for cache_key in expired:
+            self._recent_tool_categories.pop(cache_key, None)
+        while len(self._recent_tool_categories) > 1000:
+            self._recent_tool_categories.pop(next(iter(self._recent_tool_categories)))
 
     async def initialize(self) -> None:
         if not self._initialized:
@@ -204,11 +241,14 @@ class XypherAgent:
         if guild_config.memory_enabled:
             await self.memory.add_message(guild_id, author_id, "user", instruction, {"request_id": request_id})
 
-        # Expose the complete enabled tool catalog on every turn. Keep schemas compact
-        # to limit TPM usage, while the registry still enforces per-guild allow/deny and
-        # internet-access settings.
+        # Route only the enabled tools relevant to this request; the registry still
+        # enforces per-guild allow/deny and internet-access settings. Recent categories
+        # are supplied only so explicit follow-ups such as "do that again" keep context.
+        recent_categories = self._recent_categories_for(guild_id, author_id)
         tools_schema = self.registry.get_openai_schemas(
             guild_config,
+            instruction=instruction,
+            recent_categories=recent_categories,
             compact=True,
         )
 
@@ -223,6 +263,8 @@ class XypherAgent:
         max_iterations = min(guild_config.max_tool_calls + 2, 16)
         model_used = guild_config.model
         final_text = ""
+        role_reorder_requested = is_role_reorder_request(instruction)
+        role_move_nudge_sent = False
 
         while iterations < max_iterations:
             elapsed = time.monotonic() - start_time
@@ -239,7 +281,7 @@ class XypherAgent:
             try:
                 provider_msg = await self.provider.chat_completion(
                     messages=messages,
-                    tools=tools_schema if total_tool_calls < guild_config.max_tool_calls else None,
+                    tools=tools_schema if tools_schema and total_tool_calls < guild_config.max_tool_calls else None,
                     model=guild_config.model,
                     temperature=0.3,
                     max_tokens=4096,
@@ -281,6 +323,33 @@ class XypherAgent:
                 )
 
             if not provider_msg.tool_calls:
+                role_move_attempted = any(
+                    result.tool_name == "move_role_position"
+                    for result in executed_results + failed_results + skipped_results
+                )
+                if (
+                    role_reorder_requested
+                    and not role_move_nudge_sent
+                    and not role_move_attempted
+                    and total_tool_calls < guild_config.max_tool_calls
+                ):
+                    role_move_nudge_sent = True
+                    messages.append({"role": "assistant", "content": provider_msg.content or ""})
+                    messages.append(
+                        {
+                            "role": "system",
+                            "content": (
+                                "The user's request explicitly asks for a role-order change, but no "
+                                "`move_role_position` call has been made. The previous response only "
+                                "inspected state and is not completion. Use the exact role IDs already "
+                                "present in the request/tool results and call `move_role_position` with "
+                                "`role_id`, `relative_to_role_id`, and `placement`. If blocked, report "
+                                "the tool's exact blocker; do not say the roles were moved."
+                            ),
+                        }
+                    )
+                    continue
+
                 final_text = provider_msg.content or self._synthesize_report(
                     executed_results, failed_results, skipped_results
                 )
@@ -379,6 +448,7 @@ class XypherAgent:
                     messages.append(self._tool_message(tc.call_id, tc.tool_name, fail.to_llm_payload()))
                     continue
 
+                self._remember_tool_category(guild_id, author_id, tc.tool_name)
                 if validation.requires_approval:
                     if len(pending_approval_steps) >= guild_config.max_plan_steps:
                         skip = ToolResult(
@@ -485,6 +555,44 @@ class XypherAgent:
         if not final_text:
             final_text = self._synthesize_report(executed_results, failed_results, skipped_results)
 
+        if role_reorder_requested:
+            verified_move = next(
+                (result for result in reversed(executed_results) if result.tool_name == "move_role_position" and result.success and result.verified),
+                None,
+            )
+            failed_move = next(
+                (result for result in reversed(failed_results) if result.tool_name == "move_role_position"),
+                None,
+            )
+            skipped_move = next(
+                (result for result in reversed(skipped_results) if result.tool_name == "move_role_position"),
+                None,
+            )
+            unverified_move = next(
+                (result for result in reversed(executed_results) if result.tool_name == "move_role_position"),
+                None,
+            )
+            if verified_move is not None:
+                if verified_move.summary and verified_move.summary.casefold() not in final_text.casefold():
+                    final_text = f"{final_text.rstrip()}\n\n{TICK} Verified role change: {verified_move.summary}".strip()
+            elif failed_move is not None:
+                blocker = redact_secrets(failed_move.error or failed_move.summary or "The move failed without a specific reason.")
+                final_text = f"{ZWARNING} **The role move was not completed.**\n{blocker}"
+            elif skipped_move is not None:
+                final_text = f"{ZWARNING} **The role move was not executed.**\n{redact_secrets(skipped_move.summary)}"
+            elif unverified_move is not None:
+                final_text = (
+                    f"{ZWARNING} **The role move could not be verified.**\n"
+                    "Discord did not confirm the requested role order, so I cannot claim the move succeeded. "
+                    "Inspect the current positions before retrying."
+                )
+            else:
+                final_text = (
+                    f"{ZWARNING} **No role move was executed.**\n"
+                    "The recorded tools only inspected roles; no change was made, and no permission or "
+                    "hierarchy blocker was returned because the move tool was never attempted."
+                )
+
         attachments = list(getattr(ctx, "_generated_attachments", []) or [])
         final_text, attachments = self._ensure_zip_download_if_requested(instruction, final_text, attachments)
         # Format raw LLM output cleanly for Discord (convert markdown tables, humanize LaTeX math, strip stray tags)
@@ -571,6 +679,7 @@ class XypherAgent:
                     )
                 )
             else:
+                self._remember_tool_category(guild.id, approver.id, step.tool_name)
                 validated_steps.append(recheck.step)
 
         revalidated_plan = ExecutionPlan(
@@ -708,7 +817,7 @@ class XypherAgent:
         return (
             f"{persona}\n"
             f"RULES (version={BOT_FULL_VERSION}, policy={guild_config.execution_policy.value}):\n"
-            "- Hold natural chat, answer live real-world queries, generate PNG banners/logos/images & animated GIFs, analyze data & PNG charts, write/debug/package code & ZIP projects, research the web/GitHub, OR manage the Discord server using registered tools. Never claim an action happened unless a tool returned success=true.\n"
+            "- Hold natural chat, answer live real-world queries, generate PNG banners/logos/images & animated GIFs, analyze data & PNG charts, write/debug/package code & ZIP projects, research the web/GitHub, OR manage the Discord server using registered tools. For server changes, never claim completion unless a mutating tool returned success=true and verified=true; read-only inspections do not count as completed changes.\n"
             f"- OFFICIAL VERSION & CHANGELOGS: Your official bot version is `{BOT_FULL_VERSION}` (AI Engine `{AI_ENGINE_VERSION}`). Whenever anyone asks for your version, changelogs, updates, upgrades, or what's new, ALWAYS call `get_bot_version_and_changelog` and present the custom-emoji changelog clearly.\n"
             "- BUILT-IN MEDIA GENERATION STUDIO: You HAVE built-in image, banner, logo, and animated GIF generation tools! ALWAYS invoke `generate_banner` (PNG banners like 960x540 red banner with text), `generate_logo` (512x512 emblems/logos), `generate_gif` (looping animated GIFs: neon_pulse, wave, typing, matrix, rainbow, sparkle), or `generate_image` (posters, cards, thumbnails, artwork) so Discord attaches the real PNG/GIF directly! NEVER say you lack an image/banner/logo/GIF generation tool.\n"
             "- For live real-world data ALWAYS prefer dedicated V4 tools over generic web search: `get_live_weather` (weather/temperature/AQI/forecast), `get_world_time` (local city time), `convert_currency` (live forex/units), `get_crypto_price` (crypto prices), `get_live_news` (headlines), `get_wikipedia_summary` (encyclopedia).\n"
@@ -717,6 +826,7 @@ class XypherAgent:
             "- For message management: use `purge_messages` to bulk-delete up to 200 messages (defaults to current channel if `channel_id` omitted, supports user/bot/keyword filters), `fetch_recent_messages` to read/summarize recent chat, `create_poll` for reaction polls, and `check_my_permissions` to audit user/bot permissions.\n"
             "- NEVER tell the user you lack a built-in channel/role/bulk-delete/moderation/management/media tool or ask them to 'grant you a tool'. If any tool returns status=`denied` due to insufficient user or bot permissions, clearly tell the user the exact Discord permission(s) missing.\n"
             "- Use live snapshot/inspection tools before mutating; never guess IDs. Run multi-step workflows in dependency order using real returned IDs.\n"
+            "- For role-order requests such as moving one role above, below, or under another, inspect the roles if needed and then call `move_role_position` with `role_id`, `relative_to_role_id`, and `placement` (`below` means a lower hierarchy position; `above` means higher). Do not stop after inspections or guess an absolute position when the reference role is known. Only report the move complete after the mutation returns success=true and verified=true; relay any exact permission or hierarchy blocker, and request approval when policy requires it.\n"
             "- Batch multi-channel setups with `bulk_create_channels` and emit multiple independent tool calls in parallel per turn.\n"
             "- When asked to build a multi-file app/website/bot/plugin or send a downloadable ZIP, ALWAYS invoke `generate_project_zip` (with `package_zip=true`) — or `generate_code_file` for a single file — so Discord attaches the real downloadable file automatically. NEVER invent or fabricate fake `[Download project.zip](...)` URLs!\n"
             "- Format outputs cleanly for Discord: use clear **bold headings**, concise bullet lists, properly language-tagged ```code blocks```, and scannable highlights without unnecessary filler.\n"
@@ -737,7 +847,7 @@ class XypherAgent:
 
     @staticmethod
     def _build_verified_summary(results: List[ToolResult]) -> Optional[str]:
-        mutating_ok = [r for r in results if r.success and r.verified]
+        mutating_ok = [r for r in results if r.success and r.verified and r.operation_id]
         if not mutating_ok:
             return None
         lines = [f"• **{r.tool_name}**: {r.summary}" for r in mutating_ok[:10]]
@@ -753,9 +863,10 @@ class XypherAgent:
     ) -> str:
         lines: List[str] = []
         if succeeded:
-            lines.append(f"Completed **{len(succeeded)}** operation(s):")
+            lines.append(f"Completed **{len(succeeded)}** tool call(s):")
             for r in succeeded[:10]:
-                lines.append(f"{ZARROW} {TICK} {r.summary}")
+                kind = "change" if r.operation_id else "tool result"
+                lines.append(f"{ZARROW} {TICK} {kind}: {r.summary}")
         if failed:
             lines.append(f"Failed **{len(failed)}** operation(s):")
             for r in failed[:10]:
