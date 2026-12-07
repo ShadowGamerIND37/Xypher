@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from .intent import is_role_reorder_request
 from .models import GuildAgentConfig, ToolDefinition
 from .security import validate_snowflake
 
@@ -148,8 +149,9 @@ _CATEGORY_KEYWORDS: Dict[str, Tuple[str, ...]] = {
     ),
 }
 
-_FOLLOWUP_HINTS: Tuple[str, ...] = (
-    "that", "those", "them", "it", "same", "again", "previous", "last", "undo", "revert", "rollback",
+_FOLLOWUP_RE = re.compile(
+    r"\b(?:that|those|them|it|same|again|previous|last|undo|revert|rollback)\b",
+    re.IGNORECASE,
 )
 _CORE_INSPECTION_TOOLS: Set[str] = {"get_server_info", "find_resource"}
 _UNDO_TOOLS: Set[str] = {"undo_last_operation", "list_recent_operations"}
@@ -187,6 +189,10 @@ class ToolRegistry:
         low = (instruction or "").lower()
         selected: Set[str] = set()
         pinned: Set[str] = set(_CORE_INSPECTION_TOOLS)
+
+        if is_role_reorder_request(instruction):
+            selected.add("roles")
+            pinned.update({"move_role_position", "list_roles", "inspect_role"})
 
         for cat, keywords in _CATEGORY_KEYWORDS.items():
             if any(kw in low for kw in keywords):
@@ -253,7 +259,7 @@ class ToolRegistry:
             pinned.update(_UNDO_TOOLS)
 
         # Follow-up references inherit recent categories or core structure tools
-        if any(f" {hint} " in f" {low} " for hint in _FOLLOWUP_HINTS):
+        if _FOLLOWUP_RE.search(low):
             if recent_categories:
                 selected.update(recent_categories)
             elif not selected:

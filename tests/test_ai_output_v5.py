@@ -21,7 +21,7 @@ from ai_agent.output_engine import (
     should_use_rich_embed,
     strip_markdown_for_plain_copy,
 )
-from ai_agent.report_ui import AgentReportView
+from ai_agent.report_ui import AgentReportView, should_show_execution_report
 
 
 def test_format_ai_output_tables_latex_headings_and_code_preservation():
@@ -103,6 +103,98 @@ def test_should_use_rich_embed_modes_and_plain_strip():
     assert "Hello" in plain and "x = 1" in plain
 
 
+def test_verified_read_only_tools_do_not_select_server_mutation_theme():
+    response = AgentResponse(
+        text="Inspected the role position.",
+        request_id="req_read_only_theme",
+        results=[
+            ToolResult(
+                tool_name="inspect_role",
+                success=True,
+                summary="Role is at position 26.",
+                verified=True,
+            )
+        ],
+    )
+
+    assert classify_response(response.text, response).category == "inspection"
+    assert should_show_execution_report(response) is False
+
+    mutating_response = AgentResponse(
+        text="Moved the role.",
+        request_id="req_role_mutation_theme",
+        results=[
+            ToolResult(
+                tool_name="move_role_position",
+                success=True,
+                summary="Moved role below Bots.",
+                verified=True,
+                operation_id="op_role_move",
+            )
+        ],
+    )
+    assert classify_response(mutating_response.text, mutating_response).category == "role_management"
+    assert should_show_execution_report(mutating_response) is True
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "expected_category"),
+    [
+        ("generate_image", "media"),
+        ("get_crypto_price", "live_data"),
+        ("analyze_dataset", "data"),
+        ("generate_chart", "data"),
+        ("deep_web_research", "research"),
+        ("run_code_sandbox", "code"),
+        ("ban_member", "moderation"),
+        ("move_role_position", "role_management"),
+        ("create_channel", "server_setup"),
+        ("purge_messages", "message_tools"),
+        ("edit_server_settings", "server_admin"),
+        ("inspect_role", "inspection"),
+        ("recall_memory", "memory"),
+    ],
+)
+def test_registered_ai_tool_families_get_distinct_card_themes(tool_name, expected_category):
+    response = AgentResponse(
+        text="Tool result.",
+        request_id=f"req_{tool_name}",
+        results=[ToolResult(tool_name=tool_name, success=True, summary="Done.", operation_id="op_test")],
+    )
+
+    assert classify_response(response.text, response).category == expected_category
+
+
+def test_standalone_ai_command_titles_choose_a_matching_card_theme():
+    assert classify_response("Rows analyzed", title_override="Data Analysis — sales").category == "data"
+    assert classify_response("Research brief", title_override="GitHub Analysis — owner/repo").category == "research"
+    assert classify_response("Patch output", title_override="Xypher AI V5 Debug Report").category == "code"
+    assert classify_response("Archive contents", title_override="ZIP Archive Analysis — demo.zip").category == "project"
+
+
+def test_every_registered_ai_tool_has_a_specific_card_theme():
+    from ai_agent.tool_registry import ToolRegistry
+    from ai_agent.tools import register_all_tools
+
+    registry = ToolRegistry()
+    register_all_tools(registry)
+    for tool in registry.list_tools():
+        response = AgentResponse(
+            text="Tool output.",
+            request_id=f"theme_{tool.name}",
+            results=[
+                ToolResult(
+                    tool_name=tool.name,
+                    success=True,
+                    summary="Completed.",
+                    operation_id="op_theme" if tool.mutating else None,
+                )
+            ],
+        )
+        theme = classify_response(response.text, response)
+        assert theme.category != "general", f"{tool.name} in {tool.category} has no card theme"
+
+
 @pytest.mark.asyncio
 async def test_output_embeds_themes_and_interactive_chat_output_view():
     resp = AgentResponse(
@@ -148,7 +240,7 @@ async def test_output_embeds_themes_and_interactive_chat_output_view():
     rep_resp = AgentResponse(
         text="Created channel #general",
         request_id="req_rep_1",
-        results=[ToolResult(tool_name="create_text_channel", success=True, summary="Created #general", verified=True)],
+        results=[ToolResult(tool_name="create_text_channel", success=True, summary="Created #general", verified=True, operation_id="op_general")],
         attachments=[GeneratedAttachment(filename="proj.zip", content=b"PK\x05\x06" + b"\x00" * 18, content_type="application/zip")],
     )
     rview = AgentReportView(response=rep_resp, requester_id=99)
@@ -230,7 +322,7 @@ async def test_zero_truncation_long_output_pagination_page_jump_and_report_embed
     long_report_resp = AgentResponse(
         text=huge_text,
         request_id="req_long_report",
-        results=[ToolResult(tool_name="create_text_channel", success=True, summary="Created #guide", verified=True)],
+        results=[ToolResult(tool_name="create_text_channel", success=True, summary="Created #guide", verified=True, operation_id="op_guide")],
     )
     rep_embeds = build_result_embeds(long_report_resp)
     assert len(rep_embeds) >= 4

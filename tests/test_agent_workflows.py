@@ -11,7 +11,7 @@ from conftest import MockCategory, MockChannel
 
 
 @pytest.mark.asyncio
-async def test_agent_exposes_all_enabled_tools_on_every_model_turn(agent_env):
+async def test_agent_routes_only_relevant_tools_for_each_instruction(agent_env):
     guild, _, db, _, make_agent = agent_env
     channel = guild.channels[1]
     agent, provider = make_agent([ProviderMessage(content="Hello!", model="mock-model")])
@@ -21,11 +21,72 @@ async def test_agent_exposes_all_enabled_tools_on_every_model_turn(agent_env):
     sent_tools = provider.recorded_calls[0]["tools"]
     sent_names = {schema["function"]["name"] for schema in sent_tools}
     guild_config = await db.get_guild_config(guild.id)
-    expected_tools = agent.registry.get_openai_schemas(guild_config, compact=True)
+    expected_tools = agent.registry.get_openai_schemas(
+        guild_config,
+        instruction="Hello there",
+        compact=True,
+    )
     expected_names = {schema["function"]["name"] for schema in expected_tools}
 
-    assert len(expected_names) >= 80
     assert sent_names == expected_names
+    assert sent_names == {"get_server_info", "find_resource"}
+    assert "create_channel" not in sent_names
+    assert "delete_message" not in sent_names
+
+
+@pytest.mark.asyncio
+async def test_agent_routes_ambiguous_follow_up_from_recent_tool_category(agent_env):
+    guild, _, _, _, make_agent = agent_env
+    channel = guild.channels[1]
+    agent, provider = make_agent(
+        [
+            ProviderMessage(
+                tool_calls=[
+                    ToolCallRequest(
+                        call_id="role-create",
+                        tool_name="create_role",
+                        arguments={"name": "Visitor"},
+                    )
+                ],
+                model="mock-model",
+            ),
+            ProviderMessage(content="Created the Visitor role.", model="mock-model"),
+            ProviderMessage(content="Sure, I can help with that again.", model="mock-model"),
+        ]
+    )
+
+    await agent.handle_instruction("Create a role named Visitor.", guild, channel, guild.owner)
+    await agent.handle_instruction("Could you do that again?", guild, channel, guild.owner)
+
+    assert len(provider.recorded_calls) == 3
+    follow_up_tools = provider.recorded_calls[2]["tools"]
+    follow_up_names = {schema["function"]["name"] for schema in follow_up_tools}
+    assert "create_role" in follow_up_names
+    assert "delete_message" not in follow_up_names
+    assert agent._recent_categories_for(guild.id, guild.owner.id) == {"roles"}
+
+
+@pytest.mark.asyncio
+async def test_recent_tool_category_cache_is_scoped_bounded_and_expires(agent_env):
+    import time
+
+    guild, _, _, _, make_agent = agent_env
+    agent, _ = make_agent([])
+    user_id = guild.owner.id
+
+    agent._remember_tool_category(guild.id, user_id, "create_role")
+    agent._remember_tool_category(guild.id, user_id, "create_channel")
+    agent._remember_tool_category(guild.id, user_id, "delete_message")
+    agent._remember_tool_category(guild.id, user_id, "get_live_weather")
+
+    assert agent._recent_categories_for(guild.id, user_id) == {"channels", "messages", "v4_live_data"}
+    assert agent._recent_categories_for(guild.id, user_id + 1) == set()
+    assert agent._recent_categories_for(guild.id + 1, user_id) == set()
+
+    cache_key = (guild.id, user_id)
+    agent._recent_tool_categories[cache_key] = (time.monotonic() - 1801, ("roles",))
+    assert agent._recent_categories_for(guild.id, user_id) == set()
+    assert cache_key not in agent._recent_tool_categories
 
 
 @pytest.mark.asyncio
@@ -320,5 +381,6 @@ async def test_failed_discord_api_and_rate_limit_retry(agent_env, monkeypatch):
     )
     resp2 = await agent2.handle_instruction("Create BlockedCat category", guild, channel, guild.owner)
     assert len(resp2.failed_steps) == 1
-    assert resp2.failed_steps[0].status == StepStatus.FAILED
+    assert resp2.failed_steps[0].status == StepStatus.DENIED
+    assert "Manage Channels" in (resp2.failed_steps[0].error or "")
     assert "Missing Permissions" in (resp2.failed_steps[0].error or "")

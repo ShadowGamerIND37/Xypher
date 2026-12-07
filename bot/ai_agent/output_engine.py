@@ -12,13 +12,17 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import discord
+from discord.ui.media_gallery import MediaGalleryItem
 
 from .emojis import (
     ARROWRED,
+    CHANNEL,
     CODEBASE,
     CROSS,
     DELETE_ALT1,
     INFO,
+    LOCK,
+    MESSAGE,
     STAR,
     SYSTEM,
     THUNDER,
@@ -26,8 +30,11 @@ from .emojis import (
     XYPHERLINKS,
     ZAI,
     ZARROW,
+    ZBAN,
+    ZPEOPLE,
     ZROCKET,
     ZSAFE,
+    ZSETTINGS,
     ZWARNING,
 )
 from .models import AgentResponse, GeneratedAttachment
@@ -338,32 +345,100 @@ def classify_response(
     response: Optional[AgentResponse] = None,
     title_override: Optional[str] = None,
 ) -> OutputTheme:
-    """Select an appropriate Discord visual theme (category, title, custom emoji, accent color)."""
-    if response and response.error:
-        return OutputTheme("error", title_override or "Xypher AI • Notice", ZWARNING, 0xEF4444)
+    """Select a readable, tool-aware card theme for every AI output family."""
+    def theme(category: str, title: str, emoji: str, color: int) -> OutputTheme:
+        return OutputTheme(category, title_override or title, emoji, color)
 
-    tool_names = set()
-    if response:
-        for r in list(response.results) + list(response.failed_steps):
-            tool_names.add(r.tool_name)
-        if any(a.filename.lower().endswith(".zip") for a in (response.attachments or [])):
-            return OutputTheme("project", title_override or "Xypher AI • Project Archive", ZROCKET, 0x6366F1)
+    if response and response.error:
+        return theme("error", "Xypher AI • Notice", ZWARNING, 0xEF4444)
+
+    tool_names = {
+        result.tool_name
+        for result in (list(response.results) + list(response.failed_steps))
+    } if response else set()
+    attachments = list(response.attachments or []) if response else []
+
+    if any(item.filename.lower().endswith(".zip") for item in attachments):
+        return theme("project", "Xypher AI • Project Archive", ZROCKET, 0x6366F1)
 
     if tool_names & {"generate_banner", "generate_logo", "generate_gif", "generate_image"}:
-        return OutputTheme("media", title_override or "Xypher AI • Media Studio", ZROCKET, 0xEC4899)
+        return theme("media", "Xypher AI • Media Studio", ZROCKET, 0xEC4899)
     if tool_names & {"get_bot_version_and_changelog"}:
-        return OutputTheme("release", title_override or f"{BOT_FULL_VERSION} • Release Notes", STAR, 0x5865F2)
-    if tool_names & {"get_weather", "get_live_weather", "get_world_time", "convert_currency", "get_crypto_price", "get_live_news", "get_news_headlines", "get_wikipedia_summary", "wikipedia_lookup"}:
-        return OutputTheme("live_data", title_override or "Xypher AI • Live Intelligence", THUNDER, 0x0EA5E9)
-    if tool_names & {"analyze_data_table", "generate_chart_image", "scientific_calculate", "convert_units", "convert_data_format"}:
-        return OutputTheme("data", title_override or "Xypher AI • Data & Analytics", STAR, 0xF59E0B)
-    if tool_names & {"deep_web_research", "analyze_github_repo"}:
-        return OutputTheme("research", title_override or "Xypher AI • Research Brief", XYPHERLINKS, 0x3B82F6)
-    if tool_names & {"generate_project_zip", "generate_code_file", "run_code_sandbox"} or extract_code_blocks(text):
-        return OutputTheme("code", title_override or "Xypher AI • Code Studio", CODEBASE, 0x06B6D4)
-    if response and any(r.operation_id or r.verified for r in response.results):
-        return OutputTheme("server_ops", title_override or "Xypher AI • Server Agent", ZSAFE, 0x10B981)
-    return OutputTheme("general", title_override or "Xypher AI", ZAI, 0x5865F2)
+        return theme("release", f"{BOT_FULL_VERSION} • Release Notes", STAR, 0x5865F2)
+    if tool_names & {
+        "get_weather", "get_live_weather", "get_world_time", "convert_currency",
+        "get_crypto_price", "get_live_news", "get_news_headlines", "get_wikipedia_summary",
+        "wikipedia_lookup",
+    }:
+        return theme("live_data", "Xypher AI • Live Intelligence", THUNDER, 0x0EA5E9)
+    if tool_names & {
+        "analyze_dataset", "analyze_data_table", "generate_chart", "generate_chart_image",
+        "scientific_calculate", "convert_units", "convert_data_format", "text_crypto_utility",
+    }:
+        return theme("data", "Xypher AI • Data & Analytics", STAR, 0xF59E0B)
+    if tool_names & {"deep_web_research", "analyze_github_repo", "web_search"}:
+        return theme("research", "Xypher AI • Research Brief", XYPHERLINKS, 0x3B82F6)
+    if tool_names & {"generate_project_zip", "generate_code_file", "run_code_sandbox"}:
+        return theme("code", "Xypher AI • Code Studio", CODEBASE, 0x06B6D4)
+
+    if tool_names & {
+        "kick_member", "ban_member", "unban_member", "timeout_member", "remove_timeout",
+        "warn_member", "clear_warnings", "get_moderation_history",
+    }:
+        return theme("moderation", "Xypher AI • Moderation", ZBAN, 0xEF4444)
+    if tool_names & {"create_role", "delete_role", "edit_role", "move_role_position", "assign_role", "remove_role"}:
+        return theme("role_management", "Xypher AI • Role Management", ZPEOPLE, 0x8B5CF6)
+    if tool_names & {
+        "create_channel", "bulk_create_channels", "delete_channel", "bulk_delete_channels",
+        "rename_channel", "edit_channel", "move_channel", "clone_channel", "reorder_channels",
+        "sync_channel_permissions", "create_category", "rename_category", "delete_category",
+        "move_channels_to_category", "reorganize_category", "clone_category_layout",
+        "set_channel_permissions", "reset_channel_permissions", "configure_channel_visibility",
+    }:
+        return theme("server_setup", "Xypher AI • Server Setup", CHANNEL, 0x14B8A6)
+    if tool_names & {
+        "send_message", "send_embed", "edit_message", "delete_message", "purge_messages",
+        "fetch_recent_messages", "create_poll", "pin_message", "unpin_message",
+    }:
+        return theme("message_tools", "Xypher AI • Message Tools", MESSAGE, 0x2563EB)
+    if tool_names & {
+        "list_webhooks", "create_webhook", "delete_webhook", "list_emojis", "delete_emoji",
+        "list_stickers", "delete_sticker", "list_invites", "create_invite", "delete_invite",
+        "edit_server_settings", "edit_member_nickname", "move_voice_member", "undo_last_operation",
+    }:
+        return theme("server_admin", "Xypher AI • Server Controls", ZSETTINGS, 0xF97316)
+    if tool_names & {
+        "get_server_info", "list_categories", "list_channels", "inspect_category", "list_roles",
+        "inspect_role", "inspect_channel_permissions", "find_resource", "list_recent_operations",
+        "check_my_permissions",
+    }:
+        return theme("inspection", "Xypher AI • Server Insights", INFO, 0x64748B)
+    if tool_names & {"recall_memory"}:
+        return theme("memory", "Xypher AI • Memory", ZAI, 0x6366F1)
+
+    # Standalone /ai commands do not always create AgentResponse tool records.
+    # Their explicit titles still carry enough context for a useful themed card.
+    title_hint = (title_override or "").casefold()
+    if any(term in title_hint for term in ("data analysis", "dataset", "chart", "analytics")):
+        return theme("data", "Xypher AI • Data & Analytics", STAR, 0xF59E0B)
+    if any(term in title_hint for term in ("github", "research", "web search", "sources")):
+        return theme("research", "Xypher AI • Research Brief", XYPHERLINKS, 0x3B82F6)
+    if "zip archive" in title_hint or "project archive" in title_hint:
+        return theme("project", "Xypher AI • Project Archive", ZROCKET, 0x6366F1)
+    if any(term in title_hint for term in ("sandbox", "debug report", "code studio")):
+        return theme("code", "Xypher AI • Code Studio", CODEBASE, 0x06B6D4)
+    if any(term in title_hint for term in ("weather", "currency", "crypto", "wikipedia", "live news", "world time")):
+        return theme("live_data", "Xypher AI • Live Intelligence", THUNDER, 0x0EA5E9)
+    if any(term in title_hint for term in ("banner", "logo", "generated image", "media studio")):
+        return theme("media", "Xypher AI • Media Studio", ZROCKET, 0xEC4899)
+    if extract_code_blocks(text):
+        return theme("code", "Xypher AI • Code Studio", CODEBASE, 0x06B6D4)
+
+    if any(item.filename.lower().endswith((".png", ".gif", ".jpg", ".jpeg", ".webp")) for item in attachments):
+        return theme("media", "Xypher AI • Media Studio", ZROCKET, 0xEC4899)
+    if response and any(result.operation_id for result in response.results):
+        return theme("server_ops", "Xypher AI • Server Agent", ZSAFE, 0x10B981)
+    return theme("general", "Xypher AI", ZAI, 0x5865F2)
 
 
 def should_use_rich_embed(
@@ -680,6 +755,7 @@ class V2PagedOutputView(discord.ui.LayoutView):
         attachments: Optional[List[GeneratedAttachment]] = None,
         code_blocks: Optional[List[ExtractedCodeBlock]] = None,
         accent_color: int = 0x5865F2,
+        metadata: str = "",
         footer: str = "",
         attachment_details: Optional[str] = None,
         on_transform: Optional[TransformCallback] = None,
@@ -696,6 +772,7 @@ class V2PagedOutputView(discord.ui.LayoutView):
         self.attachments = list(attachments or [])
         self.code_blocks = list(code_blocks or [])
         self.accent_color = accent_color
+        self.metadata = (metadata or "").strip()[:240]
         self.footer = footer
         self.attachment_details = attachment_details
         self.on_transform = on_transform
@@ -708,7 +785,10 @@ class V2PagedOutputView(discord.ui.LayoutView):
         self._buttons: Dict[str, discord.ui.Button] = {}
         self._page_select: Optional[discord.ui.Select] = None
 
-        self._title_display = discord.ui.TextDisplay(f"## {self.title}")
+        header_text = f"## {self.title}"
+        if self.metadata:
+            header_text += f"\n-# {self.metadata}"
+        self._title_display = discord.ui.TextDisplay(header_text)
         self._body_display = discord.ui.TextDisplay(self.pages[0])
         self._file_display: Optional[discord.ui.TextDisplay] = None
         self._footer_display = discord.ui.TextDisplay("")
@@ -717,6 +797,9 @@ class V2PagedOutputView(discord.ui.LayoutView):
             discord.ui.Separator(visible=True),
             self._body_display,
         ]
+        preview = self._make_attachment_preview()
+        if preview is not None:
+            base_items.append(preview)
         details = self._make_attachment_details()
         if details:
             self._file_display = discord.ui.TextDisplay(details)
@@ -824,6 +907,33 @@ class V2PagedOutputView(discord.ui.LayoutView):
             lines.append(f"…and {len(self.attachments) - 10} more file(s)")
         lines.append("Use the download action below to re-send the files privately.")
         return "\n".join(lines)[:3500]
+
+    def _make_attachment_preview(self) -> Optional[discord.ui.Item[Any]]:
+        """Render uploaded AI artifacts inside the card instead of leaving orphaned attachments."""
+        if not self.attachments:
+            return None
+
+        image_items = []
+        first_file = None
+        image_suffixes = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+        # Every current V2 sender attaches at least the first five artifacts; only reference those here.
+        for attachment in self.attachments[:5]:
+            filename = str(getattr(attachment, "filename", "") or "")
+            if not filename:
+                continue
+            if filename.lower().endswith(image_suffixes):
+                description = str(getattr(attachment, "description", "") or "").strip()[:256] or None
+                image_items.append(
+                    MediaGalleryItem(f"attachment://{filename}", description=description)
+                )
+            elif first_file is None:
+                first_file = filename
+
+        if image_items:
+            return discord.ui.MediaGallery(*image_items)
+        if first_file is not None:
+            return discord.ui.File(f"attachment://{first_file}")
+        return None
 
     def _download_label(self) -> str:
         if self.attachments:
@@ -1018,6 +1128,8 @@ class AIChatOutputLayoutView(V2PagedOutputView):
         requester_id: int,
         attachments: Optional[List[GeneratedAttachment]] = None,
         code_blocks: Optional[List[ExtractedCodeBlock]] = None,
+        accent_color: int = 0x5865F2,
+        metadata: str = "",
         footer: str = "",
         on_transform: Optional[TransformCallback] = None,
         on_regenerate: Optional[RegenerateCallback] = None,
@@ -1029,6 +1141,8 @@ class AIChatOutputLayoutView(V2PagedOutputView):
             requester_id=requester_id,
             attachments=attachments,
             code_blocks=code_blocks,
+            accent_color=accent_color,
+            metadata=metadata,
             footer=footer,
             on_transform=on_transform,
             on_regenerate=on_regenerate,

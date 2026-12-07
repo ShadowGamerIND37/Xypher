@@ -185,11 +185,16 @@ def test_ai_output_layout_preserves_pages_and_wires_v2_interactions():
         requester_id=100,
         attachments=[attachment],
         code_blocks=blocks,
+        accent_color=0x123456,
+        metadata="MODEL: gpt-test · 1.2s",
         on_transform=AsyncMock(),
         on_regenerate=AsyncMock(),
     )
     assert isinstance(view, discord.ui.LayoutView)
     assert view.has_components_v2()
+    assert view.container.accent_colour == 0x123456
+    assert "MODEL: gpt-test · 1.2s" in view._title_display.content
+    assert any(isinstance(item, discord.ui.File) for item in _nested_items(view))
     assert len(view.pages) > 1
     assert "FINAL_LAYOUT_SENTINEL" in view.pages[-1]
     assert any(isinstance(item, discord.ui.Select) for item in _nested_items(view))
@@ -203,6 +208,28 @@ def test_ai_output_layout_preserves_pages_and_wires_v2_interactions():
     assert view.index == 1
     interaction.response.edit_message.assert_awaited_once_with(view=view)
     assert view._body_display.content == view.pages[1]
+
+
+def test_ai_output_layout_previews_generated_images_inside_the_card():
+    attachment = GeneratedAttachment(
+        filename="chart.png",
+        content=b"fake-png-bytes",
+        description="Revenue by month",
+        content_type="image/png",
+    )
+    view = AIChatOutputLayoutView(
+        title="Data Analysis",
+        full_text="Chart is attached.",
+        requester_id=100,
+        attachments=[attachment],
+        accent_color=0xF59E0B,
+    )
+
+    gallery = next(item for item in _nested_items(view) if isinstance(item, discord.ui.MediaGallery))
+    payload = gallery.to_component_dict()
+    assert payload["items"][0]["media"]["url"] == "attachment://chart.png"
+    assert payload["items"][0]["description"] == "Revenue by month"
+    assert view.container.accent_colour == 0xF59E0B
 
 
 def test_markdown_pagination_keeps_boundary_whitespace_and_balances_fences():

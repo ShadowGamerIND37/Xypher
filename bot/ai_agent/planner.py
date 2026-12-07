@@ -167,6 +167,8 @@ class PlanValidator:
             add_channel(cid, "channel")
         if args.get("role_id"):
             add_role(args["role_id"])
+        if args.get("relative_to_role_id"):
+            add_role(args["relative_to_role_id"])
         for key in ("member_id", "user_id"):
             if args.get(key):
                 add_member(args[key])
@@ -206,6 +208,13 @@ class PlanValidator:
             return f"Delete message `{args.get('message_id')}` in {names or args.get('channel_id')}"
         if tool_name == "set_channel_permissions":
             return f"Update permission overwrites on {names}"
+        if tool_name == "move_role_position":
+            moved_role = affected[0]["name"] if affected else f"ID:{args.get('role_id')}"
+            if args.get("relative_to_role_id") and len(affected) > 1:
+                reference_role = affected[1]["name"]
+                placement = "below" if args.get("placement") == "below" else "above"
+                return f"Move role {moved_role} immediately {placement} {reference_role}"
+            return f"Move role {moved_role} to position {args.get('position')}"
         if tool_name == "edit_role":
             return f"Edit role {names or args.get('role_id')}"
         if tool_name == "edit_server_settings":

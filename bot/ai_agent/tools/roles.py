@@ -154,34 +154,213 @@ async def edit_role(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
 
 
 async def move_role_position(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
-    role = ctx.guild.get_role(int(args["role_id"]))
+    try:
+        role_id = int(args.get("role_id"))
+    except (TypeError, ValueError):
+        err = "A valid role_id is required to reposition a role."
+        return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+
+    role = ctx.guild.get_role(role_id)
+    if role is None:
+        err = f"Role `{role_id}` was not found in this server."
+        return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+
+    is_default = bool(
+        getattr(role, "position", None) == 0
+        or getattr(role, "name", None) == "@everyone"
+        or (callable(getattr(role, "is_default", None)) and role.is_default())
+    )
+    if is_default:
+        err = "The @everyone role is fixed at the bottom of the hierarchy and cannot be moved."
+        return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.DENIED)
+
     hier = PermissionChecker.check_role_hierarchy(ctx.guild, ctx.author, role, "reposition role")
     if not hier.allowed:
         return ToolResult(tool_name="move_role_position", success=False, summary=hier.reason or "Denied", error=hier.reason, status=StepStatus.DENIED)
 
-    target_pos = int(args["position"])
+    position_arg = args.get("position")
+    relative_role_id = args.get("relative_to_role_id")
+    placement = str(args.get("placement") or "").strip().lower()
+    target_role = None
+
+    if relative_role_id is not None:
+        if position_arg is not None:
+            err = "Provide either an absolute `position` or a relative role placement, not both."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+        if placement not in {"above", "below"}:
+            err = "Relative role placement requires `placement` to be `above` or `below`."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+        try:
+            target_id = int(relative_role_id)
+        except (TypeError, ValueError):
+            err = "A valid `relative_to_role_id` is required for relative placement."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+        target_role = ctx.guild.get_role(target_id)
+        if target_role is None:
+            err = f"Reference role `{target_id}` was not found in this server."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+        if target_role.id == role.id:
+            err = "A role cannot be positioned above or below itself."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+
+        ordered_roles = sorted(getattr(ctx.guild, "roles", []), key=lambda item: getattr(item, "position", 0))
+        if not any(item.id == role.id for item in ordered_roles) or not any(item.id == target_role.id for item in ordered_roles):
+            err = "The moved role or reference role is missing from the current server role list."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+
+        current_role_index = next(index for index, item in enumerate(ordered_roles) if item.id == role.id)
+        current_target_index = next(index for index, item in enumerate(ordered_roles) if item.id == target_role.id)
+        already_adjacent = (
+            current_role_index + 1 == current_target_index
+            if placement == "below"
+            else current_target_index + 1 == current_role_index
+        )
+        if already_adjacent:
+            current_position = int(role.position)
+            return ToolResult(
+                tool_name="move_role_position",
+                success=True,
+                summary=f"Role `{role.name}` is already immediately {placement} `{target_role.name}`; no change was needed.",
+                data={
+                    "role_id": str(role.id),
+                    "position": current_position,
+                    "relative_to_role_id": str(target_role.id),
+                    "placement": placement,
+                    "changed": False,
+                },
+                target_ids=[role.id, target_role.id],
+                previous_state={"position": current_position},
+                new_state={"position": current_position},
+                reversible=False,
+                verified=True,
+                entities_referenced=[
+                    {"type": "role", "id": str(role.id), "name": role.name, "relation": "already positioned"},
+                    {"type": "role", "id": str(target_role.id), "name": target_role.name, "relation": "position reference"},
+                ],
+            )
+
+        ordered_without_role = [item for item in ordered_roles if item.id != role.id]
+        target_index = next(index for index, item in enumerate(ordered_without_role) if item.id == target_role.id)
+        target_pos = target_index if placement == "below" else target_index + 1
+        if placement == "below" and target_pos < 1:
+            err = "A role cannot be placed below @everyone; that role is fixed at position 0."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.DENIED)
+    else:
+        if placement:
+            err = "`placement` requires a `relative_to_role_id`; otherwise provide an absolute `position`."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+        if position_arg is None:
+            err = "Provide either an absolute `position` or both `relative_to_role_id` and `placement`."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+        try:
+            target_pos = int(position_arg)
+        except (TypeError, ValueError):
+            err = "`position` must be an integer."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+        max_position = max(0, len(getattr(ctx.guild, "roles", [])) - 1)
+        if target_pos < 1 or target_pos > max_position:
+            err = f"Position {target_pos} is outside the valid role range 1–{max_position}."
+            return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.FAILED)
+
     bot_top = getattr(getattr(ctx.guild.me, "top_role", None), "position", 1)
     actor_top = getattr(getattr(ctx.author, "top_role", None), "position", 1)
-
     if target_pos >= bot_top:
-        err = f"Cannot move role to position {target_pos}; bot's highest role is at position {bot_top}."
+        err = f"Cannot move role to position {target_pos}; the bot's highest role is at position {bot_top}."
         return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.DENIED)
     if not PermissionChecker.is_guild_owner(ctx.guild, ctx.author) and target_pos >= actor_top:
         err = f"Cannot move role to position {target_pos}; your highest role is at position {actor_top}."
         return ToolResult(tool_name="move_role_position", success=False, summary=err, error=err, status=StepStatus.DENIED)
 
-    prev = {"position": role.position}
-    await role.edit(position=target_pos, reason=f"Xypher AI Agent move role position by {ctx.author}")
+    previous_position = int(role.position)
+    reason = f"Xypher AI Agent move role position by {ctx.author}"
+    updated_roles = await ctx.guild.edit_role_positions({role: target_pos}, reason=reason)
+    fresh_roles = list(updated_roles or [])
+    updated_role = next((item for item in fresh_roles if item.id == role.id), None)
+    updated_target = next((item for item in fresh_roles if target_role and item.id == target_role.id), None)
+    if updated_role is None and not target_role:
+        updated_role = ctx.guild.get_role(role.id)
+    if target_role and updated_target is None:
+        updated_target = ctx.guild.get_role(target_role.id)
+
+    if updated_role is None or (target_role is not None and updated_target is None):
+        err = "Discord accepted the role position request, but did not return enough fresh role data to verify the result."
+        return ToolResult(
+            tool_name="move_role_position",
+            success=False,
+            summary=err,
+            error=err,
+            target_ids=[role.id] + ([target_role.id] if target_role else []),
+            previous_state={"position": previous_position},
+            status=StepStatus.FAILED,
+        )
+
+    actual_position = int(updated_role.position)
+    verified = actual_position == target_pos
+    if target_role is not None:
+        final_order = sorted(fresh_roles, key=lambda item: getattr(item, "position", 0))
+        if not final_order:
+            final_order = sorted(getattr(ctx.guild, "roles", []), key=lambda item: getattr(item, "position", 0))
+        role_index = next((index for index, item in enumerate(final_order) if item.id == role.id), None)
+        reference_index = next((index for index, item in enumerate(final_order) if item.id == target_role.id), None)
+        verified = verified and (
+            role_index is not None
+            and reference_index is not None
+            and (role_index + 1 == reference_index if placement == "below" else reference_index + 1 == role_index)
+        )
+
+    if not verified:
+        err = (
+            f"Discord did not confirm the requested role order. The moved role is at position {actual_position}; "
+            "the requested position could not be verified."
+        )
+        return ToolResult(
+            tool_name="move_role_position",
+            success=False,
+            summary=err,
+            error=err,
+            data={"role_id": str(role.id), "position": actual_position},
+            target_ids=[role.id] + ([target_role.id] if target_role else []),
+            previous_state={"position": previous_position},
+            new_state={"position": actual_position},
+            status=StepStatus.FAILED,
+        )
+
+    if target_role is not None:
+        target_position = int(updated_target.position)
+        summary = (
+            f"Moved role `{role.name}` immediately {placement} `{target_role.name}` "
+            f"(position {actual_position}; reference position {target_position})."
+        )
+        data = {
+            "role_id": str(role.id),
+            "position": actual_position,
+            "relative_to_role_id": str(target_role.id),
+            "relative_to_position": target_position,
+            "placement": placement,
+            "changed": True,
+        }
+        entities = [
+            {"type": "role", "id": str(role.id), "name": role.name, "relation": "repositioned"},
+            {"type": "role", "id": str(target_role.id), "name": target_role.name, "relation": "position reference"},
+        ]
+        target_ids = [role.id, target_role.id]
+    else:
+        summary = f"Moved role `{role.name}` (`{role.id}`) to position {actual_position}."
+        data = {"role_id": str(role.id), "position": actual_position, "changed": actual_position != previous_position}
+        entities = [{"type": "role", "id": str(role.id), "name": role.name, "relation": "repositioned"}]
+        target_ids = [role.id]
+
     return ToolResult(
         tool_name="move_role_position",
         success=True,
-        summary=f"Moved role `{role.name}` (`{role.id}`) to position {target_pos}.",
-        data={"role_id": str(role.id), "position": role.position},
-        target_ids=[role.id],
-        previous_state=prev,
-        new_state={"position": role.position},
-        reversible=True,
+        summary=summary,
+        data=data,
+        target_ids=target_ids,
+        previous_state={"position": previous_position},
+        new_state={"position": actual_position},
+        reversible=actual_position != previous_position,
         verified=True,
+        entities_referenced=entities,
     )
 
 
@@ -308,15 +487,21 @@ def register_role_tools(registry: ToolRegistry) -> None:
     registry.register(
         ToolDefinition(
             name="move_role_position",
-            description="Change a role's hierarchy position where permitted by Discord hierarchy.",
+            description=(
+                "Move a role to an absolute position, or place it immediately above/below another role. "
+                "For relative requests, pass relative_to_role_id and placement=above|below; do not guess an absolute position. "
+                "Discord role order and bot/user hierarchy are checked, and the returned position is verified."
+            ),
             category="roles",
             parameters={
                 "type": "object",
                 "properties": {
                     "role_id": {"type": "string", "x-snowflake": True},
                     "position": {"type": "integer", "minimum": 1, "maximum": 250},
+                    "relative_to_role_id": {"type": "string", "x-snowflake": True},
+                    "placement": {"type": "string", "enum": ["above", "below"]},
                 },
-                "required": ["role_id", "position"],
+                "required": ["role_id"],
             },
             handler=move_role_position,
             risk=RiskLevel.MEDIUM,

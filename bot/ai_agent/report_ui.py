@@ -42,6 +42,7 @@ from .emojis import (
     ZSETTINGS,
     ZWARNING,
 )
+from .intent import is_role_reorder_request
 from .models import AgentResponse, ToolResult
 from .output_engine import V2PagedOutputView, format_ai_output, paginate_markdown, split_plain_markdown
 from .security import redact_secrets
@@ -192,6 +193,30 @@ def collect_reversible_operation_ids(results: List[ToolResult]) -> List[str]:
     return op_ids
 
 
+def _successful_mutations(results: List[ToolResult]) -> List[ToolResult]:
+    """Read-only tools may set verified=True; an operation ID marks a mutation."""
+    return [result for result in results if result.success and result.operation_id]
+
+
+def should_show_execution_report(response: AgentResponse) -> bool:
+    """Only recorded changes, failures/skips, or generated files need an execution report."""
+    return bool(
+        response.attachments
+        or response.failed_steps
+        or response.skipped_steps
+        or any(result.operation_id for result in response.results)
+    )
+
+
+def _role_move_was_recorded(response: AgentResponse) -> bool:
+    steps = response.results + response.failed_steps + response.skipped_steps
+    return any(result.tool_name == "move_role_position" for result in steps)
+
+
+def _role_move_was_not_attempted(response: AgentResponse) -> bool:
+    return is_role_reorder_request(response.instruction) and not _role_move_was_recorded(response)
+
+
 def build_result_embed(
     response: AgentResponse,
     guild: Any = None,
@@ -206,52 +231,101 @@ def build_result_embed(
     if not response.results and not response.failed_steps and not response.skipped_steps and not response.attachments:
         return None
 
-    mutating_ops = [r for r in response.results if r.operation_id or r.verified]
-    read_ops = [r for r in response.results if r not in mutating_ops]
+    mutation_steps = [result for result in response.results if result.operation_id]
+    mutating_ops = _successful_mutations(response.results)
+    verified_ops = [result for result in mutating_ops if result.verified]
+    unverified_ops = [result for result in mutating_ops if not result.verified]
+    read_ops = [result for result in response.results if not result.operation_id]
+    no_role_move = _role_move_was_not_attempted(response)
 
-    if not mutating_ops and not response.failed_steps and not response.skipped_steps and not response.attachments:
+    if not mutating_ops and not response.failed_steps and not response.skipped_steps and not response.attachments and not read_ops:
         return None
 
-    ok_count = len(mutating_ops) if mutating_ops else (len(response.results) or len(response.attachments))
-    fail_count = len(response.failed_steps)
+    fail_count = len(response.failed_steps) + sum(not result.success for result in mutation_steps)
     skip_count = len(response.skipped_steps)
-    total_tracked = ok_count + fail_count + skip_count
+    ok_count = len(verified_ops)
+    total_tracked = len(mutating_ops) + fail_count + skip_count
 
-    all_denied = fail_count > 0 and ok_count == 0 and all(
+    all_denied = fail_count > 0 and not mutating_ops and all(
         getattr(r.status, "value", str(r.status)) == "denied" for r in response.failed_steps
     )
-    if fail_count == 0 and skip_count == 0:
-        color = 0x10B981  # Emerald
-        status_icon = TICK
-        status_label = "Completed"
-        default_title = f"{THUNDER} Xypher AI Agent • Execution Report"
+    if no_role_move:
+        color = 0xF59E0B
+        status_icon = ZWARNING
+        status_label = "No role move executed"
+        default_title = f"{ZWARNING} Xypher AI Agent • No Role Change"
     elif all_denied:
-        color = 0xF59E0B  # Amber warning for permission/policy block
+        color = 0xF59E0B
         status_icon = LOCK
         status_label = "Insufficient Permissions / Blocked"
         default_title = f"{LOCK} Xypher AI Agent • Insufficient Permissions"
-    elif ok_count > 0:
-        color = 0xF59E0B  # Amber
+    elif fail_count or skip_count:
+        if mutating_ops:
+            color = 0xF59E0B
+            status_icon = ZWARNING
+            status_label = "Completed with Issues"
+            default_title = f"{ZWARNING} Xypher AI Agent • Partial Execution Report"
+        else:
+            color = 0xEF4444
+            status_icon = CROSS
+            status_label = "Execution Failed"
+            default_title = f"{CROSS} Xypher AI Agent • Execution Failed"
+    elif unverified_ops:
+        color = 0xF59E0B
         status_icon = ZWARNING
-        status_label = "Completed with Issues"
-        default_title = f"{ZWARNING} Xypher AI Agent • Partial Execution Report"
+        status_label = "Change made; verification incomplete"
+        default_title = f"{ZWARNING} Xypher AI Agent • Verification Incomplete"
+    elif mutating_ops:
+        color = 0x10B981
+        status_icon = TICK
+        status_label = "Completed"
+        default_title = f"{THUNDER} Xypher AI Agent • Execution Report"
+    elif response.attachments:
+        color = 0x10B981
+        status_icon = TICK
+        status_label = "Deliverable generated"
+        default_title = f"{THUNDER} Xypher AI Agent • Deliverable"
     else:
-        color = 0xEF4444  # Crimson
-        status_icon = CROSS
-        status_label = "Execution Failed"
-        default_title = f"{CROSS} Xypher AI Agent • Execution Failed"
+        color = 0x5865F2
+        status_icon = INFO
+        status_label = "Read-only inspection"
+        default_title = f"{INFO} Xypher AI Agent • Inspection Report"
 
-    # Build top status banner + progress bar + clean summary
+    # Count only server mutations as actions; inspections and utility results are separate.
     dur_text = _format_duration(response.elapsed_ms)
-    bar_text = _progress_bar(ok_count, total_tracked)
-    banner_lines = [
-        f"> {status_icon} **{status_label}** • `{ok_count}/{total_tracked}` actions verified • `{dur_text}`",
-        f"> {bar_text}",
-    ]
+    if no_role_move:
+        banner_lines = [
+            f"> {status_icon} **{status_label}** • `0/1` requested role changes verified • `{dur_text}`",
+            f"> No server change was recorded; `{len(read_ops)}` read-only tool(s) ran.",
+        ]
+    elif total_tracked:
+        banner_lines = [
+            f"> {status_icon} **{status_label}** • `{ok_count}/{total_tracked}` actions verified • `{dur_text}`",
+            f"> {_progress_bar(ok_count, total_tracked)}",
+        ]
+    elif response.attachments:
+        banner_lines = [
+            f"> {status_icon} **{status_label}** • `{len(response.attachments)}` file(s) generated • `{dur_text}`",
+        ]
+    elif read_ops:
+        banner_lines = [
+            f"> {status_icon} **{status_label}** • `{len(read_ops)}` read-only tool(s) • `0` server changes • `{dur_text}`",
+        ]
+    else:
+        banner_lines = [
+            f"> {status_icon} **{status_label}** • `{len(response.attachments)}` file(s) generated • `{dur_text}`",
+        ]
     if approved_by is not None:
         banner_lines.append(f"> {ZSAFE} Approved & executed by {getattr(approved_by, 'mention', str(approved_by))}")
 
-    summary_body = format_ai_output((response.text or "").strip())
+    if no_role_move:
+        summary_text = (
+            "The role state was inspected, but no `move_role_position` action was executed. "
+            "No change was made, and no permission or hierarchy blocker was returned."
+        )
+    else:
+        summary_text = (response.text or "").strip()
+    summary_body = format_ai_output(summary_text)
     summary_pages = paginate_markdown(summary_body, page_limit=3100) if summary_body else []
     first_summary = summary_pages[0] if summary_pages else ""
 
@@ -286,21 +360,42 @@ def build_result_embed(
         except Exception:
             pass
 
-    # Verified Actions field with domain emojis + mentions + reversibility badge
-    if mutating_ops:
+    # Show only verified mutations under Verified Actions; successful but unverified writes are explicit.
+    if verified_ops:
         action_lines: List[str] = []
-        for r in mutating_ops[:8]:
+        for r in verified_ops[:8]:
             dom_icon = _tool_domain_emoji(r.tool_name)
             label = _humanize_tool_name(r.tool_name)
             undo_tag = f" {REWIND_ALT1}" if r.reversible and r.operation_id else ""
             op_tag = f" `{r.operation_id}`" if r.operation_id else ""
             summary_short = r.summary if len(r.summary) <= 105 else r.summary[:102].rstrip() + "..."
             action_lines.append(f"{dom_icon} **{label}**{undo_tag} — {summary_short}{op_tag}")
-        if len(mutating_ops) > 8:
-            action_lines.append(f"{ZARROW} *...and **{len(mutating_ops) - 8}** more verified action(s) (click **Inspect Steps**)*")
+        if len(verified_ops) > 8:
+            action_lines.append(f"{ZARROW} *...and **{len(verified_ops) - 8}** more verified change(s) (click **Inspect Steps**)*")
         embed.add_field(
-            name=f"{TICK} Verified Actions ({len(mutating_ops)})",
+            name=f"{TICK} Verified Actions ({len(verified_ops)})",
             value="\n".join(action_lines)[:1024],
+            inline=False,
+        )
+    if unverified_ops:
+        unverified_lines = [
+            f"{ZWARNING} **{_humanize_tool_name(r.tool_name)}** — {redact_secrets(r.summary)[:150]}"
+            for r in unverified_ops[:6]
+        ]
+        embed.add_field(
+            name=f"{ZWARNING} Successful, not verified ({len(unverified_ops)})",
+            value="\n".join(unverified_lines)[:1024],
+            inline=False,
+        )
+
+    if read_ops:
+        read_lines = [
+            f"{XYPHER_SEARCH} **{_humanize_tool_name(result.tool_name)}** — {redact_secrets(result.summary)[:150]}"
+            for result in read_ops[:6]
+        ]
+        embed.add_field(
+            name=f"{XYPHER_SEARCH} Non-mutating tools ({len(read_ops)})",
+            value="\n".join(read_lines)[:1024],
             inline=False,
         )
 
@@ -345,9 +440,12 @@ def build_result_embed(
 
     # Compact 3-column Execution Telemetry Strip
     reversible_ops = collect_reversible_operation_ids(response.results)
-    exec_stats = f"{TICK} **{ok_count}** OK • {CROSS} **{fail_count}** Fail"
+    exec_stats = f"{TICK} **{len(verified_ops)}** Verified"
+    if unverified_ops:
+        exec_stats += f" • {ZWARNING} **{len(unverified_ops)}** Unverified"
+    exec_stats += f" • {CROSS} **{fail_count}** Fail"
     if read_ops:
-        exec_stats += f"\n{XYPHER_SEARCH} **{len(read_ops)}** Read"
+        exec_stats += f"\n{XYPHER_SEARCH} **{len(read_ops)}** Read-only"
     exec_stats += f"\n{TIME} **{dur_text}**"
 
     safety_stats = (
@@ -889,39 +987,86 @@ def _result_report_text(
     approved_by: Optional[Any] = None,
 ) -> Tuple[str, int]:
     """Build the full Markdown body for a native Components V2 execution report."""
-    mutating = [result for result in response.results if result.operation_id or result.verified]
-    read_only = [result for result in response.results if result not in mutating]
-    ok_count = len(mutating) if mutating else (len(response.results) or len(response.attachments))
-    fail_count = len(response.failed_steps)
+    mutation_steps = [result for result in response.results if result.operation_id]
+    mutating = _successful_mutations(response.results)
+    verified_mutations = [result for result in mutating if result.verified]
+    unverified_mutations = [result for result in mutating if not result.verified]
+    read_only = [result for result in response.results if not result.operation_id]
+    fail_count = len(response.failed_steps) + sum(not result.success for result in mutation_steps)
     skip_count = len(response.skipped_steps)
-    total = ok_count + fail_count + skip_count
-    if fail_count == 0 and skip_count == 0:
+    ok_count = len(verified_mutations)
+    total = len(mutating) + fail_count + skip_count
+    no_role_move = _role_move_was_not_attempted(response)
+
+    if no_role_move:
+        status = "⚠️ **No role move executed**"
+    elif fail_count == 0 and skip_count == 0 and unverified_mutations:
+        status = "⚠️ **Change made; verification incomplete**"
+    elif fail_count == 0 and skip_count == 0 and mutating:
         status = "✅ **Completed**"
-    elif ok_count > 0:
+    elif fail_count == 0 and skip_count == 0 and response.attachments:
+        status = "✅ **Deliverable generated**"
+    elif fail_count == 0 and skip_count == 0:
+        status = "ℹ️ **Read-only inspection**"
+    elif mutating:
         status = "⚠️ **Completed with issues**"
+    elif fail_count > 0 and response.failed_steps and all(
+        getattr(result.status, "value", str(result.status)) == "denied" for result in response.failed_steps
+    ):
+        status = "🔒 **Insufficient permissions / blocked**"
     else:
         status = "❌ **Execution failed**"
-    lines = [
-        f"> {status} · `{ok_count}/{max(total, 1)}` actions verified · `{_format_duration(response.elapsed_ms)}`",
-        f"> {_progress_bar(ok_count, total)}",
-    ]
+
+    if no_role_move:
+        lines = [
+            f"> {status} · `0/1` requested role changes verified · `{_format_duration(response.elapsed_ms)}`",
+            f"> No server change was recorded; `{len(read_only)}` read-only tool(s) ran.",
+        ]
+    elif total:
+        lines = [
+            f"> {status} · `{ok_count}/{total}` actions verified · `{_format_duration(response.elapsed_ms)}`",
+            f"> {_progress_bar(ok_count, total)}",
+        ]
+    elif response.attachments:
+        lines = [
+            f"> {status} · `{len(response.attachments)}` file(s) generated · `{_format_duration(response.elapsed_ms)}`",
+        ]
+    elif read_only:
+        lines = [
+            f"> {status} · `{len(read_only)}` read-only tool(s) · `0` server changes · `{_format_duration(response.elapsed_ms)}`",
+        ]
+    else:
+        lines = [
+            f"> {status} · `{len(response.attachments)}` file(s) generated · `{_format_duration(response.elapsed_ms)}`",
+        ]
     if approved_by is not None:
         lines.append(f"> {ZSAFE} Approved and executed by {getattr(approved_by, 'mention', str(approved_by))}")
     if response.instruction:
         lines.extend(("", f"**Instruction**\n{redact_secrets(response.instruction)}"))
-    summary = format_ai_output((response.text or "").strip())
+    if no_role_move:
+        summary_text = (
+            "The role state was inspected, but no `move_role_position` action was executed. "
+            "No change was made, and no permission or hierarchy blocker was returned."
+        )
+    else:
+        summary_text = (response.text or "").strip()
+    summary = format_ai_output(summary_text)
     if summary:
         lines.extend(("", "**Summary**", summary))
 
-    if mutating:
-        lines.extend(("", f"**{TICK} Verified actions ({len(mutating)})**"))
-        for result in mutating:
+    if verified_mutations:
+        lines.extend(("", f"**{TICK} Verified actions ({len(verified_mutations)})**"))
+        for result in verified_mutations:
             action = _humanize_tool_name(result.tool_name)
             reversible = f" · {REWIND_ALT1} reversible" if result.reversible and result.operation_id else ""
             operation = f" · op `{result.operation_id}`" if result.operation_id else ""
             lines.append(f"• {_tool_domain_emoji(result.tool_name)} **{action}** — {redact_secrets(result.summary)}{reversible}{operation}")
+    if unverified_mutations:
+        lines.extend(("", f"**{ZWARNING} Successful changes not verified ({len(unverified_mutations)})**"))
+        for result in unverified_mutations:
+            lines.append(f"• **{_humanize_tool_name(result.tool_name)}** — {redact_secrets(result.summary)}")
     if read_only:
-        lines.extend(("", f"**{XYPHER_SEARCH} Read-only tools ({len(read_only)})**"))
+        lines.extend(("", f"**{XYPHER_SEARCH} Non-mutating tools ({len(read_only)})**"))
         for result in read_only:
             lines.append(f"• **{_humanize_tool_name(result.tool_name)}** — {redact_secrets(result.summary)}")
     mentions = collect_affected_mentions(mutating or response.results, limit=12)
@@ -937,7 +1082,8 @@ def _result_report_text(
             lines.append(f"• **{_humanize_tool_name(result.tool_name)}** — {redact_secrets(result.summary)}")
     reversible_count = len(collect_reversible_operation_ids(response.results))
     telemetry = [
-        f"{TICK} `{ok_count}` OK",
+        f"{TICK} `{ok_count}` verified",
+        f"{ZWARNING} `{len(unverified_mutations)}` unverified",
         f"{CROSS} `{fail_count}` failed",
         f"{TIME} `{_format_duration(response.elapsed_ms)}`",
         f"Policy `{response.policy_used}`",
@@ -954,7 +1100,13 @@ def _result_report_text(
             lines.append(f"• `{item.filename}` · {item.size_bytes / 1024:.1f} KB" + (f" — {item.description}" if item.description else ""))
         if len(response.attachments) > 10:
             lines.append(f"…and {len(response.attachments) - 10} more file(s)")
-    return "\n".join(lines), (0x57F287 if fail_count == 0 and skip_count == 0 else (0xFEE75C if ok_count else 0xED4245))
+    if no_role_move or fail_count or skip_count or unverified_mutations:
+        accent_color = 0xFEE75C
+    elif mutating or response.attachments:
+        accent_color = 0x57F287
+    else:
+        accent_color = 0x5865F2
+    return "\n".join(lines), accent_color
 
 
 class AgentReportLayoutView(V2PagedOutputView):
@@ -1087,12 +1239,20 @@ class AgentReportLayoutView(V2PagedOutputView):
             extra_actions.append(("Re-run", discord.ButtonStyle.primary, ZROCKET, _rerun))
 
         footer = f"Req: {response.request_id} · Xypher AI V5 Agent report"
+        step_count = len(response.results) + len(response.failed_steps) + len(response.skipped_steps)
+        metadata_parts = [f"{step_count} step(s)", f"{response.policy_used.replace('_', ' ').title()} policy"]
+        if response.elapsed_ms:
+            metadata_parts.append(_format_duration(response.elapsed_ms))
+        if response.model_used:
+            metadata_parts.append(response.model_used.split("/")[-1])
+        metadata = " · ".join(metadata_parts)
         super().__init__(
             title=title,
             full_text=text,
             requester_id=requester_id,
             attachments=response.attachments,
             accent_color=accent_color,
+            metadata=metadata,
             footer=footer,
             extra_actions=extra_actions,
             timeout=timeout,
