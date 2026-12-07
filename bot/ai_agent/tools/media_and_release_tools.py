@@ -294,12 +294,12 @@ def register_media_and_release_tools(registry: ToolRegistry) -> None:
             name="get_bot_version_and_changelog",
             category="utility",
             description=(
-                "Get Xypher's official bot version (Xypher v2.3B), AI engine version, and latest custom-emoji changelogs/updates/upgrades."
+                f"Get Xypher's official bot version ({BOT_FULL_VERSION}), AI engine version, and latest custom-emoji changelogs/updates/upgrades."
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "version": {"type": "string", "description": "Optional specific release version (e.g. 'v2.3B', 'v2.2', 'latest')"},
+                    "version": {"type": "string", "description": f"Optional specific release version (e.g. '{BOT_VERSION}', 'v2.3B', 'v2.2', 'latest')"},
                 },
                 "required": [],
             },

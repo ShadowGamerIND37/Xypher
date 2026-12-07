@@ -14,8 +14,8 @@ A powerful Discord bot ecosystem featuring advanced server protection, moderatio
 
 <br/>
 
-<img src="https://img.shields.io/badge/Python-3.10+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"/>
-<img src="https://img.shields.io/badge/Next.js-14+-000000?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js"/>
+<img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python"/>
+<img src="https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js"/>
 <img src="https://img.shields.io/badge/FastAPI-Backend-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI"/>
 <img src="https://img.shields.io/badge/Discord.py-v2-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord.py"/>
 <img src="https://img.shields.io/badge/Tailwind_CSS-UI-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS"/>
@@ -63,8 +63,8 @@ Built using modern technologies, Xypher combines:
 
 - **Python & discord.py v2** — Discord bot functionality.
 - **FastAPI** — Backend REST API.
-- **Next.js 14** — Modern web dashboard.
-- **Tailwind CSS** — Responsive dashboard styling.
+- **Next.js 16 & React 19** — Modern, async-request-compatible web dashboard.
+- **Tailwind CSS 3** — Responsive dashboard styling.
 - **Lavalink v4** — Music playback infrastructure.
 - **Cloudflare Tunnel** — Remote HTTPS connectivity.
 
@@ -206,8 +206,8 @@ flowchart TD
 | Bot            | Python            | Core functionality  |
 | Framework      | discord.py v2     | Discord integration |
 | Backend        | FastAPI           | REST API            |
-| Frontend       | Next.js 14        | Web dashboard       |
-| Styling        | Tailwind CSS      | UI design           |
+| Frontend       | Next.js 16 / React 19 | Web dashboard   |
+| Styling        | Tailwind CSS 3       | UI design        |
 | Authentication | Discord OAuth2    | Dashboard login     |
 | Music          | Lavalink v4       | Audio playback      |
 | Connectivity   | Cloudflare Tunnel | HTTPS connectivity  |
@@ -245,9 +245,11 @@ Xypher/
 │   ├── types/
 │   ├── public/
 │   ├── package.json
+│   ├── package-lock.json
 │   └── .env.example
 ├── tests/                 # Automated pytest suite for AI Agent V2
 ├── pytest.ini
+├── requirements.lock     # Hash-pinned Python environment
 ├── LICENSE
 └── README.md
 ```
@@ -262,9 +264,9 @@ Xypher/
 
 | Requirement                | Version / Notes              |
 | -------------------------- | ---------------------------- |
-| Python                     | 3.10+                        |
-| Node.js                    | 18+                          |
-| npm                        | Compatible with Node.js      |
+| Python                     | 3.11+                        |
+| Node.js                    | 20.9+ (Next.js 16 dashboard) |
+| npm                        | 10+                          |
 | Lavalink                   | v4                           |
 | Discord Bot Application    | Required                     |
 | Discord OAuth2 Application | Required for dashboard login |
@@ -309,8 +311,10 @@ source .venv/bin/activate
 ### 4. Install Dependencies
 
 ```bash
-pip install -r requirements.txt
+pip install --require-hashes -r ../requirements.lock
 ```
+
+`requirements.txt` at the repository root is the editable dependency input; `requirements.lock` pins and hashes the tested Python environment.
 
 ### 5. Configure Environment
 
@@ -460,7 +464,7 @@ From the repository root:
 
 ```bash
 cd dashboard
-npm install
+npm ci
 ```
 
 ### 2. Configure Environment Variables
@@ -729,17 +733,17 @@ node --version
 npm --version
 ```
 
-**Install Bot Dependencies** (from `bot/`)
+**Install Bot Dependencies** (from the repository root)
 
 ```bash
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.lock
 ```
 
 **Install Dashboard Dependencies** (from the repository root)
 
 ```bash
 cd dashboard
-npm install
+npm ci
 ```
 
 ---
@@ -756,7 +760,7 @@ Xypher AI V3 extends `bot/ai_agent/` with autonomous coding, multi-file & ZIP ge
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r bot/requirements.txt
+.venv/bin/pip install --require-hashes -r requirements.lock
 .venv/bin/pytest -v
 ```
 

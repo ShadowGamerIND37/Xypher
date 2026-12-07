@@ -24,7 +24,22 @@ from PIL import Image, ImageDraw, ImageFont
 import io
 import asyncio
 import base64
-from utils.emoji import SUCCESS, ERROR, WARNING_UNICODE, CLOCK, REFRESH, JAVA_COFFEE
+from utils.cv2 import CV2Embed, add_action_rows, create_container
+from utils.emoji import (
+    CROSS,
+    ICONLOAD,
+    INFO,
+    JAVA_COFFEE,
+    MINECRAFT,
+    MOBILE,
+    OFFLINE,
+    ONLINE,
+    TICK,
+    TIME,
+    XYPHERCONNECTION,
+    ZPEOPLE,
+    ZWARNING,
+)
 
 # --- Updated Asset Paths ---
 ASSETS_DIR = "assets"
@@ -37,19 +52,19 @@ REFRESH_COOLDOWN_SECONDS = 30
 CANVAS_WIDTH = 800
 CANVAS_HEIGHT = 125
 
-# --- Emojis (imported from utils.emoji) ---
-EMOJI_STATUS_ONLINE = "🟢"
-EMOJI_STATUS_OFFLINE = "🔴"
-EMOJI_PLAYERS = "👥"
-EMOJI_INFO = "💻"
-EMOJI_SUCCESS = SUCCESS
-EMOJI_ERROR = ERROR
-EMOJI_WARNING = WARNING_UNICODE
-EMOJI_CLOCK = CLOCK
-EMOJI_REFRESH = REFRESH
-EMOJI_JAVA = JAVA_COFFEE
-EMOJI_BEDROCK = "📱"
-EMOJI_PROXY = "🔌"
+# --- Xypher status/type icons from utils.emoji ---
+EMOJI_STATUS_ONLINE = ONLINE
+EMOJI_STATUS_OFFLINE = OFFLINE
+EMOJI_PLAYERS = ZPEOPLE
+EMOJI_INFO = INFO
+EMOJI_SUCCESS = TICK
+EMOJI_ERROR = CROSS
+EMOJI_WARNING = ZWARNING
+EMOJI_CLOCK = TIME
+EMOJI_REFRESH = ICONLOAD
+EMOJI_JAVA = MINECRAFT
+EMOJI_BEDROCK = MOBILE
+EMOJI_PROXY = XYPHERCONNECTION
 
 class SetupModal(ui.Modal, title="Minecraft Server Setup"):
     server_ip = ui.TextInput(label="Enter Server IP Address", placeholder="e.g., play.hypixel.net", required=True)
@@ -68,27 +83,75 @@ class SetupModal(ui.Modal, title="Minecraft Server Setup"):
             await interaction.followup.send(f"{EMOJI_ERROR} Could not reach or identify the server. Check IP/Port and try again.", ephemeral=True)
             return
         embed, file, view = await self.cog.generate_response(interaction.guild, detected_type, ip, port, interaction.user.id)
-        sent_message = await interaction.channel.send(embed=embed, file=file, view=view)
+        sent_message = await interaction.channel.send(file=file, view=view)
+        view.message = sent_message
         await self.cog.save_status_message(interaction.guild.id, interaction.user.id, interaction.channel.id, sent_message.id, detected_type, ip, port)
         await interaction.followup.send(f"{EMOJI_SUCCESS} Auto-updating status for `{ip}` set up!", ephemeral=True)
 
-class MinecraftView(ui.View):
-    def __init__(self, bot, server_type, ip, port, user_id):
-        super().__init__(timeout=None)
+class MinecraftView(CV2Embed):
+    def __init__(self, bot, server_type, ip, port, user_id, embed, *, include_refresh=True):
         self.bot, self.server_type, self.ip, self.port, self.user_id = bot, server_type, ip, port, user_id
         self.last_refresh = None
+        self.message = None
+        colour = getattr(getattr(embed, "color", None), "value", 0x5865F2)
+        super().__init__(
+            getattr(embed, "title", None) or f"{EMOJI_INFO} Minecraft Server Status",
+            getattr(embed, "description", None) or "",
+            color=colour,
+            timeout=None,
+        )
+        for field in getattr(embed, "fields", ()):
+            self.add_field(field.name, field.value, inline=getattr(field, "inline", False))
+        footer = getattr(getattr(embed, "footer", None), "text", None)
+        if timestamp := getattr(embed, "timestamp", None):
+            relative_time = discord.utils.format_dt(timestamp, "R")
+            footer = f"{footer} • {relative_time}" if footer else f"Updated {relative_time}"
+        if footer:
+            self.set_footer(text=footer)
+        if thumbnail := getattr(getattr(embed, "thumbnail", None), "url", None):
+            self.set_thumbnail(url=thumbnail)
+        if image := getattr(getattr(embed, "image", None), "url", None):
+            self.set_image(url=image)
 
-    @ui.button(label="Refresh", style=discord.ButtonStyle.secondary, custom_id="refresh_button", emoji=EMOJI_REFRESH)
-    async def refresh_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.refresh_button = None
+        if include_refresh:
+            self.refresh_button = discord.ui.Button(
+                label="Refresh",
+                style=discord.ButtonStyle.secondary,
+                emoji=discord.PartialEmoji.from_str(EMOJI_REFRESH),
+                custom_id=f"minecraft:refresh:{id(self):x}",
+            )
+            self.refresh_button.callback = self._refresh
+            controls = create_container(discord.ui.TextDisplay("\u200b"), accent_color=colour)
+            add_action_rows(controls, [self.refresh_button])
+            self.add_item(controls)
+
+    async def _refresh(self, interaction: discord.Interaction):
         if interaction.user.id != self.user_id:
-            return await interaction.response.send_message(f"{EMOJI_ERROR} You can't refresh this panel.", ephemeral=True)
+            return await interaction.response.send_message(
+                f"{EMOJI_ERROR} You can't refresh this panel.", ephemeral=True
+            )
         now = datetime.utcnow()
         if self.last_refresh and (now - self.last_refresh).total_seconds() < REFRESH_COOLDOWN_SECONDS:
-            return await interaction.response.send_message(f"{EMOJI_CLOCK} On cooldown. Wait `{REFRESH_COOLDOWN_SECONDS}` seconds.", ephemeral=True)
+            return await interaction.response.send_message(
+                f"{EMOJI_CLOCK} On cooldown. Wait `{REFRESH_COOLDOWN_SECONDS}` seconds.", ephemeral=True
+            )
         await interaction.response.defer(ephemeral=True)
         cog = self.bot.get_cog("Minecraft")
-        embed, file, view = await cog.generate_response(interaction.guild, self.server_type, self.ip, self.port, self.user_id)
-        await interaction.message.edit(embed=embed, attachments=[file] if file else [], view=view)
+        embed, file, view = await cog.generate_response(
+            interaction.guild,
+            self.server_type,
+            self.ip,
+            self.port,
+            self.user_id,
+        )
+        await interaction.message.edit(
+            content=None,
+            embeds=[],
+            attachments=[file] if file else [],
+            view=view,
+        )
+        view.message = interaction.message
         await interaction.followup.send(f"{EMOJI_SUCCESS} Status refreshed.", ephemeral=True)
         self.last_refresh = now
 
@@ -174,7 +237,7 @@ class Minecraft(commands.Cog):
         except FileNotFoundError: return None
         except Exception: return None
 
-    async def generate_response(self, guild, server_type, ip, port, user_id):
+    async def generate_response(self, guild, server_type, ip, port, user_id, *, include_controls=True):
         _, status, favicon = await self.auto_detect_server(ip, port)
         if not status: status = {'online': False}
         file = await self.create_status_image(status, ip, port, server_type, favicon)
@@ -210,7 +273,15 @@ class Minecraft(commands.Cog):
         
         embed.set_footer(text="Last updated")
         embed.timestamp = datetime.utcnow()
-        view = MinecraftView(self.bot, server_type, ip, port, user_id)
+        view = MinecraftView(
+            self.bot,
+            server_type,
+            ip,
+            port,
+            user_id,
+            embed,
+            include_refresh=include_controls,
+        )
         return embed, file, view
 
     async def save_status_message(self, guild_id, user_id, channel_id, message_id, server_type, ip, port):
@@ -247,7 +318,13 @@ class Minecraft(commands.Cog):
                         if not channel: continue
                         message = await channel.fetch_message(row[3])
                         embed, file, view = await self.generate_response(guild, row[4], row[5], row[6], row[1])
-                        await message.edit(embed=embed, attachments=[file] if file else [], view=view)
+                        await message.edit(
+                            content=None,
+                            embeds=[],
+                            attachments=[file] if file else [],
+                            view=view,
+                        )
+                        view.message = message
                         await asyncio.sleep(2)
                     except discord.NotFound: await self.delete_status_message(row[0])
                     except Exception as e: print(f"Auto-refresh error for guild {row[0]}: {e}")
@@ -276,8 +353,15 @@ class Minecraft(commands.Cog):
             row = await (await db.execute("SELECT server_type, server_ip, server_port, user_id FROM mc_status_messages WHERE guild_id = ?", (interaction.guild.id,))).fetchone()
         if not row:
             return await interaction.followup.send(f"{EMOJI_WARNING} No server configured. Use `/minecraft setup`.", ephemeral=True)
-        embed, file, _ = await self.generate_response(interaction.guild, row[0], row[1], row[2], row[3])
-        await interaction.followup.send(embed=embed, file=file, ephemeral=False)
+        embed, file, view = await self.generate_response(
+            interaction.guild,
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            include_controls=False,
+        )
+        await interaction.followup.send(view=view, file=file, ephemeral=False)
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(Minecraft(bot))

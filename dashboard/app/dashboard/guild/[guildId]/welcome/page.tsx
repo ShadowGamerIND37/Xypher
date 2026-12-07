@@ -23,7 +23,8 @@ const WelcomeForm = dynamic(() => import("@/components/dashboard/welcome-form").
   loading: () => <div className="h-96 w-full animate-pulse bg-slate-800/20 rounded-3xl" />
 });
 
-export default async function WelcomePage({ params }: { params: { guildId: string } }) {
+export default async function WelcomePage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const [welcomeData, channelsData] = await Promise.all([
     api.getWelcome(params.guildId),
     api.getChannels(params.guildId)

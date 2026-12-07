@@ -16,7 +16,7 @@
 
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, use } from "react";
 import { 
   Trophy, 
   User, 
@@ -35,7 +35,8 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { LeaderboardEntry } from "@/types/api";
 
-export default function LeaderboardPage({ params }: { params: { guildId: string } }) {
+export default function LeaderboardPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = use(props.params);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");

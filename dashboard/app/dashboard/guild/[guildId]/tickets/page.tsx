@@ -24,7 +24,8 @@ const TicketsForm = dynamic(() => import("@/components/dashboard/tickets-form").
   loading: () => <div className="h-96 w-full animate-pulse bg-slate-800/20 rounded-3xl" />
 });
 
-export default async function TicketsPage({ params }: { params: { guildId: string } }) {
+export default async function TicketsPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const config = await api.getTickets(params.guildId);
 
   if (!config) return null;

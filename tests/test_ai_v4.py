@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import json
 import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 from typing import List
@@ -83,6 +84,32 @@ async def test_web_search_fallback_cascade_when_ddg_fails(monkeypatch):
     assert len(hits) == 1
     assert "Kolkata" in hits[0].title
     assert hits[0].source == "news"
+
+
+@pytest.mark.asyncio
+async def test_ddgs_client_runs_in_worker_thread(monkeypatch):
+    """The maintained ddgs client is synchronous and must not block the event loop."""
+    calls = []
+
+    class FakeDDGS:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return None
+
+        def text(self, query, max_results):
+            calls.append((query, max_results))
+            return [{"title": "Docs", "href": "https://example.com", "body": "A result"}]
+
+    fake_module = types.ModuleType("ddgs")
+    fake_module.DDGS = FakeDDGS
+    monkeypatch.setitem(sys.modules, "ddgs", fake_module)
+
+    hits, error = await WebResearchEngine()._search_ddg_library("Xypher docs", 3)
+    assert error is None
+    assert calls == [("Xypher docs", 3)]
+    assert hits == [SearchHit(title="Docs", url="https://example.com", snippet="A result", source="web")]
 
 
 @pytest.mark.asyncio
@@ -621,4 +648,3 @@ async def test_weather_api_multi_provider_cascade_and_key_redaction(monkeypatch)
     cats, pinned = reg.select_categories_for_instruction("Kolkata ka mausam kaisa hai aaj?")
     assert "v4_live_data" in cats
     assert "get_live_weather" in pinned
-

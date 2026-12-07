@@ -464,3 +464,121 @@ class ApprovalView(discord.ui.View):
                 await self.message.edit(view=self)
             except Exception:
                 pass
+
+
+class ApprovalLayoutView(discord.ui.LayoutView):
+    """Native Components V2 confirmation card with explicit approve/cancel controls."""
+
+    def __init__(
+        self,
+        approval: ApprovalRequest,
+        on_approve: Callable[[discord.Interaction, str], Awaitable[None]],
+        on_cancel: Callable[[discord.Interaction, str], Awaitable[None]],
+        timeout: float = 300.0,
+    ):
+        from utils.cv2 import add_container_groups, create_container
+
+        super().__init__(timeout=timeout)
+        self.approval = approval
+        self._on_approve = on_approve
+        self._on_cancel = on_cancel
+        self.message: Optional[discord.Message] = None
+        risk_colors = {
+            RiskLevel.MEDIUM: 0xFEE75C,
+            RiskLevel.HIGH: 0xED4245,
+            RiskLevel.CRITICAL: 0x991B1B,
+        }
+        accent = risk_colors.get(approval.plan.max_risk, 0xFEE75C)
+        header = f"## ⚠️ Confirmation Required — Xypher AI Agent"
+        plan_lines = []
+        for step in approval.plan.steps[:12]:
+            plan_lines.append(
+                f"{ARROWRED} `{step.step_index + 1}.` **[{step.risk_level.value.upper()}]** "
+                f"{sanitize_untrusted_text(step.description, 160)}"
+            )
+        if len(approval.plan.steps) > 12:
+            plan_lines.append(f"…and {len(approval.plan.steps) - 12} more step(s)")
+        expires_at = int(approval.expires_at.timestamp())
+        sections: List[discord.ui.Item[Any] | str] = [
+            discord.ui.TextDisplay(header),
+            discord.ui.Separator(visible=True),
+            discord.ui.TextDisplay(sanitize_untrusted_text(approval.summary, 3500)),
+            discord.ui.Separator(visible=True),
+            discord.ui.TextDisplay(
+                f"**{INDEX} Proposed plan ({len(approval.plan.steps)} operation(s))**\n"
+                + ("\n".join(plan_lines) or "No steps")
+            ),
+        ]
+        if approval.affected_resources:
+            resource_lines = [
+                f"{ARROWRED} `{resource.get('type', 'resource')}` "
+                f"**{sanitize_untrusted_text(resource.get('name', 'unknown'), 60)}** "
+                f"(`{resource.get('id', 'n/a')}`)"
+                for resource in approval.affected_resources[:12]
+            ]
+            if len(approval.affected_resources) > 12:
+                resource_lines.append(f"…and {len(approval.affected_resources) - 12} more resource(s)")
+            sections.extend((
+                discord.ui.Separator(visible=True),
+                discord.ui.TextDisplay(f"**{ZMODULE} Affected resources**\n" + "\n".join(resource_lines)),
+            ))
+        sections.extend((
+            discord.ui.Separator(visible=True),
+            discord.ui.TextDisplay(
+                f"**{ZHUMAN} Requested by** <@{approval.requester_id}> (`{approval.requester_id}`)\n"
+                f"**{TIME} Expires** <t:{expires_at}:R>\n"
+                f"-# Approval ID: `{approval.approval_id}` · Plan hash: `{approval.plan_hash[:12]}`"
+            ),
+        ))
+        add_container_groups(self, sections, accent_color=accent)
+
+        suffix = uuid.uuid4().hex[:10]
+        self.approve_button = discord.ui.Button(
+            label="Approve & Execute",
+            style=discord.ButtonStyle.success,
+            emoji=discord.PartialEmoji.from_str(TICK),
+            custom_id=f"approval:{approval.approval_id}:{suffix}:approve",
+        )
+        self.cancel_button = discord.ui.Button(
+            label="Cancel",
+            style=discord.ButtonStyle.danger,
+            emoji=discord.PartialEmoji.from_str(CROSS),
+            custom_id=f"approval:{approval.approval_id}:{suffix}:cancel",
+        )
+        self.approve_button.callback = self._approve
+        self.cancel_button.callback = self._cancel
+        controls = create_container(
+            discord.ui.TextDisplay("## Choose an action"),
+            discord.ui.ActionRow(self.approve_button, self.cancel_button),
+            accent_color=accent,
+        )
+        self.add_item(controls)
+
+    def _disable_all(self) -> None:
+        self.approve_button.disabled = True
+        self.cancel_button.disabled = True
+
+    async def _acknowledge_and_disable(self, interaction: discord.Interaction) -> None:
+        self._disable_all()
+        await interaction.response.defer()
+        if interaction.message:
+            try:
+                await interaction.message.edit(view=self)
+            except (discord.NotFound, discord.HTTPException):
+                pass
+
+    async def _approve(self, interaction: discord.Interaction) -> None:
+        await self._acknowledge_and_disable(interaction)
+        await self._on_approve(interaction, self.approval.approval_id)
+
+    async def _cancel(self, interaction: discord.Interaction) -> None:
+        await self._acknowledge_and_disable(interaction)
+        await self._on_cancel(interaction, self.approval.approval_id)
+
+    async def on_timeout(self) -> None:
+        self._disable_all()
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except (discord.NotFound, discord.HTTPException):
+                pass

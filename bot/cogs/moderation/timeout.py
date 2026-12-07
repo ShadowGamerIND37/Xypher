@@ -13,6 +13,7 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
+from utils.cv2 import CV2Embed
 from utils.emoji import CROSS, DELETE, TICK, ZWARNING
 from discord.ext import commands
 from discord import ui
@@ -153,7 +154,7 @@ class Mute(commands.Cog):
             embed.set_author(name=f"{user.name} is Already Timed Out!", icon_url=self.get_user_avatar(user))
             embed.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
            # view = AlreadyTimedoutView(user=user, author=ctx.author)
-            message = await ctx.send(embed=embed)
+            message = await ctx.send(view=CV2Embed.from_embed(embed))
            # view.message = message
             return
 
@@ -161,19 +162,19 @@ class Mute(commands.Cog):
             error = discord.Embed(color=self.color, description="You can't timeout the Server Owner!")
             error.set_author(name="Error Timing Out User")
             error.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
-            return await ctx.send(embed=error)
+            return await ctx.send(view=CV2Embed.from_embed(error))
 
         if ctx.author != ctx.guild.owner and user.top_role >= ctx.author.top_role:
             error = discord.Embed(color=self.color, description="You can't timeout users having higher or equal role than yours!")
             error.set_author(name="Error Timing Out User")
             error.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
-            return await ctx.send(embed=error)
+            return await ctx.send(view=CV2Embed.from_embed(error))
 
         if user.top_role >= ctx.guild.me.top_role:
             error = discord.Embed(color=self.color, description="I can't timeout users having higher or equal role than mine.")
             error.set_author(name="Error Timing Out User")
             error.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
-            return await ctx.send(embed=error)
+            return await ctx.send(view=CV2Embed.from_embed(error))
 
         time_delta, duration_text = self.parse_time(time) if time else (timedelta(hours=24), "24 hours")
 
@@ -181,7 +182,7 @@ class Mute(commands.Cog):
             error = discord.Embed(color=self.color, description="Invalid time format! Use `<number><m/h/d>` where `m` is minutes (max 60), `h` is hours (max 24), and `d` is days (max 28).")
             error.set_author(name="Error Timing Out User")
             error.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
-            return await ctx.send(embed=error)
+            return await ctx.send(view=CV2Embed.from_embed(error))
 
         try:
             await user.send(f"{ZWARNING} You have been muted in **{ctx.guild.name}** by **{ctx.author}** for {duration_text}. Reason: {reason or 'None'}")
@@ -203,7 +204,7 @@ class Mute(commands.Cog):
         embed.timestamp = discord.utils.utcnow()
         
         #view = TimeoutView(user=user, author=ctx.author)
-        message = await ctx.send(embed=embed)
+        message = await ctx.send(view=CV2Embed.from_embed(embed))
        # view.message = message
 
     @mute.error
@@ -211,12 +212,12 @@ class Mute(commands.Cog):
         
         if isinstance(error, commands.BotMissingPermissions):
             embed = discord.Embed(title=f"{CROSS}> Access Denied", description="I don't have permission to mute members.", color=self.color)
-            await ctx.send(embed=embed)
+            await ctx.send(view=CV2Embed.from_embed(embed))
         elif isinstance(error, discord.Forbidden):
             embed = discord.Embed(title=f"{CROSS} Missing Permissions", description="I can't mute this user as they might have higher privileges (e.g., Admin).", color=self.color)
-            await ctx.send(embed=embed)
+            await ctx.send(view=CV2Embed.from_embed(embed))
             
         else:
             embed = discord.Embed(title=f"{CROSS} Unexpected Error", description=str(error), color=self.color)
-            await ctx.send(embed=embed)
+            await ctx.send(view=CV2Embed.from_embed(embed))
 

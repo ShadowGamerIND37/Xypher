@@ -14,6 +14,7 @@
 
 import discord
 from utils.emoji import CROSS, TICK, ZWARNING
+from utils.cv2 import ConfirmationLayoutView, CV2Embed, create_error_box, create_success_box, create_warning_box
 import discord
 from discord.ext import commands, tasks
 import asyncio
@@ -21,7 +22,6 @@ import datetime
 import re
 from typing import *
 from utils.Tools import *
-from discord.ui import Button, View
 from typing import Union, Optional
 from typing import Union, Optional
 from io import BytesIO
@@ -33,6 +33,22 @@ from datetime import datetime, timezone, timedelta
 
 time_regex = re.compile(r"(?:(\d{1,5})(h|s|m|d))+?")
 time_dict = {"h": 3600, "s": 1, "m": 60, "d": 86400}
+
+
+def _role_confirmation(embed, requester_id, on_confirm, on_cancel, *, confirm_label="Confirm", cancel_label="Cancel"):
+  color = getattr(getattr(embed, "color", None), "value", None) or 0xFEE75C
+  footer = getattr(getattr(embed, "footer", None), "text", None)
+  return ConfirmationLayoutView(
+      title=getattr(embed, "title", None) or "Confirm role update",
+      message=getattr(embed, "description", None) or "Continue with this role change?",
+      requester_id=requester_id,
+      on_confirm=on_confirm,
+      on_cancel=on_cancel,
+      confirm_label=confirm_label,
+      cancel_label=cancel_label,
+      accent_color=color,
+      footer=footer,
+  )
 
 
 def convert(argument):
@@ -79,7 +95,7 @@ class Role(commands.Cog):
         error.set_author(name="Error")
         error.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=error)
+        return await ctx.send(view=CV2Embed.from_embed(error))
 
     if ctx.author != ctx.guild.owner and ctx.author.top_role <= member.top_role:
         error = discord.Embed(
@@ -89,7 +105,7 @@ class Role(commands.Cog):
         error.set_author(name="Access Denied")
         error.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=error)
+        return await ctx.send(view=CV2Embed.from_embed(error))
 
     try:
         if role not in member.roles:
@@ -110,19 +126,19 @@ class Role(commands.Cog):
             success.set_author(name="Role Removed")
             success.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=success)
+        await ctx.send(view=CV2Embed.from_embed(success))
     except discord.Forbidden:
         error = discord.Embed(
             color=self.color,
             description=f"{ZWARNING} I don't have permission to manage roles for this user!"
         )
-        await ctx.send(embed=error)
+        await ctx.send(view=CV2Embed.from_embed(error))
     except Exception as e:
         error = discord.Embed(
             color=self.color,
             description=f"{ZWARNING} An unexpected error occurred: {str(e)}"
         )
-        await ctx.send(embed=error)
+        await ctx.send(view=CV2Embed.from_embed(error))
 
 
   @role.command(help="Give role to member for particular time")
@@ -141,7 +157,7 @@ class Role(commands.Cog):
         embed.set_author(name="Error")
         embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=embed)
+        return await ctx.send(view=CV2Embed.from_embed(embed))
           
     else:
       if role.position >= ctx.guild.me.top_role.position:
@@ -152,7 +168,7 @@ class Role(commands.Cog):
         embed1.set_author(name="Error")
         embed1.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=embed1)
+        return await ctx.send(view=CV2Embed.from_embed(embed1))
     seconds = convert(time)
     await user.add_roles(role, reason=None)
     success = discord.Embed(
@@ -162,7 +178,7 @@ class Role(commands.Cog):
     success.set_author(name="Success")
     success.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-    await ctx.send(embed=success)
+    await ctx.send(view=CV2Embed.from_embed(success))
     await asyncio.sleep(seconds)
     await user.remove_roles(role)
 
@@ -183,7 +199,7 @@ class Role(commands.Cog):
         embed.set_author(name="Error")
         embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=embed)
+        return await ctx.send(view=CV2Embed.from_embed(embed))
 
     if role.position >= ctx.guild.me.top_role.position:
         embed = discord.Embed(
@@ -193,7 +209,7 @@ class Role(commands.Cog):
         embed.set_author(name="Error")
         embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=embed)
+        return await ctx.send(view=CV2Embed.from_embed(embed))
 
     if role is None:
         embed = discord.Embed(
@@ -203,7 +219,7 @@ class Role(commands.Cog):
         embed.set_author(name="Error")
         embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=embed)
+        return await ctx.send(view=CV2Embed.from_embed(embed))
 
     await role.delete()
     
@@ -214,7 +230,7 @@ class Role(commands.Cog):
     embed.set_author(name="Success")
     embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-    await ctx.send(embed=embed)
+    await ctx.send(view=CV2Embed.from_embed(embed))
       
   @role.command(help="Create a role in the guild")
   @blacklist_check()
@@ -232,7 +248,7 @@ class Role(commands.Cog):
     embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
     await ctx.guild.create_role(name=name, color=discord.Color.default())
-    await ctx.send(embed=embed)
+    await ctx.send(view=CV2Embed.from_embed(embed))
 
 
   @role.command(help="Renames a role in the server.")
@@ -251,7 +267,7 @@ class Role(commands.Cog):
         embed.set_author(name="Error")
         embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=embed)
+        return await ctx.send(view=CV2Embed.from_embed(embed))
 
     
     if role.position >= ctx.guild.me.top_role.position:
@@ -262,7 +278,7 @@ class Role(commands.Cog):
         embed.set_author(name="Error")
         embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        return await ctx.send(embed=embed)
+        return await ctx.send(view=CV2Embed.from_embed(embed))
 
     await role.edit(name=newname)
     embed = discord.Embed(
@@ -272,7 +288,7 @@ class Role(commands.Cog):
     embed.set_author(name="Success")
     embed.set_footer(text=f"Requested by {ctx.author}",
                         icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-    await ctx.send(embed=embed)                  
+    await ctx.send(view=CV2Embed.from_embed(embed))
 
   @role.command(name="humans", help="Gives role to all humans in the guild")
   @blacklist_check()
@@ -283,12 +299,6 @@ class Role(commands.Cog):
   @commands.has_permissions(administrator=True)
   async def role_humans(self, ctx, *, role: discord.Role):
     if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-        button = Button(label="Confirm",
-                        style=discord.ButtonStyle.green,
-                        emoji=f"{TICK}>")
-        button1 = Button(label="Cancel",
-                         style=discord.ButtonStyle.red,
-                         emoji=CROSS)
 
         async def button_callback(interaction: discord.Interaction):
             count = 0
@@ -297,7 +307,7 @@ class Role(commands.Cog):
                     embed1 = discord.Embed(
                         color=self.color,
                         description=f"Assigning {role.mention} to all humans...")
-                    await interaction.response.edit_message(embed=embed1, view=None)
+                    await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                     for member in interaction.guild.members:
                         if not member.bot and role not in member.roles:
                             try:
@@ -306,18 +316,18 @@ class Role(commands.Cog):
                             except Exception as e:
                                 print(e)
 
-                    await interaction.channel.send(
-                        content=f"{TICK}> | Successfully assigned {role.mention} to {count} human(s).")
+                    await interaction.channel.send(view=create_success_box("Roles updated", f"{TICK}> | Successfully assigned {role.mention} to {count} human(s)."))
                 else:
                     await interaction.response.edit_message(
-                        content=f"{ZWARNING} I am missing the required permissions. Please grant the necessary permissions and try again.",
-                        embed=None,
-                        view=None)
+                        view=create_error_box(
+                            "Missing permissions",
+                            f"{ZWARNING} I am missing the required permissions. Please grant the necessary permissions and try again.",
+                        ),
+                        embeds=[],
+                    )
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         async def button1_callback(interaction: discord.Interaction):
@@ -325,27 +335,21 @@ class Role(commands.Cog):
                 embed2 = discord.Embed(
                     color=self.color,
                     description=f"Action cancelled. No humans will be assigned the role {role.mention}.")
-                await interaction.response.edit_message(embed=embed2, view=None)
+                await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         members_without_role = [member for member in ctx.guild.members if not member.bot and role not in member.roles]
         if len(members_without_role) == 0:
-            return await ctx.reply(embed=discord.Embed(description=f"{ZWARNING} | All humans already have the {role.mention} role.", color=self.color))
+            return await ctx.reply(view=CV2Embed.from_embed(discord.Embed(description=f"{ZWARNING} | All humans already have the {role.mention} role.", color=self.color)))
         else:
             embed = discord.Embed(
                 color=self.color,
                 description=f"Are you sure you want to assign {role.mention} to {len(members_without_role)} members?")
-            view = View()
-            button.callback = button_callback
-            button1.callback = button1_callback
-            view.add_item(button)
-            view.add_item(button1)
-            await ctx.reply(embed=embed, view=view, mention_author=False)
+            view = _role_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+            await ctx.reply(view=view, mention_author=False)
 
     else:
         denied = discord.Embed(title=f"{ZWARNING} Access Denied",
@@ -353,7 +357,7 @@ class Role(commands.Cog):
             color=0xFF0000)
         denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                    icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=denied, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
 
 
@@ -366,12 +370,6 @@ class Role(commands.Cog):
   @commands.has_permissions(administrator=True)
   async def role_bots(self, ctx, *, role: discord.Role):
     if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-        button = Button(label="Confirm",
-                        style=discord.ButtonStyle.green,
-                        emoji=f"{TICK}>")
-        button1 = Button(label="Cancel",
-                         style=discord.ButtonStyle.red,
-                         emoji=CROSS)
 
         async def button_callback(interaction: discord.Interaction):
             count = 0
@@ -380,7 +378,7 @@ class Role(commands.Cog):
                     embed1 = discord.Embed(
                         color=self.color,
                         description=f"Adding {role.mention} to all bots...")
-                    await interaction.response.edit_message(embed=embed1, view=None)
+                    await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                     for member in interaction.guild.members:
                         if member.bot and role not in member.roles:
                             try:
@@ -389,18 +387,12 @@ class Role(commands.Cog):
                             except Exception as e:
                                 print(e)
 
-                    await interaction.channel.send(
-                        content=f"{TICK}> | Successfully added {role.mention} to {count} bot(s).")
+                    await interaction.channel.send(view=create_success_box("Roles updated", f"{TICK}> | Successfully added {role.mention} to {count} bot(s)."))
                 else:
-                    await interaction.response.edit_message(
-                        content="I am missing the required permission. Please grant the necessary permissions and try again.",
-                        embed=None,
-                        view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", "I am missing the required permission. Please grant the necessary permissions and try again."), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         async def button1_callback(interaction: discord.Interaction):
@@ -408,27 +400,21 @@ class Role(commands.Cog):
                 embed2 = discord.Embed(
                     color=self.color,
                     description=f"Action cancelled. No bots will be assigned the role {role.mention}.")
-                await interaction.response.edit_message(embed=embed2, view=None)
+                await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         bots_without_role = [member for member in ctx.guild.members if member.bot and role not in member.roles]
         if len(bots_without_role) == 0:
-            return await ctx.reply(embed=discord.Embed(description=f"{ZWARNING} | All bots already have the {role.mention} role.", color=self.color))
+            return await ctx.reply(view=CV2Embed.from_embed(discord.Embed(description=f"{ZWARNING} | All bots already have the {role.mention} role.", color=self.color)))
         else:
             embed = discord.Embed(
                 color=self.color,
                 description=f"**Are you sure you want to give {role.mention} to {len(bots_without_role)} bots?**")
-            view = View()
-            button.callback = button_callback
-            button1.callback = button1_callback
-            view.add_item(button)
-            view.add_item(button1)
-            await ctx.reply(embed=embed, view=view, mention_author=False)
+            view = _role_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+            await ctx.reply(view=view, mention_author=False)
 
     else:
         denied = discord.Embed(title=f"{CROSS} Access Denied",
@@ -436,7 +422,7 @@ class Role(commands.Cog):
             color=0xFF0000)
         denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                    icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=denied, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
 
 
@@ -449,12 +435,6 @@ class Role(commands.Cog):
   @commands.has_permissions(administrator=True)
   async def role_unverified(self, ctx, *, role: discord.Role):
     if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-        button = Button(label="Confirm",
-                        style=discord.ButtonStyle.green,
-                        emoji=f"{TICK}>")
-        button1 = Button(label="Cancel",
-                         style=discord.ButtonStyle.red,
-                         emoji=CROSS)
 
         async def button_callback(interaction: discord.Interaction):
             count = 0
@@ -463,7 +443,7 @@ class Role(commands.Cog):
                     embed1 = discord.Embed(
                         color=self.color,
                         description=f"Adding {role.mention} to all unverified members.")
-                    await interaction.response.edit_message(embed=embed1, view=None)
+                    await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                     for member in interaction.guild.members:
                         if member.avatar is None and role not in member.roles:
                             try:
@@ -472,18 +452,12 @@ class Role(commands.Cog):
                             except Exception as e:
                                 print(e)
 
-                    await interaction.channel.send(
-                        content=f"{TICK}> | Successfully added {role.mention} to {count} unverified member(s).")
+                    await interaction.channel.send(view=create_success_box("Roles updated", f"{TICK}> | Successfully added {role.mention} to {count} unverified member(s)."))
                 else:
-                    await interaction.response.edit_message(
-                        content="I am missing the required permission. Please grant the necessary permissions and try again.",
-                        embed=None,
-                        view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", "I am missing the required permission. Please grant the necessary permissions and try again."), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         async def button1_callback(interaction: discord.Interaction):
@@ -491,23 +465,17 @@ class Role(commands.Cog):
                 embed2 = discord.Embed(
                     color=self.color,
                     description=f"Action cancelled. No unverified members will be assigned the role {role.mention}.")
-                await interaction.response.edit_message(embed=embed2, view=None)
+                await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         embed = discord.Embed(
             color=self.color,
             description=f'**Are you sure you want to give {role.mention} to all unverified members in this guild?**')
-        view = View()
-        button.callback = button_callback
-        button1.callback = button1_callback
-        view.add_item(button)
-        view.add_item(button1)
-        await ctx.reply(embed=embed, view=view, mention_author=False)
+        view = _role_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+        await ctx.reply(view=view, mention_author=False)
 
     else:
         denied = discord.Embed(title=f"{CROSS} Access Denied",
@@ -515,7 +483,7 @@ class Role(commands.Cog):
             color=0xFF0000)
         denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                    icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=denied, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
 
   @role.command(name="all", help="Gives role to all the members in the guild")
@@ -527,12 +495,6 @@ class Role(commands.Cog):
   @commands.has_permissions(administrator=True)
   async def role_all(self, ctx, *, role: discord.Role):
     if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-        button = Button(label="Confirm",
-                        style=discord.ButtonStyle.green,
-                        emoji=f"{TICK}>")
-        button1 = Button(label="Cancel",
-                         style=discord.ButtonStyle.red,
-                         emoji=CROSS)
 
         async def button_callback(interaction: discord.Interaction):
             count = 0
@@ -541,7 +503,7 @@ class Role(commands.Cog):
                     embed1 = discord.Embed(
                         color=self.color,
                         description=f"Adding {role.mention} to all members.")
-                    await interaction.response.edit_message(embed=embed1, view=None)
+                    await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                     for member in interaction.guild.members:
                         try:
                             await member.add_roles(role, reason=f"Role All Command Executed By: {ctx.author}")
@@ -549,18 +511,12 @@ class Role(commands.Cog):
                         except Exception as e:
                             print(e)
 
-                    await interaction.channel.send(
-                        content=f"{TICK}> | Successfully added {role.mention} to {count} member(s).")
+                    await interaction.channel.send(view=create_success_box("Roles updated", f"{TICK}> | Successfully added {role.mention} to {count} member(s)."))
                 else:
-                    await interaction.response.edit_message(
-                        content="I am missing the required permission. Please grant the necessary permissions and try again.",
-                        embed=None,
-                        view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", "I am missing the required permission. Please grant the necessary permissions and try again."), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         async def button1_callback(interaction: discord.Interaction):
@@ -568,34 +524,28 @@ class Role(commands.Cog):
                 embed2 = discord.Embed(
                     color=self.color,
                     description=f"Action cancelled. No members will be assigned the role {role.mention}.")
-                await interaction.response.edit_message(embed=embed2, view=None)
+                await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         members_without_role = [member for member in ctx.guild.members if role not in member.roles]
         if len(members_without_role) == 0:
-            return await ctx.reply(embed=discord.Embed(description=f"{ZWARNING} | {role.mention} is already given to all the members of the server.", color=self.color))
+            return await ctx.reply(view=CV2Embed.from_embed(discord.Embed(description=f"{ZWARNING} | {role.mention} is already given to all the members of the server.", color=self.color)))
         else:
             embed = discord.Embed(
                 color=self.color,
                 description=f'**Are you sure you want to give {role.mention} to {len(members_without_role)} members?**')
-            view = View()
-            button.callback = button_callback
-            button1.callback = button1_callback
-            view.add_item(button)
-            view.add_item(button1)
-            await ctx.reply(embed=embed, view=view, mention_author=False)
+            view = _role_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+            await ctx.reply(view=view, mention_author=False)
     else:
         denied = discord.Embed(title=f"{CROSS} Access Denied",
             description="Your role should be above my top role.",
             color=0xFF0000)
         denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                    icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=denied, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
 
 
@@ -622,12 +572,6 @@ class Role(commands.Cog):
   @commands.has_permissions(administrator=True)
   async def rrole_humans(self, ctx, *, role: discord.Role):
     if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-        button = Button(label="Confirm",
-                        style=discord.ButtonStyle.green,
-                        emoji=f"{TICK}>")
-        button1 = Button(label="Cancel",
-                         style=discord.ButtonStyle.red,
-                         emoji=CROSS)
 
         async def button_callback(interaction: discord.Interaction):
             count = 0
@@ -636,7 +580,7 @@ class Role(commands.Cog):
                     embed1 = discord.Embed(
                         color=self.color,
                         description=f"Removing {role.mention} from all humans.")
-                    await interaction.response.edit_message(embed=embed1, view=None)
+                    await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                     for member in interaction.guild.members:
                         if not member.bot and role in member.roles:
                             try:
@@ -645,18 +589,12 @@ class Role(commands.Cog):
                             except Exception as e:
                                 print(e)
 
-                    await interaction.channel.send(
-                        content=f"{TICK}>| Successfully removed {role.mention} from {count} human(s).")
+                    await interaction.channel.send(view=create_success_box("Roles updated", f"{TICK}>| Successfully removed {role.mention} from {count} human(s)."))
                 else:
-                    await interaction.response.edit_message(
-                        content="I am missing the required permission. Please grant the necessary permissions and try again.",
-                        embed=None,
-                        view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", "I am missing the required permission. Please grant the necessary permissions and try again."), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         async def button1_callback(interaction: discord.Interaction):
@@ -664,36 +602,30 @@ class Role(commands.Cog):
                 embed2 = discord.Embed(
                     color=self.color,
                     description=f"Action cancelled. {role.mention} will not be removed from any humans.")
-                await interaction.response.edit_message(embed=embed2, view=None)
+                await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         humans_with_role = [member for member in ctx.guild.members if not member.bot and role in member.roles]
         if len(humans_with_role) == 0:
-            return await ctx.reply(embed=discord.Embed(description=f"| Already no humans have {role.mention}.", color=self.color))
+            return await ctx.reply(view=CV2Embed.from_embed(discord.Embed(description=f"| Already no humans have {role.mention}.", color=self.color)))
         else:
             embed = discord.Embed(
                 color=self.color,
                 description=f'**Are you sure you want to remove {role.mention} from {len(humans_with_role)} humans in this guild?**')
-            view = View()
-            button.callback = button_callback
-            button1.callback = button1_callback
-            view.add_item(button)
-            view.add_item(button1)
-            await ctx.reply(embed=embed, view=view, mention_author=False)
+            view = _role_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+            await ctx.reply(view=view, mention_author=False)
     else:
         denied = discord.Embed(title=f"{CROSS} Access Denied",
             description="Your role should be above my top role.",
             color=0xFF0000)
         denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                    icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=denied, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
-        await ctx.send(embed=embed, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(embed), mention_author=False)
         
 
 
@@ -704,12 +636,6 @@ class Role(commands.Cog):
   @commands.has_permissions(administrator=True)
   async def rrole_bots(self, ctx, *, role: discord.Role):
     if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-        button = Button(label="Confirm",
-                        style=discord.ButtonStyle.green,
-                        emoji=f"{TICK}>")
-        button1 = Button(label="Cancel",
-                         style=discord.ButtonStyle.red,
-                         emoji=CROSS)
 
         async def button_callback(interaction: discord.Interaction):
             count = 0
@@ -718,7 +644,7 @@ class Role(commands.Cog):
                     embed1 = discord.Embed(
                         color=self.color,
                         description=f"Removing {role.mention} from all bots...")
-                    await interaction.response.edit_message(embed=embed1, view=None)
+                    await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
                     for member in interaction.guild.members:
                         if member.bot and role in member.roles:
                             try:
@@ -727,18 +653,12 @@ class Role(commands.Cog):
                             except Exception as e:
                                 print(e)
 
-                    await interaction.channel.send(
-                        content=f"{TICK}> | Successfully removed {role.mention} from {count} bot(s).")
+                    await interaction.channel.send(view=create_success_box("Roles updated", f"{TICK}> | Successfully removed {role.mention} from {count} bot(s)."))
                 else:
-                    await interaction.response.edit_message(
-                        content="I am missing the required permission. Please grant the necessary permissions and try again.",
-                        embed=None,
-                        view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", "I am missing the required permission. Please grant the necessary permissions and try again."), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         async def button1_callback(interaction: discord.Interaction):
@@ -746,34 +666,28 @@ class Role(commands.Cog):
                 embed2 = discord.Embed(
                     color=self.color,
                     description=f"Action cancelled. {role.mention} will not be removed from any bots.")
-                await interaction.response.edit_message(embed=embed2, view=None)
+                await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         bots_with_role = [member for member in ctx.guild.members if member.bot and role in member.roles]
         if len(bots_with_role) == 0:
-            return await ctx.reply(embed=discord.Embed(description=f"| Already no bots have {role.mention}.", color=self.color))
+            return await ctx.reply(view=CV2Embed.from_embed(discord.Embed(description=f"| Already no bots have {role.mention}.", color=self.color)))
         else:
             embed = discord.Embed(
                 color=self.color,
                 description=f'**Are you sure you want to remove {role.mention} from {len(bots_with_role)} bots in this guild?**')
-            view = View()
-            button.callback = button_callback
-            button1.callback = button1_callback
-            view.add_item(button)
-            view.add_item(button1)
-            await ctx.reply(embed=embed, view=view, mention_author=False)
+            view = _role_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+            await ctx.reply(view=view, mention_author=False)
     else:
         denied = discord.Embed(title=f"{CROSS} Access Denied",
             description="Your role should be above my top role.",
             color=0xFF0000)
         denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                    icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=denied, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
     
 
@@ -786,12 +700,6 @@ class Role(commands.Cog):
   @commands.has_permissions(administrator=True)
   async def rrole_all(self, ctx, *, role: discord.Role):
     if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-        button = Button(label="Confirm",
-                        style=discord.ButtonStyle.green,
-                        emoji=f"{TICK}>")
-        button1 = Button(label="Cancel",
-                         style=discord.ButtonStyle.red,
-                         emoji=CROSS)
 
         async def button_callback(interaction: discord.Interaction):
             removed_count = 0
@@ -800,7 +708,7 @@ class Role(commands.Cog):
                     embed1 = discord.Embed(
                         color=self.color,
                         description=f"Removing {role.mention} from all members.")
-                    await interaction.response.edit_message(embed=embed1, view=None)
+                    await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
 
                     for member in interaction.guild.members:
                         if role in member.roles:
@@ -810,51 +718,41 @@ class Role(commands.Cog):
                             except Exception as e:
                                 print(e)
 
-                    await interaction.channel.send(
-                        content=f"{TICK}>| Successfully removed {role.mention} from {removed_count} member(s).")
+                    await interaction.channel.send(view=create_success_box("Roles updated", f"{TICK}>| Successfully removed {role.mention} from {removed_count} member(s)."))
                 else:
-                    await interaction.response.edit_message(
-                        content="I am missing the required permission. Please grant the necessary permissions and try again.",
-                        embed=None,
-                        view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", "I am missing the required permission. Please grant the necessary permissions and try again."), embeds=[])
             else:
-                await interaction.response.send_message("This action is not for you!",
-                                                        embed=None,
-                                                        view=None,
-                                                        ephemeral=True)
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
+                    ephemeral=True)
 
         async def button1_callback(interaction: discord.Interaction):
             if interaction.user == ctx.author:
                 embed2 = discord.Embed(
                     color=self.color,
                     description=f"Action cancelled. {role.mention} will not be removed from anyone.")
-                await interaction.response.edit_message(embed=embed2, view=None)
+                await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
             else:
-                await interaction.response.send_message("This action is not for you!",
-                                                        embed=None,
-                                                        view=None,
-                                                        ephemeral=True)
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
+                    ephemeral=True)
 
         members_with_role = [member for member in ctx.guild.members if role in member.roles]
         if len(members_with_role) == 0:
-            return await ctx.reply(embed=discord.Embed(description=f"| No members currently have {role.mention}.", color=self.color))
+            return await ctx.reply(view=CV2Embed.from_embed(discord.Embed(description=f"| No members currently have {role.mention}.", color=self.color)))
         else:
             embed = discord.Embed(
                 color=self.color,
                 description=f'**Are you sure you want to remove {role.mention} from {len(members_with_role)} members in this guild?**')
-            view = View()
-            button.callback = button_callback
-            button1.callback = button1_callback
-            view.add_item(button)
-            view.add_item(button1)
-            await ctx.reply(embed=embed, view=view, mention_author=False)
+            view = _role_confirmation(embed, ctx.author.id, button_callback, button1_callback)
+            await ctx.reply(view=view, mention_author=False)
     else:
         denied = discord.Embed(title=f"{CROSS} Access Denied",
             description="Your role should be above my top role.",
             color=0xFF0000)
         denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                    icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=denied, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
     
     
@@ -866,12 +764,6 @@ class Role(commands.Cog):
   @commands.has_permissions(administrator=True)
   async def rrole_unverified(self, ctx, *, role: discord.Role):
     if ctx.author == ctx.guild.owner or ctx.author.top_role.position > ctx.guild.me.top_role.position:
-        button = Button(label="Yes",
-                        style=discord.ButtonStyle.green,
-                        emoji=f"{TICK}>")
-        button1 = Button(label="No",
-                         style=discord.ButtonStyle.red,
-                         emoji=CROSS)
 
         async def button_callback(interaction: discord.Interaction):
             count = 0
@@ -880,7 +772,7 @@ class Role(commands.Cog):
                     embed1 = discord.Embed(
                         color=self.color,
                         description=f"Removing {role.mention} from all unverified members.")
-                    await interaction.response.edit_message(embed=embed1, view=None)
+                    await interaction.response.edit_message(view=CV2Embed.from_embed(embed1), embeds=[])
 
                     for member in interaction.guild.members:
                         if member.avatar is None and role in member.roles:
@@ -890,18 +782,12 @@ class Role(commands.Cog):
                             except Exception as e:
                                 print(e)
 
-                    await interaction.channel.send(
-                        content=f"{TICK}> | Successfully removed {role.mention} from {count} unverified member(s).")
+                    await interaction.channel.send(view=create_success_box("Roles updated", f"{TICK}> | Successfully removed {role.mention} from {count} unverified member(s)."))
                 else:
-                    await interaction.response.edit_message(
-                        content="I am missing the required permission. Please grant the necessary permissions and try again.",
-                        embed=None,
-                        view=None)
+                    await interaction.response.edit_message(view=create_error_box("Missing permissions", "I am missing the required permission. Please grant the necessary permissions and try again."), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         async def button1_callback(interaction: discord.Interaction):
@@ -909,34 +795,28 @@ class Role(commands.Cog):
                 embed2 = discord.Embed(
                     color=self.color,
                     description=f"Action cancelled. {role.mention} will not be removed from any unverified members.")
-                await interaction.response.edit_message(embed=embed2, view=None)
+                await interaction.response.edit_message(view=CV2Embed.from_embed(embed2), embeds=[])
             else:
                 await interaction.response.send_message(
-                    "This action is not for you!",
-                    embed=None,
-                    view=None,
+                    view=create_warning_box("Not allowed", "This action is not for you!"),
                     ephemeral=True)
 
         unverified_members = [member for member in ctx.guild.members if member.avatar is None and role in member.roles]
         if len(unverified_members) == 0:
-            return await ctx.reply(embed=discord.Embed(description=f"| Already no unverified members have {role.mention}.", color=self.color))
+            return await ctx.reply(view=CV2Embed.from_embed(discord.Embed(description=f"| Already no unverified members have {role.mention}.", color=self.color)))
         else:
             embed = discord.Embed(
                 color=self.color,
                 description=f'**Are you sure you want to remove {role.mention} from {len(unverified_members)} unverified members in this guild?**')
-            view = View()
-            button.callback = button_callback
-            button1.callback = button1_callback
-            view.add_item(button)
-            view.add_item(button1)
-            await ctx.reply(embed=embed, view=view, mention_author=False)
+            view = _role_confirmation(embed, ctx.author.id, button_callback, button1_callback, confirm_label="Yes", cancel_label="No")
+            await ctx.reply(view=view, mention_author=False)
     else:
         denied = discord.Embed(title=f"{CROSS} Access Denied",
             description="Your role should be above my top role.",
             color=0xFF0000)
         denied.set_footer(text=f"“{ctx.command.qualified_name}” Command executed by {ctx.author}",
                    icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-        await ctx.send(embed=denied, mention_author=False)
+        await ctx.send(view=CV2Embed.from_embed(denied), mention_author=False)
 
   
 

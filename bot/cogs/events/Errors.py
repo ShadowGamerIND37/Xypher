@@ -19,6 +19,7 @@ from discord.ext import commands
 from utils.config import serverLink
 from core import xypher, Cog, Context
 from utils.Tools import get_ignore_data
+from utils.cv2 import create_error_box, create_info_box, create_warning_box
 
 class Errors(Cog):
   def __init__(self, client: xypher):
@@ -62,10 +63,10 @@ class Errors(Cog):
         return
 
     if isinstance(error, commands.NoPrivateMessage):
-      embed = discord.Embed(color=0xFF0000, description="You can't use my commands in DMs.")
-      embed.set_author(name=ctx.author, icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-      embed.set_thumbnail(url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-      await ctx.reply(embed=embed, delete_after=20)
+      await ctx.reply(
+        view=create_warning_box("Server command", "You can't use my commands in DMs."),
+        delete_after=20,
+      )
       return
 
     if isinstance(error, commands.TooManyArguments):
@@ -74,30 +75,39 @@ class Errors(Cog):
       return
 
     if isinstance(error, commands.CommandOnCooldown):
-      embed = discord.Embed(color=0xFF0000, description=f"**{ctx.author.mention} Couldown is here Bro Tryy commands in {error.retry_after:.2f} seconds**.")
-      embed.set_author(name="Cooldown", icon_url=self.client.user.avatar.url)
-      
-      embed.set_footer(text=f"Requested by {ctx.author}", icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-      await ctx.reply(embed=embed, delete_after=10)
+      await ctx.reply(
+        view=create_warning_box(
+          "Command on cooldown",
+          f"{ctx.author.mention} Please try this command again in {error.retry_after:.2f} seconds.",
+          footer=f"Requested by {ctx.author}",
+        ),
+        delete_after=10,
+      )
       return
 
     if isinstance(error, commands.MaxConcurrencyReached):
-      embed = discord.Embed(color=0xFF0000, description=f"{ctx.author.mention} This command is already in progress. Please let it finish and try again afterward.")
-      embed.set_author(name="Command in Progress.", icon_url=self.client.user.avatar.url)
-      
-      embed.set_footer(text=f"Requested by {ctx.author}", icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-      await ctx.reply(embed=embed, delete_after=10)
+      await ctx.reply(
+        view=create_info_box(
+          "Command in progress",
+          f"{ctx.author.mention} This command is already running. Please let it finish and try again afterward.",
+          footer=f"Requested by {ctx.author}",
+        ),
+        delete_after=10,
+      )
       ctx.command.reset_cooldown(ctx)
       return
 
     if isinstance(error, commands.MissingPermissions):
       missing = [perm.replace("_", " ").replace("guild", "server").title() for perm in error.missing_permissions]
       fmt = "{}, and {}".format(", ".join(missing[:-1]), missing[-1]) if len(missing) > 2 else " and ".join(missing)
-      embed = discord.Embed(color=0xFF0000, description=f"**Ops! You don't have {fmt} Permission to run the {ctx.command.name} command!**")
-      embed.set_author(name="Missing Permissions", icon_url=self.client.user.avatar.url)
-      
-      embed.set_footer(text=f"Requested by {ctx.author}", icon_url=ctx.author.avatar.url if ctx.author.avatar else ctx.author.default_avatar.url)
-      await ctx.reply(embed=embed, delete_after=7)
+      await ctx.reply(
+        view=create_error_box(
+          "Missing Permissions",
+          f"Ops! You don't have {fmt} permission to run the {ctx.command.name} command.",
+          footer=f"Requested by {ctx.author}",
+        ),
+        delete_after=7,
+      )
       ctx.command.reset_cooldown(ctx)
       return
 
@@ -108,7 +118,13 @@ class Errors(Cog):
 
     if isinstance(error, commands.BotMissingPermissions):
       missing = ", ".join(error.missing_permissions)
-      await ctx.reply(f'** Huh! I need {missing} Permission to run the {ctx.command.qualified_name}command! Give me {missing} Permission**', delete_after=7)
+      await ctx.reply(
+        view=create_error_box(
+          "Bot Missing Permissions",
+          f"I need {missing} permission to run `{ctx.command.qualified_name}`. Please grant it and try again.",
+        ),
+        delete_after=7,
+      )
       return
 
     if isinstance(error, discord.HTTPException):

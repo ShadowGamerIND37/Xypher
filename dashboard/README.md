@@ -14,8 +14,9 @@
 <a href="https://nexiohost.in"><img src="https://img.shields.io/badge/⭐%20PREMIUM%20HOSTING-NexioHost-FFD700?style=for-the-badge&labelColor=1a1a2e&color=FFD700&logoColor=FFD700"/></a>
 
 <p>
-  <a href="https://nextjs.org"><img src="https://img.shields.io/badge/Next.js-14+-000000?style=for-the-badge&logo=nextdotjs&logoColor=white"/></a>
-  <a href="https://typescriptlang.org"><img src="https://img.shields.io/badge/TypeScript-5+-3178C6?style=for-the-badge&logo=typescript&logoColor=white"/></a>
+  <a href="https://nextjs.org"><img src="https://img.shields.io/badge/Next.js-16-000000?style=for-the-badge&logo=nextdotjs&logoColor=white"/></a>
+  <a href="https://react.dev"><img src="https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black"/></a>
+  <a href="https://typescriptlang.org"><img src="https://img.shields.io/badge/TypeScript-6-3178C6?style=for-the-badge&logo=typescript&logoColor=white"/></a>
   <a href="https://tailwindcss.com"><img src="https://img.shields.io/badge/Tailwind_CSS-3-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-red?style=for-the-badge"/></a>
 </p>
@@ -32,7 +33,7 @@
 
 ## ✦ Overview
 
-This folder contains the Xypher™ web dashboard built with `Next.js 14` (App Router), `TypeScript`, and `Tailwind CSS`. It connects to the bot's FastAPI backend via a permanent Cloudflare Tunnel HTTPS URL and lets server admins manage all bot settings through a sleek, branded UI.
+This folder contains the Xypher™ web dashboard built with `Next.js 16` (App Router), `React 19`, `TypeScript 6`, and `Tailwind CSS 3`. It connects to the bot's FastAPI backend via a permanent Cloudflare Tunnel HTTPS URL and lets server admins manage all bot settings through a sleek, branded UI. The dashboard self-hosts its variable fonts so production builds do not depend on Google Fonts being reachable.
 
 ```
 dashboard/
@@ -78,7 +79,8 @@ dashboard/
 
 | Requirement | Notes |
 |---|---|
-| Node.js 18+ | — |
+| Node.js 20.9+ | Required by Next.js 16 |
+| npm 10+ | — |
 | Xypher™ bot running | with `API_ENABLED=true` and `TUNNEL_ENABLED=true` |
 | Discord OAuth app | from [Discord Developer Portal](https://discord.com/developers/applications) |
 
@@ -89,7 +91,7 @@ dashboard/
 ### 1 — Install dependencies
 
 ```bash
-npm install
+npm ci
 ```
 
 ### 2 — Configure environment

@@ -13,6 +13,7 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
+from utils.cv2 import CV2Embed
 from utils.emoji import DELETE, TICK, ZWARNING
 from discord.ext import commands
 from discord import ui
@@ -137,7 +138,7 @@ class Unban(commands.Cog):
         embed = discord.Embed(description=description, color=self.color)
         embed.set_author(name=title, icon_url=self.get_user_avatar(user))
         embed.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
-        await ctx.send(embed=embed)
+        await ctx.send(view=CV2Embed.from_embed(embed))
 
     @commands.hybrid_command(
         name="unban",
@@ -202,6 +203,6 @@ class Unban(commands.Cog):
         embed.set_thumbnail(url=ctx.author.display_avatar.url)
         embed.set_footer(text=f"Requested by {ctx.author}", icon_url=self.get_user_avatar(ctx.author))
         embed.timestamp = discord.utils.utcnow()
-        await ctx.send(embed=embed)
+        await ctx.send(view=CV2Embed.from_embed(embed))
 
 

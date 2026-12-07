@@ -12,6 +12,7 @@
 # ║                                                                  ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
+import asyncio
 import aiohttp
 import io
 import time
@@ -27,13 +28,13 @@ from urllib.parse import quote
 from utils.config_loader import load_current_language, config
 from openai import AsyncOpenAI
 try:
-    from duckduckgo_search import AsyncDDGS
+    from ddgs import DDGS
 except ImportError:
-    AsyncDDGS = None
     try:
-        from duckduckgo_search import DDGS as _SyncDDGS
+        # Compatibility for older deployments during the ddgs package rename.
+        from duckduckgo_search import DDGS
     except ImportError:
-        _SyncDDGS = None
+        DDGS = None
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -242,8 +243,15 @@ async def duckduckgotool(query: str, max_results: Optional[int] = None, internet
     limit = max_results or int(config.get("MAX_SEARCH_RESULTS", 4) or 4)
     limit = max(1, min(limit, 8))
 
+    if DDGS is None:
+        return "Search is unavailable because the ddgs package is not installed."
+
+    def _search() -> list[dict[str, Any]]:
+        with DDGS(proxy=None) as search_client:
+            return search_client.text(query, max_results=limit)
+
     try:
-        results = await AsyncDDGS(proxy=None).text(query, max_results=limit)
+        results = await asyncio.to_thread(_search)
     except Exception as exc:
         logger.warning("DuckDuckGo search failed for query %r: %s", query, exc)
         return f"Search error: {exc}"

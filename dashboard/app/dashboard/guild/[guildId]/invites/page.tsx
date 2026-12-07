@@ -16,13 +16,14 @@
 
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, use } from "react";
 import { TrendingUp, RefreshCcw, Medal, User, LogOut, UserMinus, UserPlus, Info } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-export default function InvitesPage({ params }: { params: { guildId: string } }) {
+export default function InvitesPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = use(props.params);
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any[]>([]);
 

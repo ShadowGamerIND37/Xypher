@@ -59,18 +59,27 @@ async def send_antinuke_alert(
     if channel_id is None and not notify_owner:
         return
 
+    from utils.cv2 import create_error_box
+
     label = ANTINUKE_PROTECTIONS.get(protection, protection.replace("_", " ").title())
-    embed = discord.Embed(
-        title=f"Antinuke Alert · {getattr(guild, 'name', 'Server')}",
-        color=discord.Color.red(),
-        timestamp=discord.utils.utcnow(),
-    )
-    embed.add_field(name="Protection", value=label[:1024], inline=True)
-    embed.add_field(name="Actor", value=_actor_label(actor)[:1024], inline=True)
-    embed.add_field(name="Detected action", value=(reason or "Unauthorized activity detected")[:1024], inline=False)
+    sections = [
+        f"**Protection**\n{label}",
+        f"**Actor**\n{_actor_label(actor)}",
+    ]
     if target is not None:
-        target_label = _target_label(target)
-        embed.add_field(name="Target", value=target_label[:1024], inline=False)
+        sections.append(f"**Target**\n{_target_label(target)}")
+    title = f"Antinuke Alert · {getattr(guild, 'name', 'Server')}"
+    alert_reason = reason or "Unauthorized activity detected"
+
+    def _alert_view():
+        return create_error_box(
+            title,
+            alert_reason,
+            sections=sections,
+            footer=f"Guild ID: {getattr(guild, 'id', 'unknown')}",
+            accent_color=0xED4245,
+            timeout=None,
+        )
 
     allowed_mentions = discord.AllowedMentions.none()
     if channel_id is not None:
@@ -88,7 +97,7 @@ async def send_antinuke_alert(
                 if callable(fetch_channel):
                     channel = await fetch_channel(channel_id)
             if channel is not None and callable(getattr(channel, "send", None)):
-                await channel.send(embed=embed, allowed_mentions=allowed_mentions)
+                await channel.send(view=_alert_view(), allowed_mentions=allowed_mentions)
         except Exception:
             logger.debug("Could not send Antinuke log to channel %s", channel_id, exc_info=True)
 
@@ -104,6 +113,6 @@ async def send_antinuke_alert(
                 if callable(fetch_user):
                     owner = await fetch_user(guild.owner_id)
             if owner is not None and callable(getattr(owner, "send", None)):
-                await owner.send(embed=embed, allowed_mentions=allowed_mentions)
+                await owner.send(view=_alert_view(), allowed_mentions=allowed_mentions)
         except Exception:
             logger.debug("Could not DM the owner Antinuke alert for guild %s", guild.id, exc_info=True)

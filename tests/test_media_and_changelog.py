@@ -1,10 +1,14 @@
 # ╔══════════════════════════════════════════════════════════════════╗
-# ║   Tests for Xypher v2.3B Version/Changelogs & Media Studio       ║
+# ║   Tests for Xypher v3.0B Version/Changelogs & Media Studio       ║
 # ╚══════════════════════════════════════════════════════════════════╝
 
 from __future__ import annotations
 
 import io
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import discord
 import pytest
 from PIL import Image
 
@@ -31,24 +35,48 @@ from ai_agent.tools import register_all_tools
 
 
 @pytest.mark.asyncio
-async def test_bot_version_v23b_and_interactive_changelogs():
-    assert BOT_VERSION == "v2.3B"
-    assert BOT_FULL_VERSION == "Xypher v2.3B"
+async def test_bot_version_v30b_and_interactive_changelogs():
+    assert BOT_VERSION == "v3.0B"
+    assert BOT_FULL_VERSION == "Xypher v3.0B"
 
     md = format_changelog_markdown()
-    assert "Xypher v2.3B" in md
+    assert "Xypher v3.0B" in md
     assert "<:" in md or "<a:" in md  # uses Xypher custom emojis
 
+    rel_previous = get_release("v2.3B")
+    assert rel_previous.version == "v2.3B"
+    assert rel_previous.badge == "STABLE"
     rel_old = get_release("v2.2")
     assert rel_old.version == "v2.2"
 
     c_embed = build_changelog_embed()
-    assert "Xypher v2.3B" in (c_embed.title or "")
+    assert "Xypher v3.0B" in (c_embed.title or "")
     v_embed = build_version_embed(tool_count=89)
-    assert "Xypher v2.3B" in (v_embed.title or "")
+    assert "Xypher v3.0B" in (v_embed.title or "")
 
     view = ChangelogBrowserView(current_version=BOT_VERSION, requester_id=1)
-    assert any(hasattr(c, "options") and len(c.options) >= 4 for c in view.children)
+    assert view.has_components_v2()
+    assert any(
+        isinstance(component, discord.ui.Select) and len(component.options) >= 4
+        for component in view.walk_children()
+    )
+    assert {button.label for button in view.walk_children() if isinstance(button, discord.ui.Button)} == {
+        "Bot Version Info",
+        "Dismiss",
+    }
+    view.to_components()
+
+    release_select = view.release_select
+    release_select._values = ["v2.2"]
+    interaction = SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
+    await release_select.callback(interaction)
+    assert view.current_version == "v2.2"
+    assert any(option.value == "v2.2" and option.default for option in view.release_select.options)
+    edit_kwargs = interaction.response.edit_message.await_args.kwargs
+    assert edit_kwargs["content"] is None
+    assert edit_kwargs["embeds"] == []
+    assert edit_kwargs["attachments"] == []
+    assert edit_kwargs["view"].has_components_v2()
 
 
 @pytest.mark.asyncio
@@ -61,7 +89,7 @@ async def test_media_studio_generates_real_banner_logo_gif_and_image():
         assert im.size == (960, 540)
 
     # 2) Transparent 512x512 hexagon logo
-    logo = await generate_logo(brand="Xypher", tagline="v2.3B", shape="hexagon", color="cyber", size=512, transparent=True)
+    logo = await generate_logo(brand="Xypher", tagline="v3.0B", shape="hexagon", color="cyber", size=512, transparent=True)
     assert logo.filename.endswith(".png")
     with Image.open(io.BytesIO(logo.content)) as im:
         assert im.format == "PNG"
@@ -121,8 +149,8 @@ async def test_tool_registry_routes_media_and_changelog_and_attaches_inline_prev
     assert ver_tool is not None
     vres = await ver_tool.handler(ctx, {})
     assert vres.success is True
-    assert vres.data["bot_full_version"] == "Xypher v2.3B"
-    assert "Xypher v2.3B" in vres.data["formatted_changelog"]
+    assert vres.data["bot_full_version"] == "Xypher v3.0B"
+    assert "Xypher v3.0B" in vres.data["formatted_changelog"]
 
     # Embeds display the PNG inline via attachment:// AND show Download PNG button!
     agent_resp = AgentResponse(

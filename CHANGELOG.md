@@ -4,7 +4,27 @@ All notable changes to **Xypher** are documented in this file and synced with `b
 
 ---
 
-## v2.3B — Premium Suite, Media Studio & AI Output V5 (2026-12) `[LATEST]`
+## v3.0B — Components V2, AI Agent & Reliability Upgrade (2026-12) `[LATEST]`
+
+### Native Components V2 Experience
+- Added reusable `LayoutView`, container, status, confirmation, media, and embed-conversion builders; migrated major AI, ticket, moderation, leveling, Minecraft, error, changelog, and owner-broadcast surfaces to native Components V2 layouts.
+- Preserved rich text, fields, author/thumbnail/image details, and relative timestamps when converting legacy embed data.
+- Added V2 regression coverage for interactive ticket actions, changelog selection, AI output, moderation feedback, Minecraft refresh, and broadcast controls.
+
+### Safer Interactive Workflows
+- Hardened ticket close/lock/unlock/claim dispatch and closed-ticket control behavior.
+- Reworked `/dmall` preview, test-DM, owner confirmation, pause/resume, stop, live progress, and completion into a V2 control flow.
+- Kept requester/permission guards on AI approval, report, release, and moderation controls.
+
+### AI Agent & Runtime Reliability
+- Expanded the AI Agent approval, execution-report, rollback, project-delivery, and dashboard configuration experience.
+- Upgraded the dashboard to Next.js 16, React 19, TypeScript 6, and flat ESLint configuration; migrated async route params, self-hosted variable fonts, and added an npm lockfile for clean `npm ci` installs.
+- Updated the Python runtime to discord.py 2.7.1 and Wavelink 3.5.2 (Lavalink v4), moved web search to the maintained `ddgs` client, removed unused/runtime-installed dependencies and an import cycle, and added a hash-locked Python dependency set.
+- Full automated test suite: **195 passed, 1 skipped**; dashboard typecheck and production build pass.
+
+---
+
+## v2.3B — Premium Suite, Media Studio & AI Output V5 (2026-12) `[STABLE]`
 
 ### Server & User Premium System (`/premium`)
 - **Two-Tier Premium Architecture:** Separate **Server Premium** (16-digit `XXXX-XXXX-XXXX-XXXX` SHA-256 salted codes & stackable slots powering 1 server each) and **User Premium** (personal perks following a user across every server).

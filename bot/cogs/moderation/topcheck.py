@@ -13,6 +13,7 @@
 # ╚══════════════════════════════════════════════════════════════════╝
 
 import discord
+from utils.cv2 import CV2Embed
 from utils.emoji import CROSS, TICK
 from discord.ext import commands
 import aiosqlite
@@ -76,7 +77,7 @@ class TopCheck(commands.Cog):
     ),
                               color=0xFF0000)
         embed.set_footer(text=f"Requested by {ctx.author}", icon_url=ctx.author.avatar.url)
-        await ctx.send(embed=embed)
+        await ctx.send(view=CV2Embed.from_embed(embed))
 
     @topcheck.command(
         name="enable",

@@ -57,6 +57,8 @@ async def send_message(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
 
 
 async def send_embed(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
+    from utils.cv2 import CV2Embed
+
     ch, err = _get_text_channel(ctx.guild, args.get("channel_id"), fallback_channel=ctx.channel)
     if err:
         return ToolResult(tool_name="send_embed", success=False, summary=err, error=err, status=StepStatus.FAILED)
@@ -83,7 +85,7 @@ async def send_embed(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
     if args.get("footer"):
         embed.set_footer(text=redact_secrets(str(args["footer"]))[:2048])
 
-    msg = await ch.send(embed=embed)
+    msg = await ch.send(view=CV2Embed.from_embed(embed))
     return ToolResult(
         tool_name="send_embed",
         success=True,
@@ -231,6 +233,8 @@ async def fetch_recent_messages(ctx: ToolContext, args: Dict[str, Any]) -> ToolR
 
 
 async def create_poll(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
+    from utils.cv2 import CV2Embed
+
     ch, err = _get_text_channel(ctx.guild, args.get("channel_id"), fallback_channel=ctx.channel)
     if err:
         return ToolResult(tool_name="create_poll", success=False, summary=err, error=err, status=StepStatus.FAILED)
@@ -255,7 +259,7 @@ async def create_poll(ctx: ToolContext, args: Dict[str, Any]) -> ToolResult:
     )
     author_name = getattr(ctx.author, "display_name", None) or getattr(ctx.author, "name", "User")
     embed.set_footer(text=f"Poll by {author_name} • React below to vote • Xypher AI V4")
-    msg = await ch.send(embed=embed)
+    msg = await ch.send(view=CV2Embed.from_embed(embed))
     for i in range(len(options)):
         if hasattr(msg, "add_reaction"):
             try:

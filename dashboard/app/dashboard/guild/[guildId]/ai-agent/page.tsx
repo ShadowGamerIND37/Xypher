@@ -17,7 +17,8 @@ const AIAgentForm = dynamic(
   }
 );
 
-export default async function AIAgentPage({ params }: { params: { guildId: string } }) {
+export default async function AIAgentPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const [config, history, approvals, auditLogs] = await Promise.all([
     api.getAIAgent(params.guildId),
     api.getAIAgentHistory(params.guildId, 25).catch(() => []),

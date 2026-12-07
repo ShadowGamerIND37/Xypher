@@ -29,7 +29,7 @@ from .emojis import (
     ZTADA,
 )
 
-BOT_VERSION: str = os.getenv("BOT_VERSION", "v2.3B")
+BOT_VERSION: str = os.getenv("BOT_VERSION", "v3.0B")
 BOT_FULL_VERSION: str = f"Xypher {BOT_VERSION}"
 AI_ENGINE_VERSION: str = "V5"
 
@@ -56,11 +56,26 @@ class ReleaseNote:
 
 RELEASES: List[ReleaseNote] = [
     ReleaseNote(
+        version="v3.0B",
+        full_version="Xypher v3.0B",
+        codename="Components V2, AI Agent & Reliability Upgrade",
+        release_date="2026-12",
+        badge="LATEST",
+        summary="Native Components V2 interfaces, safer interactive workflows, expanded AI Agent surfaces, and a broader regression-tested Discord experience.",
+        highlights=[
+            f"{SYSTEM} **Native Components V2 UI foundation** — reusable `LayoutView`, container, status, confirmation, media and timestamp builders, now used across AI, changelog, ticket, moderation, leveling, Minecraft, error and owner-broadcast panels.",
+            f"{ZSAFE} **Safer interactive workflows** — ticket close/lock/unlock/claim dispatch and closed-ticket protection, requester-guarded release/report controls, and owner-only `/dmall` confirmation, preview, pause/resume and stop actions.",
+            f"{ZAI} **Expanded AI Agent experience** — risk-aware approval flows, execution reports, rollback results, project delivery controls and guild-scoped dashboard configuration.",
+            f"{THUNDER} **Clearer live status and moderation feedback** — refreshable Minecraft status cards, leveling setup/help, V2 permission and cooldown responses, and consistent moderation result panels.",
+            f"{TICK} **Runtime and regression coverage** — pins `discord.py==2.7.1` and Wavelink 3.5.2 for Components V2 and Lavalink v4; web search uses `ddgs`, the `utils`/`core` import cycle is fixed, and the Python environment is hash-locked. Full automated suite: 195 passed, 1 skipped.",
+        ],
+    ),
+    ReleaseNote(
         version="v2.3B",
         full_version="Xypher v2.3B",
         codename="Premium Suite, Media Studio & AI Output V5",
         release_date="2026-12",
-        badge="LATEST",
+        badge="STABLE",
         summary="Full Server & User Premium System with Per-Server Bot Profile, Groove Music & Feedback Suite, Media Studio, and Xypher AI Output Engine V5.",
         highlights=[
             f"{ZTADA} **Server & User Premium System (`/premium`)** — Two-tier Premium with 16-digit SHA-256 salted codes, strict 2-step `/premium redeem` → `/premium activate` (no code prompt on activate, multi-slot picker, one active Server Premium plan per guild), `/premium check`, `/premium perks`, `/premium noprefix`, Owner controls (`create`, `grant`, `add`, `guilds`, `users`, `remove`), and a 60s expiry & plan-promotion loop!",
@@ -220,54 +235,131 @@ class _ReleaseSelect(discord.ui.Select):
         self._bot = bot
         options = [
             discord.SelectOption(
-                label=f"{r.full_version} — {r.codename}"[:100],
-                value=r.version,
-                description=f"{r.badge} • {r.release_date} • {r.summary}"[:100],
-                emoji=_partial_emoji(ZROCKET if r.version == BOT_VERSION else STAR),
-                default=(r.version == current_version),
+                label=f"{release.full_version} — {release.codename}"[:100],
+                value=release.version,
+                description=f"{release.badge} • {release.release_date} • {release.summary}"[:100],
+                emoji=_partial_emoji(ZROCKET if release.version == BOT_VERSION else STAR),
+                default=(release.version == current_version),
             )
-            for r in RELEASES[:25]
+            for release in RELEASES[:25]
         ]
-        super().__init__(placeholder="Browse Xypher release changelogs...", min_values=1, max_values=1, options=options)
+        super().__init__(
+            placeholder="Browse Xypher release changelogs...",
+            min_values=1,
+            max_values=1,
+            options=options,
+            custom_id="xypher:changelog:release",
+        )
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        chosen = self.values[0]
-        for opt in self.options:
-            opt.default = (opt.value == chosen)
-        embed = build_changelog_embed(chosen, bot=self._bot)
-        await interaction.response.edit_message(embed=embed, view=self.view)
+        view = self.view
+        if not isinstance(view, ChangelogBrowserView):
+            return
+        view.show_release(self.values[0])
+        await interaction.response.edit_message(
+            content=None,
+            embeds=[],
+            attachments=[],
+            view=view,
+        )
 
 
-class ChangelogBrowserView(discord.ui.View):
-    """Interactive changelog viewer with release dropdown, Version Info button & Dismiss."""
+class ChangelogBrowserView(discord.ui.LayoutView):
+    """Components V2 changelog card with release selection, version info & dismiss."""
 
-    def __init__(self, current_version: str = BOT_VERSION, requester_id: int = 0, bot: Optional[object] = None, timeout: float = 300.0):
+    def __init__(
+        self,
+        current_version: str = BOT_VERSION,
+        requester_id: int = 0,
+        bot: Optional[object] = None,
+        timeout: float = 300.0,
+    ):
         super().__init__(timeout=timeout)
         self.requester_id = requester_id
         self.bot = bot
-        self.add_item(_ReleaseSelect(current_version=current_version, bot=bot))
+        self.current_version = get_release(current_version).version
+        self.message: Optional[discord.Message] = None
+        self.container: Optional[discord.ui.Container] = None
+        self.release_select: Optional[_ReleaseSelect] = None
+        self.version_info_button: Optional[discord.ui.Button] = None
+        self.dismiss_button: Optional[discord.ui.Button] = None
+        self.show_release(self.current_version)
 
-    @discord.ui.button(label="Bot Version Info", style=discord.ButtonStyle.primary, emoji=_partial_emoji(INFO))
-    async def version_info_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    def show_release(self, version: str) -> None:
+        """Rebuild the release card and keep the selected version in the dropdown."""
+        from utils.cv2 import add_action_rows, create_container
+
+        release = get_release(version)
+        self.current_version = release.version
+        self.clear_items()
+
+        embed = build_changelog_embed(release.version, bot=self.bot)
+        parts: list[discord.ui.Item[object] | str] = [
+            discord.ui.TextDisplay(f"## {embed.title or release.full_version}"),
+        ]
+        if embed.description:
+            parts.extend((discord.ui.Separator(visible=True), discord.ui.TextDisplay(embed.description)))
+        if thumbnail_url := getattr(embed.thumbnail, "url", None):
+            parts.append(
+                discord.ui.Section(
+                    discord.ui.TextDisplay("Release artwork"),
+                    accessory=discord.ui.Thumbnail(thumbnail_url),
+                )
+            )
+        for field in embed.fields:
+            parts.append(discord.ui.TextDisplay(f"**{field.name}**\n{field.value}"))
+        if footer_text := getattr(embed.footer, "text", None):
+            parts.append(discord.ui.TextDisplay(f"-# {footer_text}"))
+
+        container = create_container(*parts, accent_color=getattr(embed.color, "value", 0x5865F2))
+        self.release_select = _ReleaseSelect(self.current_version, bot=self.bot)
+        self.version_info_button = discord.ui.Button(
+            label="Bot Version Info",
+            style=discord.ButtonStyle.primary,
+            emoji=_partial_emoji(INFO),
+            custom_id="xypher:changelog:version",
+        )
+        self.dismiss_button = discord.ui.Button(
+            label="Dismiss",
+            style=discord.ButtonStyle.secondary,
+            emoji=_partial_emoji(DELETE_ALT1),
+            custom_id="xypher:changelog:dismiss",
+        )
+        self.version_info_button.callback = self._show_version_info
+        self.dismiss_button.callback = self._dismiss
+        add_action_rows(container, [self.release_select, self.version_info_button, self.dismiss_button])
+        self.add_item(container)
+        self.container = container
+
+    async def _show_version_info(self, interaction: discord.Interaction) -> None:
+        from utils.cv2 import CV2Embed
+
         tool_count = 89
         if self.bot is not None and getattr(self.bot, "ai_agent", None) is not None:
             try:
                 tool_count = len(self.bot.ai_agent.registry.all_tools())
             except Exception:
                 pass
-        await interaction.response.send_message(embed=build_version_embed(bot=self.bot, tool_count=tool_count), ephemeral=True)
+        await interaction.response.send_message(
+            view=CV2Embed.from_embed(build_version_embed(bot=self.bot, tool_count=tool_count)),
+            ephemeral=True,
+        )
 
-    @discord.ui.button(label="Dismiss", style=discord.ButtonStyle.secondary, emoji=_partial_emoji(DELETE_ALT1))
-    async def dismiss_button(self, interaction: discord.Interaction, button: discord.ui.Button) -> None:
+    async def _dismiss(self, interaction: discord.Interaction) -> None:
+        from utils.cv2 import create_warning_box
+
         if self.requester_id and interaction.user.id != self.requester_id:
             perms = getattr(interaction.user, "guild_permissions", None)
             if not (perms and (perms.administrator or perms.manage_messages)):
-                await interaction.response.send_message(f"{CROSS} Only the requester can dismiss this.", ephemeral=True)
+                await interaction.response.send_message(
+                    view=create_warning_box("Not allowed", "Only the requester can dismiss this changelog."),
+                    ephemeral=True,
+                )
                 return
         try:
             await interaction.response.defer()
             if interaction.message:
                 await interaction.message.delete()
-        except Exception:
+        except discord.HTTPException:
             pass
         self.stop()

@@ -13,6 +13,7 @@ from typing import Any, List
 
 import discord
 import pytest
+from unittest.mock import AsyncMock
 
 ROOT = Path(__file__).resolve().parents[1]
 BOT_DIR = ROOT / "bot"
@@ -32,6 +33,14 @@ collect_global_recipients = dm_mod.collect_global_recipients
 is_bot_owner = dm_mod.is_bot_owner
 
 
+def _view_text(view: discord.ui.LayoutView) -> str:
+    return "\n".join(
+        item.content
+        for item in view.walk_children()
+        if isinstance(item, discord.ui.TextDisplay)
+    )
+
+
 class _FakeUser:
     def __init__(self, uid: int, name: str, bot: bool = False, fail_exc: Exception | None = None):
         self.id = uid
@@ -40,18 +49,18 @@ class _FakeUser:
         self.fail_exc = fail_exc
         self.received: List[Any] = []
 
-    async def send(self, embed=None, content=None):
+    async def send(self, view=None, content=None):
         if self.fail_exc is not None:
             raise self.fail_exc
-        self.received.append({"embed": embed, "content": content})
+        self.received.append({"view": view, "content": content})
 
 
 class _FakeProgressMessage:
     def __init__(self):
         self.edits: List[dict] = []
 
-    async def edit(self, embed=None, view=None):
-        self.edits.append({"embed": embed, "view": view})
+    async def edit(self, view=None):
+        self.edits.append({"view": view})
 
 
 class _FakeChannel:
@@ -59,8 +68,8 @@ class _FakeChannel:
         self.sent: List[dict] = []
         self.progress = _FakeProgressMessage()
 
-    async def send(self, embed=None, view=None, content=None):
-        self.sent.append({"embed": embed, "view": view, "content": content})
+    async def send(self, view=None, content=None):
+        self.sent.append({"view": view, "content": content})
         return self.progress
 
 
@@ -77,6 +86,15 @@ class _FakeBot:
 def _make_discord_error(cls, status: int, code: int):
     resp = SimpleNamespace(status=status, reason="Error")
     return cls(resp, {"code": code, "message": f"Discord error {code}"})
+
+
+def _interaction(user, channel=None):
+    return SimpleNamespace(
+        user=user,
+        channel=channel,
+        response=SimpleNamespace(edit_message=AsyncMock(), send_message=AsyncMock()),
+        followup=SimpleNamespace(send=AsyncMock()),
+    )
 
 
 @pytest.mark.asyncio
@@ -170,21 +188,23 @@ async def test_dmall_command_blocks_non_owner_and_allows_owner(monkeypatch):
         def __init__(self, author):
             self.author = author
 
-        async def reply(self, content=None, embed=None, view=None, **kwargs):
-            replies.append({"content": content, "embed": embed, "view": view})
+        async def reply(self, content=None, view=None, **kwargs):
+            replies.append({"content": content, "view": view, **kwargs})
 
     # Non-owner blocked with clear message
     await cog.dm_all_command.callback(cog, _FakeCtx(_FakeUser(999, "RandomAdmin")), message="Hi all")
     assert len(replies) == 1
-    assert "Bot Owner Only" in (replies[0]["embed"].title or "")
-    assert replies[0]["view"] is None
+    assert replies[0]["view"].has_components_v2()
+    assert "Bot Owner Only" in _view_text(replies[0]["view"])
 
     # Bot owner receives confirmation view spanning ALL 2 servers / 2 unique users
     await cog.dm_all_command.callback(cog, _FakeCtx(_FakeUser(111, "RealOwner")), message="Important update!")
     assert len(replies) == 2
-    assert "Confirm Global DM Broadcast" in (replies[1]["embed"].title or "")
-    assert "ALL 2 server(s)" in (replies[1]["embed"].description or "")
-    assert replies[1]["view"] is not None
+    assert replies[1]["view"].has_components_v2()
+    assert "Confirm Global DM Broadcast" in _view_text(replies[1]["view"])
+    assert "ALL 2 server(s)" in _view_text(replies[1]["view"])
+    assert replies[1]["view"].broadcast_buttons
+    assert all(replies[index].get("embed") is None for index in range(2))
 
 
 def test_dmall_wired_in_cogs_init():
@@ -210,8 +230,8 @@ async def test_dmall_custom_title_banner_views_and_stats_owner_only(monkeypatch)
         def __init__(self, author):
             self.author = author
 
-        async def reply(self, content=None, embed=None, view=None, **kwargs):
-            replies.append({"content": content, "embed": embed, "view": view})
+        async def reply(self, content=None, view=None, **kwargs):
+            replies.append({"content": content, "view": view, **kwargs})
 
     # Custom title & banner image on /dmall
     await cog.dm_all_command.callback(
@@ -221,30 +241,81 @@ async def test_dmall_custom_title_banner_views_and_stats_owner_only(monkeypatch)
         title="Xypher Major Update",
         image_url="https://example.com/banner.png",
     )
-    confirm_embed = replies[-1]["embed"]
     confirm_view = replies[-1]["view"]
-    assert "<a:" in (confirm_embed.title or "") or "<:" in (confirm_embed.title or "")
-    assert "Xypher Major Update" in (confirm_embed.description or "")
-    assert confirm_embed.thumbnail.url == "https://example.com/banner.png"
-    btn_labels = [c.label for c in confirm_view.children]
+    confirm_text = _view_text(confirm_view)
+    assert confirm_view.has_components_v2()
+    assert "<a:" in confirm_text or "<:" in confirm_text
+    assert "Xypher Major Update" in confirm_text
+    assert confirm_view._thumbnail_url == "https://example.com/banner.png"
+    btn_labels = [c.label for c in confirm_view.broadcast_buttons]
     assert "Send to All Users" in btn_labels
     assert "Test DM Myself" in btn_labels
     assert "Cancel" in btn_labels
 
     # Stop view has Pause + Stop Broadcast buttons with custom emojis
-    stop_view = dm_mod.DMAllStopView(cog)
-    stop_labels = [c.label for c in stop_view.children]
+    stop_view = dm_mod.DMAllStopView(cog).build(dm_mod.build_dm_all_progress_embed(
+        "Sending", total=2, sent=0, closed=0, failed=0, guild_count=2
+    ))
+    stop_labels = [c.label for c in stop_view.broadcast_buttons]
+    assert stop_view.has_components_v2()
     assert "Pause" in stop_labels and "Stop Broadcast" in stop_labels
-    for btn in stop_view.children:
+    for btn in stop_view.broadcast_buttons:
         assert btn.emoji is not None and btn.emoji.id is not None
 
     # /dmallstats blocks non-owner & shows dedup stats to Bot Owner
     await cog.dm_all_stats_command.callback(cog, _FakeCtx(_FakeUser(999, "Admin")))
-    assert "Insufficient Permissions" in (replies[-1]["content"] or "")
+    assert replies[-1]["view"].has_components_v2()
+    assert "Bot Owner Only" in _view_text(replies[-1]["view"])
 
     await cog.dm_all_stats_command.callback(cog, _FakeCtx(_FakeUser(111, "Owner")))
-    stats_embed = replies[-1]["embed"]
-    assert "Global DM Reach Dashboard" in (stats_embed.title or "")
-    field_vals = {f.name: f.value for f in stats_embed.fields}
-    assert any("**2**" in v for v in field_vals.values())  # 2 servers / 2 unique users
-    assert any("**1**" in v for v in field_vals.values())  # 1 duplicate prevented
+    stats_view = replies[-1]["view"]
+    assert stats_view.has_components_v2()
+    stats_text = _view_text(stats_view)
+    assert "Global DM Reach Dashboard" in stats_text
+    assert "**2**" in stats_text  # 2 servers / 2 unique users
+    assert "**1**" in stats_text  # 1 duplicate prevented
+
+
+@pytest.mark.asyncio
+async def test_dmall_v2_control_callbacks_send_and_update_v2_layouts(monkeypatch):
+    monkeypatch.setattr(dm_mod, "OWNER_IDS", [111])
+    owner = _FakeUser(111, "Owner")
+    recipient = _FakeUser(222, "Recipient")
+    bot = _FakeBot(guilds=[], owner_ids={111})
+    cog = DMAll(bot, delay_seconds=0.0)
+
+    progress_controls = dm_mod.DMAllStopView(cog)
+    progress_view = progress_controls.build(
+        dm_mod.build_dm_all_progress_embed("Sending", 1, 0, 0, 0, 1)
+    )
+    pause_interaction = _interaction(owner)
+    pause_button = progress_view.broadcast_buttons[0]
+    await pause_button.callback(pause_interaction)
+    assert cog.is_paused is True
+    assert pause_button.label == "Resume"
+    assert pause_interaction.response.edit_message.await_args.kwargs["view"].has_components_v2()
+    assert pause_interaction.followup.send.await_args.kwargs["view"].has_components_v2()
+
+    stop_interaction = _interaction(owner)
+    await progress_view.broadcast_buttons[1].callback(stop_interaction)
+    assert cog.stop_requested is True
+    assert stop_interaction.response.send_message.await_args.kwargs["view"].has_components_v2()
+
+    confirm_controls = dm_mod.DMAllConfirmView(cog, owner.id, [recipient], 1, "Hello")
+    confirm_view = confirm_controls.build(dm_mod.build_broadcast_dm_embed("Hello"))
+    test_interaction = _interaction(owner)
+    await confirm_view.broadcast_buttons[1].callback(test_interaction)
+    assert owner.received[-1]["view"].has_components_v2()
+    assert test_interaction.response.send_message.await_args.kwargs["view"].has_components_v2()
+
+    channel = _FakeChannel()
+    send_interaction = _interaction(owner, channel=channel)
+    await confirm_view.broadcast_buttons[0].callback(send_interaction)
+    assert send_interaction.response.edit_message.await_args.kwargs["view"].has_components_v2()
+    assert send_interaction.response.edit_message.await_args.kwargs["embed"] is None
+    assert cog._active_task is not None
+    result = await cog._active_task
+    assert result["sent"] == 1
+    assert recipient.received[0]["view"].has_components_v2()
+    assert channel.sent[0]["view"].has_components_v2()
+    assert channel.progress.edits[-1]["view"].has_components_v2()

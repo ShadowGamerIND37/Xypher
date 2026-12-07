@@ -23,7 +23,8 @@ const AntiNukeForm = dynamic(() => import("@/components/dashboard/antinuke-form"
   loading: () => <div className="h-96 w-full animate-pulse bg-slate-800/20 rounded-3xl" />
 });
 
-export default async function AntiNukePage({ params }: { params: { guildId: string } }) {
+export default async function AntiNukePage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const config = await api.getAntiNuke(params.guildId);
 
   if (!config) return null;

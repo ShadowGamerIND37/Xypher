@@ -128,25 +128,22 @@ class WebResearchEngine:
         self.timeout_seconds = timeout_seconds
 
     async def _search_ddg_library(self, clean_q: str, limit: int) -> tuple[List[SearchHit], Optional[str]]:
-        """Primary web search via duckduckgo_search (v6 AsyncDDGS or v7+ DDGS)."""
+        """Primary web search via the maintained ``ddgs`` client in a worker thread."""
         try:
-            import duckduckgo_search as ddg_mod
+            try:
+                from ddgs import DDGS
+            except ImportError:
+                # Compatibility for installations migrating from duckduckgo-search.
+                from duckduckgo_search import DDGS
 
-            if hasattr(ddg_mod, "AsyncDDGS"):
-                async with ddg_mod.AsyncDDGS() as ddgs:
-                    raw_results = await asyncio.wait_for(
-                        ddgs.atext(clean_q, max_results=limit),
-                        timeout=min(self.timeout_seconds, 8.0),
-                    )
-            else:
-                def _sync_search() -> List[Dict[str, Any]]:
-                    with ddg_mod.DDGS() as ddgs:
-                        return list(ddgs.text(clean_q, max_results=limit))
+            def _sync_search() -> List[Dict[str, Any]]:
+                with DDGS() as search_client:
+                    return list(search_client.text(clean_q, max_results=limit))
 
-                raw_results = await asyncio.wait_for(
-                    asyncio.to_thread(_sync_search),
-                    timeout=min(self.timeout_seconds, 8.0),
-                )
+            raw_results = await asyncio.wait_for(
+                asyncio.to_thread(_sync_search),
+                timeout=min(self.timeout_seconds, 8.0),
+            )
 
             hits: List[SearchHit] = []
             for item in raw_results or []:

@@ -78,7 +78,11 @@ async def test_unban_reports_unknown_ban_from_initial_lookup(monkeypatch):
     guild.fetch_ban.assert_awaited_once_with(user)
     guild.unban.assert_not_awaited()
     user.send.assert_not_awaited()
-    description = ctx.send.await_args.kwargs["embed"].description
+    view = ctx.send.await_args.kwargs["view"]
+    assert view.has_components_v2()
+    description = "\n".join(
+        item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay)
+    )
     assert "not currently banned" in description.lower()
 
 
@@ -98,6 +102,10 @@ async def test_unban_handles_race_when_another_moderator_unbans_first(monkeypatc
     guild.fetch_ban.assert_awaited_once_with(user)
     guild.unban.assert_awaited_once()
     user.send.assert_not_awaited()
-    description = ctx.send.await_args.kwargs["embed"].description
+    view = ctx.send.await_args.kwargs["view"]
+    assert view.has_components_v2()
+    description = "\n".join(
+        item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay)
+    )
     assert "no longer banned" in description.lower()
     assert "another moderator" in description.lower()

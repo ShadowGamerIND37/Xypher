@@ -14,7 +14,7 @@
 <a href="https://nexiohost.in"><img src="https://img.shields.io/badge/⭐%20PREMIUM%20HOSTING-NexioHost-FFD700?style=for-the-badge&labelColor=1a1a2e&color=FFD700&logoColor=FFD700"/></a>
 
 <p>
-  <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white"/></a>
+  <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white"/></a>
   <a href="https://fastapi.tiangolo.com"><img src="https://img.shields.io/badge/FastAPI-Backend-009688?style=for-the-badge&logo=fastapi&logoColor=white"/></a>
   <a href="https://discordpy.readthedocs.io"><img src="https://img.shields.io/badge/Discord.py-v2-5865F2?style=for-the-badge&logo=discord&logoColor=white"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-red?style=for-the-badge"/></a>
@@ -152,7 +152,7 @@ bot/
 
 | Requirement | Notes |
 |---|---|
-| Python 3.10+ | — |
+| Python 3.11+ | — |
 | Lavalink v4 node | for music features |
 | Discord bot token | from Developer Portal |
 | Cloudflare account (free) | for HTTPS tunnel — browser setup only |
@@ -166,13 +166,13 @@ bot/
 ```bash
 python -m venv .venv
 
-# Windows
+# Windows (from the repository root)
 .venv\Scripts\activate
+python -m pip install --require-hashes -r requirements.lock
 
-# Linux / macOS
+# Linux / macOS (from the repository root)
 source .venv/bin/activate
-
-pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.lock
 ```
 
 ### 2 — Configure environment
@@ -390,7 +390,7 @@ Xypher AI V3 extends AI Agent V2 (`bot/ai_agent/`) with an autonomous software e
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install -r bot/requirements.txt
+.venv/bin/pip install --require-hashes -r requirements.lock
 .venv/bin/pytest -v
 ```
 | Tunnel not starting | Check `CF_TUNNEL_TOKEN` is valid and `pycloudflared` is installed |

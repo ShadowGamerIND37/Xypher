@@ -40,13 +40,16 @@ import { GuildTabs } from "@/components/guild-tabs";
 
 interface GuildLayoutProps {
   children: React.ReactNode;
-  params: { guildId: string };
+  params: Promise<{ guildId: string }>;
 }
 
-export default async function GuildLayout({
-  children,
-  params,
-}: GuildLayoutProps) {
+export default async function GuildLayout(props: GuildLayoutProps) {
+  const params = await props.params;
+
+  const {
+    children
+  } = props;
+
   const guildId = params.guildId;
   let guild;
   let error = null;

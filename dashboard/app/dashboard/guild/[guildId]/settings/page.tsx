@@ -19,7 +19,8 @@ import { Settings2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { SettingsForm } from "@/components/dashboard/settings-form";
 
-export default async function GuildSettingsPage({ params }: { params: { guildId: string } }) {
+export default async function GuildSettingsPage(props: { params: Promise<{ guildId: string }> }) {
+  const params = await props.params;
   const config = await api.getPrefix(params.guildId);
 
   return (
