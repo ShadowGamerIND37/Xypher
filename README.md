@@ -316,6 +316,8 @@ pip install --require-hashes -r ../requirements.lock
 
 `requirements.txt` at the repository root is the editable dependency input; `requirements.lock` pins and hashes the tested Python environment.
 
+`bot/requirements.txt` mirrors the package constraints as a self-contained manifest for hosts that deploy only the bot directory, so it does not depend on a parent `requirements.txt` being present.
+
 ### 5. Configure Environment
 
 Copy `.env.example` to `.env`:
