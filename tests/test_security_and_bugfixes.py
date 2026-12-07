@@ -136,6 +136,7 @@ def test_xypher_entry_has_reconnect_guard_and_safe_webhook():
 
 def test_requirements_files_clean_of_stdlib_duplicates_and_discord_ui():
     forbidden = {"asyncio", "datetime", "typing", "collection", "pathlib", "discord.ui"}
+    normalized_manifests = {}
     for rel in ("bot/requirements.txt", "requirements.txt"):
         lines = [
             line.strip()
@@ -146,6 +147,13 @@ def test_requirements_files_clean_of_stdlib_duplicates_and_discord_ui():
         for bad in forbidden:
             assert bad not in normalized, f"Invalid/stdlib package '{bad}' found in {rel}"
         assert len(normalized) == len(set(normalized)), f"Duplicate entries found in {rel}: {normalized}"
+        normalized_manifests[rel] = normalized
+
+    assert not any(
+        line.startswith(("-r ", "--requirement "))
+        for line in (REPO_ROOT / "bot/requirements.txt").read_text(encoding="utf-8").splitlines()
+    ), "The bot manifest must install without relying on parent-directory files"
+    assert normalized_manifests["bot/requirements.txt"] == normalized_manifests["requirements.txt"]
 
 
 def test_birthdays_json_utf8_valid_and_read_db_handles_utf16_bom(tmp_path):

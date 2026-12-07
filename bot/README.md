@@ -175,6 +175,8 @@ source .venv/bin/activate
 python -m pip install --require-hashes -r requirements.lock
 ```
 
+For container panels that install `requirements.txt` from a bot-only deployment, use the standalone `bot/requirements.txt`; it does not reference a parent-directory requirements file.
+
 ### 2 — Configure environment
 
 Create a `.env` file (copy from `.env.example`):
