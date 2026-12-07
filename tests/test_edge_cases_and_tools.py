@@ -66,6 +66,43 @@ async def test_approval_revalidates_revoked_permissions_and_missing_resource(age
     assert ("no longer exist" in msg2.lower()) or ("not found" in msg2.lower())
 
 
+def test_approved_report_never_passes_none_as_discord_files():
+    import ast
+    from pathlib import Path
+
+    source = Path("bot/cogs/commands/ai.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    dispatch = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_dispatch_agent_response"
+    )
+    approve_handler = next(
+        node
+        for node in ast.walk(dispatch)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_handle_approve"
+    )
+    send_calls = [
+        node
+        for node in ast.walk(approve_handler)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "send"
+    ]
+    file_values = [
+        keyword.value
+        for call in send_calls
+        for keyword in call.keywords
+        if keyword.arg == "files"
+    ]
+
+    assert len(file_values) == 3
+    assert all(
+        not any(isinstance(child, ast.Constant) and child.value is None for child in ast.walk(value))
+        for value in file_values
+    )
+
+
 @pytest.mark.asyncio
 async def test_message_tools_send_edit_pin_and_purge_confirmation(agent_env):
     guild, bot, db, cfg, make_agent = agent_env

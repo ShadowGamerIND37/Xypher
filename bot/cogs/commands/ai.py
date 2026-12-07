@@ -2532,7 +2532,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                     report_files =attachments_to_discord_files (approved_response.attachments )
                     sent_report =await interaction .followup .send (
                         view =report_view,
-                        files =report_files [:10 ] if report_files else None,
+                        files =report_files [:10 ],
                         allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
                     )
                 except (discord .NotFound ,discord .HTTPException )as send_exc :
@@ -2553,7 +2553,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                             report_files =attachments_to_discord_files (approved_response.attachments )
                             sent_report =await fallback_ch .send (
                                 view =report_view,
-                                files =report_files [:10 ] if report_files else None,
+                                files =report_files [:10 ],
                                 allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
                             )
                         except Exception :
@@ -2563,7 +2563,7 @@ Support server: https://discord.gg/hp3Z8GZeef"""
                             report_files =attachments_to_discord_files (approved_response.attachments )
                             sent_report =await interaction .user .send (
                                 view=report_view,
-                                files=report_files[:10] if report_files else None,
+                                files=report_files[:10],
                             )
                         except Exception :
                             logger .warning ("Approved plan report could not be delivered (channel removed & DM closed): %s",send_exc )
